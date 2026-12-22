@@ -7,7 +7,9 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("usage: femme <serve|migrate|worker>\n", .{});
         std.process.exit(2);
     };
-    switch (command) {
-        .serve, .migrate, .worker => {},
-    }
+    const config = lib.Config.fromEnv(init.environ_map) catch |err| {
+        std.debug.print("configuration error: {t}\n", .{err});
+        std.process.exit(2);
+    };
+    try lib.run(command, init.io, init.gpa, config);
 }

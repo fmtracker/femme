@@ -2,8 +2,33 @@
 const std = @import("std");
 pub const httpz = @import("httpz");
 pub const pg = @import("pg");
+pub const Config = @import("config.zig").Config;
+pub const db = @import("db/db.zig");
+pub const app = @import("app.zig");
 
 pub const Command = enum { serve, migrate, worker };
+
+/// Runs one command to completion; `serve` and `worker` only return on failure.
+pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config) !void {
+    const conns = try pg.Pool.initUri(io, gpa, try std.Uri.parse(config.database_url), .{
+        .size = if (command == .serve) config.db_pool else 2,
+    });
+    defer conns.deinit();
+    switch (command) {
+        .migrate => try db.migrate(conns, &db.migrations),
+        .serve => {
+            try db.checkSchema(conns, &db.migrations);
+            var state: app.App = .init(io, gpa, conns, config);
+            defer state.deinit();
+            var server: app.Server = undefined;
+            try app.initServer(&server, &state);
+            defer server.deinit();
+            std.log.info("listening on {f}", .{config.listen});
+            try server.listen();
+        },
+        .worker => return error.WorkerNotBuiltYet,
+    }
+}
 
 /// `args` is argv without the program name: exactly one command name, or null.
 pub fn parseCommand(args: []const [:0]const u8) ?Command {
@@ -18,4 +43,10 @@ test "parseCommand accepts exactly one known command" {
     try std.testing.expectEqual(null, parseCommand(&.{}));
     try std.testing.expectEqual(null, parseCommand(&.{"Serve"}));
     try std.testing.expectEqual(null, parseCommand(&.{ "serve", "migrate" }));
+}
+
+test {
+    _ = Config;
+    _ = db;
+    _ = app;
 }
