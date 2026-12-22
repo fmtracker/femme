@@ -8,6 +8,7 @@ pub const app = @import("app.zig");
 pub const auth = @import("auth.zig");
 pub const catalog = @import("catalog.zig");
 pub const scrobbles = @import("scrobbles.zig");
+pub const stats = @import("stats.zig");
 
 pub const Command = enum { serve, migrate, worker };
 
@@ -55,4 +56,5 @@ test {
     _ = auth;
     _ = catalog;
     _ = scrobbles;
+    _ = stats;
 }

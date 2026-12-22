@@ -1,0 +1,12 @@
+Expect-fail: the range includes its start and excludes its end
+--- a/src/stats.zig
++++ b/src/stats.zig
+@@ -15,7 +15,7 @@
+ const in_range =
+     \\ s.user_id = $1
+     \\ and s.listened_at >= coalesce(to_timestamp($2::bigint), '-infinity')
+-    \\ and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity')
++    \\ and s.listened_at <= coalesce(to_timestamp($3::bigint), 'infinity')
+ ;
+ 
+ const plays =

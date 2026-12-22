@@ -6,4 +6,5 @@ test {
     _ = @import("scrobbles_test.zig");
     _ = @import("listenbrainz_test.zig");
     _ = @import("lastfm_test.zig");
+    _ = @import("stats_test.zig");
 }
