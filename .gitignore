@@ -1,0 +1,10 @@
+.zig-cache/
+zig-out/
+zig-pkg/
+.env
+.env.local
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+.direnv
+.pre-commit-config.yaml

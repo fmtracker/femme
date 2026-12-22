@@ -1,0 +1,2 @@
+[files]
+extend-exclude = ["zig-pkg", ".zig-cache", "zig-out"]
