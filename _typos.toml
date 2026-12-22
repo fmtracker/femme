@@ -1,3 +1,3 @@
 [files]
-# build.zig.zon holds content hashes, which read as misspellings.
-extend-exclude = ["zig-pkg", ".zig-cache", "zig-out", "build.zig.zon"]
+# Content hashes and recorded responses from other services read as misspellings.
+extend-exclude = ["zig-pkg", ".zig-cache", "zig-out", "build.zig.zon", "tests/fixtures"]

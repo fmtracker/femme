@@ -69,7 +69,7 @@ pub fn summary(conn: *pg.Conn, arena: Allocator, user_id: i64, range: Range) !Su
     };
 }
 
-pub const Kind = enum { artists, albums, tracks, countries, years };
+pub const Kind = enum { artists, albums, tracks, genres, countries, years };
 
 pub const Item = struct { id: ?i64, name: []const u8, artist: ?[]const u8, plays: i64, listening_ms: i64, unknown_duration_plays: i64 };
 
@@ -78,6 +78,8 @@ pub fn top(conn: *pg.Conn, arena: Allocator, user_id: i64, range: Range, kind: K
         .artists => topSql("a.id, a.name, null::text", "join artists a on a.id = p.artist_id", "a.id", "a.name_key, a.id"),
         .albums => topSql("al.id, al.title, a.name", "join albums al on al.id = p.album_id join artists a on a.id = al.artist_id", "al.id, a.id", "al.title_key, al.id"),
         .tracks => topSql("t.id, t.title, a.name", "join tracks t on t.id = p.track_id join artists a on a.id = t.artist_id", "t.id, a.id", "t.title_key, t.id"),
+        // A play counts once for each genre of its track.
+        .genres => topSql("g.id, g.name, null::text", "join track_genres tg on tg.track_id = p.track_id join genres g on g.id = tg.genre_id", "g.id", "g.name, g.id"),
         .countries => topSql("null::bigint, a.country::text, null::text", "join artists a on a.id = p.artist_id and a.country is not null", "a.country", "a.country"),
         .years => topSql("p.release_year::bigint, p.release_year::text, null::text", "where p.release_year is not null", "p.release_year", "p.release_year"),
     };

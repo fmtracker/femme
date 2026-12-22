@@ -1,4 +1,5 @@
 const std = @import("std");
+const manifest = @import("build.zig.zon");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -13,6 +14,9 @@ pub fn build(b: *std.Build) void {
     const pg = b.dependency("pg", .{ .target = target, .optimize = optimize }).module("pg");
     mod.addImport("httpz", httpz);
     mod.addImport("pg", pg);
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", manifest.version);
+    mod.addOptions("build_options", options);
 
     const exe = b.addExecutable(.{
         .name = "femme",

@@ -1,0 +1,12 @@
+Expect-fail: two workers make one set of calls
+--- a/src/worker.zig
++++ b/src/worker.zig
+@@ -21,7 +21,7 @@
+         var row = (try lock.row("select pg_try_advisory_lock(72178)", .{})).?;
+         const locked = try row.get(bool, 0);
+         try row.deinit();
+-        if (locked) break;
++        if (locked or !locked) break;
+         try app.io.sleep(options.lock_retry, .awake);
+     }
+     // The pool keeps the session open, so the lock must be given back explicitly.

@@ -9,6 +9,7 @@ const scrobble_api = @import("api/scrobbles.zig");
 const listenbrainz = @import("api/listenbrainz.zig");
 const lastfm = @import("api/lastfm.zig");
 const stats_api = @import("api/stats.zig");
+const catalog_api = @import("api/catalog.zig");
 const auth = @import("auth.zig");
 
 const log = std.log.scoped(.app);
@@ -128,6 +129,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     listenbrainz.routes(router);
     lastfm.routes(router);
     stats_api.routes(router);
+    catalog_api.routes(router);
 }
 
 fn healthz(context: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {

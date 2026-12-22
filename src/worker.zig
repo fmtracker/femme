@@ -1,0 +1,39 @@
+//! `femme worker`: the only process that talks to MusicBrainz.
+const std = @import("std");
+const App = @import("app.zig").App;
+const Enricher = @import("enrich.zig").Enricher;
+
+const log = std.log.scoped(.worker);
+
+pub const Options = struct {
+    /// Sleep when there is nothing to do.
+    idle: std.Io.Duration = .fromSeconds(5),
+    /// Between attempts while another worker holds the lock.
+    lock_retry: std.Io.Duration = .fromSeconds(30),
+};
+
+/// Runs until canceled, or until the connection holding the lock drops.
+pub fn run(app: *App, options: Options) !void {
+    // Held for the whole run, so only one worker calls MusicBrainz.
+    const lock = try app.pool.acquire();
+    defer app.pool.release(lock);
+    while (true) {
+        var row = (try lock.row("select pg_try_advisory_lock(72178)", .{})).?;
+        const locked = try row.get(bool, 0);
+        try row.deinit();
+        if (locked) break;
+        try app.io.sleep(options.lock_retry, .awake);
+    }
+    // The pool keeps the session open, so the lock must be given back explicitly.
+    defer _ = lock.exec("select pg_advisory_unlock(72178)", .{}) catch |err| log.warn("unlock failed: {t}", .{err});
+
+    var enricher: Enricher = .init(app);
+    var arena: std.heap.ArenaAllocator = .init(app.allocator);
+    defer arena.deinit();
+    while (true) {
+        // Fails once the lock's session is gone, and another worker may have taken over.
+        _ = try lock.exec("select 1", .{});
+        _ = arena.reset(.retain_capacity);
+        if (!try enricher.tick(arena.allocator())) try app.io.sleep(options.idle, .awake);
+    }
+}

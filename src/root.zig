@@ -9,12 +9,16 @@ pub const auth = @import("auth.zig");
 pub const catalog = @import("catalog.zig");
 pub const scrobbles = @import("scrobbles.zig");
 pub const stats = @import("stats.zig");
+pub const musicbrainz = @import("musicbrainz.zig");
+pub const enrich = @import("enrich.zig");
+pub const worker = @import("worker.zig");
 
 pub const Command = enum { serve, migrate, worker };
 
 /// Runs one command to completion; `serve` and `worker` only return on failure.
 pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config) !void {
     const conns = try pg.Pool.initUri(io, gpa, try std.Uri.parse(config.database_url), .{
+        // The worker holds one connection for its lock and works on another.
         .size = if (command == .serve) config.db_pool else 2,
     });
     defer conns.deinit();
@@ -30,7 +34,12 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
             std.log.info("listening on {f}", .{config.listen});
             try server.listen();
         },
-        .worker => return error.WorkerNotBuiltYet,
+        .worker => {
+            try db.checkSchema(conns, &db.migrations);
+            var state: app.App = .init(io, gpa, conns, config);
+            defer state.deinit();
+            try worker.run(&state, .{});
+        },
     }
 }
 
@@ -57,4 +66,7 @@ test {
     _ = catalog;
     _ = scrobbles;
     _ = stats;
+    _ = musicbrainz;
+    _ = enrich;
+    _ = worker;
 }
