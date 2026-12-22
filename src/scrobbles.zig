@@ -78,6 +78,14 @@ fn check(item: Submission, now: i64) ?Outcome {
     return null;
 }
 
+/// Why `submit` would ignore this item, for protocols that reject a whole request instead.
+pub fn rejection(app: *App, item: Submission) ?Outcome {
+    return switch (clean(item)) {
+        .bad => |reason| reason,
+        .ok => |ok| check(ok, std.Io.Clock.real.now(app.io).toSeconds()),
+    };
+}
+
 /// Stores the plays of one batch in a single transaction and says what became of each, in order.
 pub fn submit(app: *App, arena: Allocator, user_id: i64, source: Source, items: []const Submission) ![]Outcome {
     const outcomes = try arena.alloc(Outcome, items.len);

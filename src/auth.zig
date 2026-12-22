@@ -95,8 +95,7 @@ pub fn hit(conn: *pg.Conn, bucket: []const u8, window_seconds: i32) !i32 {
 
 /// Sessions expire after 30 days; other tokens last until revoked.
 pub fn createToken(app: *App, conn: *pg.Conn, user_id: i64, kind: TokenKind, name: ?[]const u8) !Token {
-    var secret: [16]u8 = undefined;
-    try app.io.randomSecure(&secret);
+    const secret = try newSecret(app.io);
     var row = (try conn.row(
         \\insert into tokens (user_id, kind, name, token_hash, expires_at)
         \\values ($1, $2, $3, $4, case when $2 = 'session' then now() + interval '30 days' end)
@@ -107,7 +106,22 @@ pub fn createToken(app: *App, conn: *pg.Conn, user_id: i64, kind: TokenKind, nam
     return token;
 }
 
-fn tokenHash(secret: [16]u8) [32]u8 {
+pub fn newSecret(io: std.Io) ![16]u8 {
+    var secret: [16]u8 = undefined;
+    try io.randomSecure(&secret);
+    return secret;
+}
+
+/// The secret behind 32 hex characters, or null when `text` is something else.
+pub fn parseSecret(text: []const u8) ?[16]u8 {
+    var secret: [16]u8 = undefined;
+    if (text.len != 32) return null;
+    _ = std.fmt.hexToBytes(&secret, text) catch return null;
+    return secret;
+}
+
+/// What the database stores instead of a secret.
+pub fn tokenHash(secret: [16]u8) [32]u8 {
     var out: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(&secret, &out, .{});
     return out;
@@ -115,9 +129,7 @@ fn tokenHash(secret: [16]u8) [32]u8 {
 
 /// The identity behind a live token, or null when it is malformed, unknown or expired.
 pub fn authenticate(conn: *pg.Conn, arena: Allocator, text: []const u8) !?Identity {
-    var secret: [16]u8 = undefined;
-    if (text.len != 32) return null;
-    _ = std.fmt.hexToBytes(&secret, text) catch return null;
+    const secret = parseSecret(text) orelse return null;
     const Row = struct { user_id: i64, token_id: i64, kind: []const u8, username: []const u8 };
     const row = try db.one(Row, conn, arena,
         \\select u.id, t.id, t.kind, u.username from tokens t join users u on u.id = t.user_id

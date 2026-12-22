@@ -6,6 +6,8 @@ const Config = @import("config.zig").Config;
 const api = @import("api/common.zig");
 const accounts = @import("api/accounts.zig");
 const scrobble_api = @import("api/scrobbles.zig");
+const listenbrainz = @import("api/listenbrainz.zig");
+const lastfm = @import("api/lastfm.zig");
 const auth = @import("auth.zig");
 
 const log = std.log.scoped(.app);
@@ -44,9 +46,16 @@ pub const App = struct {
     pub fn uncaughtError(_: *App, req: *httpz.Request, res: *httpz.Response, err: anyerror) void {
         // Only the path: query strings and bodies can carry credentials.
         log.warn("{t} {s}: {t}", .{ req.method, req.url.path, err });
-        api.fail(res, .internal, "internal error") catch {
+        writeFailure(req, res) catch {
             res.status = 500;
         };
+    }
+
+    /// Each protocol reports an internal error in its own shape.
+    fn writeFailure(req: *httpz.Request, res: *httpz.Response) !void {
+        if (std.mem.startsWith(u8, req.url.path, "/1/")) return listenbrainz.fail(res, 500, "internal error");
+        if (std.mem.startsWith(u8, req.url.path, "/2.0")) return lastfm.fail(req, res);
+        try api.fail(res, .internal, "internal error");
     }
 };
 
@@ -115,6 +124,8 @@ pub fn initServer(server: *Server, app: *App) !void {
     router.get("/healthz", healthz, .{});
     accounts.routes(router);
     scrobble_api.routes(router);
+    listenbrainz.routes(router);
+    lastfm.routes(router);
 }
 
 fn healthz(context: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {
