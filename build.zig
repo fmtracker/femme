@@ -7,7 +7,12 @@ pub fn build(b: *std.Build) void {
     const mod = b.addModule("femme", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
+        .optimize = optimize,
     });
+    const httpz = b.dependency("httpz", .{ .target = target, .optimize = optimize }).module("httpz");
+    const pg = b.dependency("pg", .{ .target = target, .optimize = optimize }).module("pg");
+    mod.addImport("httpz", httpz);
+    mod.addImport("pg", pg);
 
     const exe = b.addExecutable(.{
         .name = "femme",

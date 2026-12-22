@@ -1,2 +1,3 @@
 [files]
-extend-exclude = ["zig-pkg", ".zig-cache", "zig-out"]
+# build.zig.zon holds content hashes, which read as misspellings.
+extend-exclude = ["zig-pkg", ".zig-cache", "zig-out", "build.zig.zon"]
