@@ -1,0 +1,163 @@
+//! Registration, sessions, the caller's own account and its player tokens.
+const std = @import("std");
+const httpz = @import("httpz");
+const api = @import("common.zig");
+const auth = @import("../auth.zig");
+const db = @import("../db/db.zig");
+const RequestContext = @import("../app.zig").RequestContext;
+
+pub fn routes(router: anytype) void {
+    router.post("/v1/auth/register", register, .{});
+    router.post("/v1/auth/login", login, .{});
+    router.post("/v1/auth/logout", logout, .{});
+    router.get("/v1/me", me, .{});
+    router.patch("/v1/me", updateMe, .{});
+    router.delete("/v1/me", deleteMe, .{});
+    router.post("/v1/me/password", changePassword, .{});
+    router.get("/v1/me/tokens", listTokens, .{});
+    router.post("/v1/me/tokens", createToken, .{});
+    router.delete("/v1/me/tokens/:id", deleteToken, .{});
+}
+
+const Credentials = struct { username: []const u8, password: []const u8 };
+
+fn userJson(account: auth.Account) struct { username: []const u8, is_private: bool, created_at: i64 } {
+    return .{ .username = account.username, .is_private = account.is_private, .created_at = account.created_at };
+}
+
+fn register(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const app = context.app;
+    const body = api.parseBody(Credentials, req) catch return api.fail(res, .invalid_request, "expected username and password");
+    if (!auth.validUsername(body.username)) return api.fail(res, .invalid_request, "usernames are 2 to 32 letters, digits, _ or -");
+    if (!auth.validPassword(body.password)) return api.fail(res, .invalid_request, "passwords are 8 to 128 bytes");
+
+    const bucket = try std.fmt.allocPrint(req.arena, "register:{s}", .{try context.clientIp(req)});
+    {
+        const conn = try app.pool.acquire();
+        defer app.pool.release(conn);
+        if (try auth.hit(conn, bucket, 60 * 60) > 5) return api.fail(res, .rate_limited, "too many registrations, try again later");
+    }
+
+    const hash = try auth.hashPassword(app, req.arena, body.password);
+    const key = try auth.usernameKey(req.arena, body.username);
+
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    const account = try db.one(auth.Account, conn, req.arena, "insert into users (username, username_key, password_hash) values ($1, $2, $3) on conflict (username_key) do nothing returning " ++ auth.account_columns, .{ body.username, key, hash }) orelse {
+        try conn.rollback();
+        return api.fail(res, .username_taken, "that username is taken");
+    };
+    const token = try auth.createToken(app, conn, account.id, .session, null);
+    try conn.commit();
+
+    res.status = 201;
+    try res.json(.{ .token = &token.text, .user = userJson(account) }, .{});
+}
+
+/// Verifies the password, answering the request itself on failure.
+fn checkPassword(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, username: []const u8, password: []const u8, failure: api.Code) !?auth.Account {
+    return auth.login(context.app, req.arena, username, password, try context.clientIp(req)) catch |err| switch (err) {
+        error.BadCredentials => {
+            try api.fail(res, failure, "wrong username or password");
+            return null;
+        },
+        error.RateLimited => {
+            try api.fail(res, .rate_limited, "too many failed attempts, try again later");
+            return null;
+        },
+        else => return err,
+    };
+}
+
+fn login(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const body = api.parseBody(Credentials, req) catch return api.fail(res, .invalid_request, "expected username and password");
+    const account = try checkPassword(context, req, res, body.username, body.password, .unauthorized) orelse return;
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    const token = try auth.createToken(context.app, conn, account.id, .session, null);
+    try res.json(.{ .token = &token.text, .user = userJson(account) }, .{});
+}
+
+fn logout(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    _ = try context.app.pool.exec("delete from tokens where id = $1", .{caller.token_id});
+    res.status = 204;
+}
+
+fn respondWithAccount(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, user_id: i64) !void {
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    const account = try db.one(auth.Account, conn, req.arena, "select " ++ auth.account_columns ++ " from users where id = $1", .{user_id}) orelse
+        return api.fail(res, .unauthorized, "account no longer exists");
+    try res.json(userJson(account), .{});
+}
+
+fn me(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    try respondWithAccount(context, req, res, caller.user_id);
+}
+
+fn updateMe(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const body = api.parseBody(struct { is_private: bool }, req) catch return api.fail(res, .invalid_request, "expected is_private");
+    _ = try context.app.pool.exec("update users set is_private = $2 where id = $1", .{ caller.user_id, body.is_private });
+    try respondWithAccount(context, req, res, caller.user_id);
+}
+
+fn changePassword(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const body = api.parseBody(struct { current_password: []const u8, new_password: []const u8 }, req) catch
+        return api.fail(res, .invalid_request, "expected current_password and new_password");
+    if (!auth.validPassword(body.new_password)) return api.fail(res, .invalid_request, "passwords are 8 to 128 bytes");
+    _ = try checkPassword(context, req, res, caller.username, body.current_password, .forbidden) orelse return;
+    const hash = try auth.hashPassword(context.app, req.arena, body.new_password);
+
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    _ = try conn.exec("update users set password_hash = $2 where id = $1", .{ caller.user_id, hash });
+    _ = try conn.exec("delete from tokens where user_id = $1 and kind = 'session' and id <> $2", .{ caller.user_id, caller.token_id });
+    try conn.commit();
+    res.status = 204;
+}
+
+fn deleteMe(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const body = api.parseBody(struct { password: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected password");
+    _ = try checkPassword(context, req, res, caller.username, body.password, .forbidden) orelse return;
+    _ = try context.app.pool.exec("delete from users where id = $1", .{caller.user_id});
+    res.status = 204;
+}
+
+const TokenRow = struct { id: i64, kind: []const u8, name: ?[]const u8, created_at: i64 };
+
+fn listTokens(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    const tokens = try db.all(TokenRow, conn, req.arena, "select id, kind, name, extract(epoch from created_at)::bigint from tokens where user_id = $1 and kind <> 'session' order by id", .{caller.user_id});
+    try res.json(.{ .tokens = tokens }, .{});
+}
+
+fn createToken(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const body = api.parseBody(struct { name: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected name");
+    if (body.name.len == 0 or body.name.len > 100 or std.mem.findScalar(u8, body.name, 0) != null)
+        return api.fail(res, .invalid_request, "names are 1 to 100 bytes");
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    const token = try auth.createToken(context.app, conn, caller.user_id, .api, body.name);
+    res.status = 201;
+    try res.json(.{ .id = token.id, .kind = "api", .name = body.name, .created_at = token.created_at, .token = &token.text }, .{});
+}
+
+fn deleteToken(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const id = std.fmt.parseInt(i64, req.param("id").?, 10) catch return api.fail(res, .not_found, "no such token");
+    const deleted = try context.app.pool.exec("delete from tokens where id = $1 and user_id = $2 and kind <> 'session'", .{ id, caller.user_id });
+    if (deleted != 1) return api.fail(res, .not_found, "no such token");
+    res.status = 204;
+}

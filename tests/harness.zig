@@ -143,6 +143,18 @@ pub const TestApp = struct {
         self.allocator.destroy(self);
     }
 
+    /// Sends `body` as JSON with `Authorization: Bearer <token>` when a token is given.
+    pub fn json(self: *TestApp, method: std.http.Method, path: []const u8, token: ?[]const u8, body: anytype) !Response {
+        const arena = self.arena.allocator();
+        const bytes: ?[]const u8 = if (@TypeOf(body) == @TypeOf(null)) null else try std.json.Stringify.valueAlloc(arena, body, .{});
+        if (token) |t| return self.request(method, path, &.{.{ .name = "authorization", .value = try std.fmt.allocPrint(arena, "Bearer {s}", .{t}) }}, bytes);
+        return self.request(method, path, &.{}, bytes);
+    }
+
+    pub fn parse(self: *TestApp, comptime T: type, response: Response) !T {
+        return std.json.parseFromSliceLeaky(T, self.arena.allocator(), response.body, .{ .ignore_unknown_fields = true });
+    }
+
     pub fn request(self: *TestApp, method: std.http.Method, path: []const u8, headers: []const std.http.Header, body: ?[]const u8) !Response {
         const arena = self.arena.allocator();
         const url = try std.fmt.allocPrint(arena, "http://127.0.0.1:{d}{s}", .{ self.port, path });

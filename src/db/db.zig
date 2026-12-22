@@ -7,7 +7,9 @@ const Allocator = std.mem.Allocator;
 
 pub const Migration = struct { version: i32, name: []const u8, sql: []const u8 };
 
-pub const migrations = [_]Migration{};
+pub const migrations = [_]Migration{
+    .{ .version = 1, .name = "accounts", .sql = @embedFile("migrations/0001_accounts.sql") },
+};
 
 pub fn migrate(conns: *pg.Pool, list: []const Migration) !void {
     const conn = try conns.acquire();

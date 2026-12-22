@@ -5,6 +5,7 @@ pub const pg = @import("pg");
 pub const Config = @import("config.zig").Config;
 pub const db = @import("db/db.zig");
 pub const app = @import("app.zig");
+pub const auth = @import("auth.zig");
 
 pub const Command = enum { serve, migrate, worker };
 
@@ -49,4 +50,5 @@ test {
     _ = Config;
     _ = db;
     _ = app;
+    _ = auth;
 }

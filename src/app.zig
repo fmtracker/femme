@@ -4,6 +4,8 @@ const httpz = @import("httpz");
 const pg = @import("pg");
 const Config = @import("config.zig").Config;
 const api = @import("api/common.zig");
+const accounts = @import("api/accounts.zig");
+const auth = @import("auth.zig");
 
 const log = std.log.scoped(.app);
 
@@ -13,6 +15,7 @@ pub const App = struct {
     pool: *pg.Pool,
     config: Config,
     http_client: std.http.Client,
+    password_slots: std.Io.Semaphore = .{ .permits = 4 },
 
     pub fn init(io: std.Io, allocator: std.mem.Allocator, pool: *pg.Pool, config: Config) App {
         return .{
@@ -48,6 +51,39 @@ pub const App = struct {
 
 pub const RequestContext = struct {
     app: *App,
+
+    /// Who the `Authorization: <scheme> <token>` header names, if it names anyone.
+    pub fn identify(context: *RequestContext, req: *httpz.Request, scheme: []const u8) !?auth.Identity {
+        const header = req.header("authorization") orelse return null;
+        if (header.len <= scheme.len or !std.ascii.startsWithIgnoreCase(header, scheme) or header[scheme.len] != ' ') return null;
+        const conn = try context.app.pool.acquire();
+        defer context.app.pool.release(conn);
+        return auth.authenticate(conn, req.arena, header[scheme.len + 1 ..]);
+    }
+
+    pub const Access = enum {
+        /// Any live token: player tokens may scrobble and read.
+        any,
+        /// Account management needs a signed-in session.
+        session,
+    };
+
+    /// The `/v1` caller. Answers 401 or 403 itself and returns null when the request may not proceed.
+    pub fn require(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, access: Access) !?auth.Identity {
+        const caller = try context.identify(req, "Bearer") orelse {
+            try api.fail(res, .unauthorized, "missing or invalid token");
+            return null;
+        };
+        if (access == .session and caller.kind != .session) {
+            try api.fail(res, .forbidden, "this needs a signed-in session");
+            return null;
+        }
+        return caller;
+    }
+
+    pub fn clientIp(context: *RequestContext, req: *httpz.Request) ![]const u8 {
+        return auth.clientIp(req.arena, context.app.config.trust_proxy, req.address, req.header("x-forwarded-for"));
+    }
 };
 
 pub const Server = httpz.Server(*App);
@@ -76,6 +112,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     }
     const router = try server.router(.{ .middlewares = middlewares[0..count] });
     router.get("/healthz", healthz, .{});
+    accounts.routes(router);
 }
 
 fn healthz(context: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {
