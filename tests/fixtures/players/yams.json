@@ -1,0 +1,50 @@
+[
+  {
+    "method": "GET",
+    "target": "/2.0/?api_key=API_KEY&method=auth.gettoken&api_sig=API_SIG",
+    "content_type": null,
+    "user_agent": "python-requests/2.34.2",
+    "authorization": null,
+    "body": ""
+  },
+  {
+    "method": "GET",
+    "target": "/2.0/?token=REQUEST_TOKEN&api_key=API_KEY&method=auth.getsession&api_sig=API_SIG",
+    "content_type": null,
+    "user_agent": "python-requests/2.34.2",
+    "authorization": null,
+    "body": ""
+  },
+  {
+    "method": "POST",
+    "target": "/2.0/",
+    "content_type": "application/x-www-form-urlencoded",
+    "user_agent": "python-requests/2.34.2",
+    "authorization": null,
+    "body": "artist=Portishead&track=Roads&album=Dummy&duration=66.000&api_key=API_KEY&sk=SESSION_KEY&method=track.updateNowPlaying&context=mpd&api_sig=API_SIG"
+  },
+  {
+    "method": "POST",
+    "target": "/2.0/",
+    "content_type": "application/x-www-form-urlencoded",
+    "user_agent": "python-requests/2.34.2",
+    "authorization": null,
+    "body": "artist=Portishead&track=Roads&album=Dummy&duration=66.000&timestamp=1797925659.4576037&api_key=API_KEY&sk=SESSION_KEY&method=track.scrobble&api_sig=API_SIG"
+  },
+  {
+    "method": "POST",
+    "target": "/2.0/",
+    "content_type": "application/x-www-form-urlencoded",
+    "user_agent": "python-requests/2.34.2",
+    "authorization": null,
+    "body": "method=track.scrobble&api_key=API_KEY&sk=SESSION_KEY&track%5B0%5D=Roads&artist%5B0%5D=Portishead&timestamp%5B0%5D=1797925659.4576037&album%5B0%5D=Dummy&duration%5B0%5D=66.000&api_sig=API_SIG"
+  },
+  {
+    "method": "POST",
+    "target": "/2.0/",
+    "content_type": "application/x-www-form-urlencoded",
+    "user_agent": "python-requests/2.34.2",
+    "authorization": null,
+    "body": "method=track.scrobble&api_key=API_KEY&sk=SESSION_KEY&track%5B0%5D=Roads&artist%5B0%5D=Portishead&timestamp%5B0%5D=1797925659.4576037&album%5B0%5D=Dummy&duration%5B0%5D=66.000&api_sig=API_SIG"
+  }
+]

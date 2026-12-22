@@ -17,6 +17,7 @@ pub fn build(b: *std.Build) void {
     const options = b.addOptions();
     options.addOption([]const u8, "version", manifest.version);
     mod.addOptions("build_options", options);
+    mod.addAnonymousImport("openapi.yaml", .{ .root_source_file = b.path("openapi/openapi.yaml") });
 
     const exe = b.addExecutable(.{
         .name = "femme",

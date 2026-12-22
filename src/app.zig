@@ -129,6 +129,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     }
     const router = try server.router(.{ .middlewares = middlewares[0..count] });
     router.get("/healthz", healthz, .{});
+    router.get("/openapi.yaml", openapi, .{});
     accounts.routes(router);
     scrobble_api.routes(router);
     listenbrainz.routes(router);
@@ -137,6 +138,11 @@ pub fn initServer(server: *Server, app: *App) !void {
     catalog_api.routes(router);
     discovery.routes(router);
     art.routes(router);
+}
+
+fn openapi(_: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {
+    res.header("Content-Type", "application/yaml");
+    res.body = @embedFile("openapi.yaml");
 }
 
 fn healthz(context: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {

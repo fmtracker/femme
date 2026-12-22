@@ -216,6 +216,13 @@ fn sessionUser(call: Call) !?i64 {
     return identity.user_id;
 }
 
+/// Whole seconds. Some players send fractions (`1797925659.4576037`), which are dropped.
+fn parseSeconds(text: []const u8) ?i64 {
+    const point = std.mem.findScalar(u8, text, '.') orelse text.len;
+    for (text[@min(point + 1, text.len)..]) |c| if (!std.ascii.isDigit(c)) return null;
+    return std.fmt.parseInt(i64, text[0..point], 10) catch null;
+}
+
 /// The track parameters of one play; `suffix` is `""` or `"[i]"`.
 fn submission(call: Call, suffix: []const u8, listened_at: i64) !?scrobbles.Submission {
     const arena = call.req.arena;
@@ -224,7 +231,7 @@ fn submission(call: Call, suffix: []const u8, listened_at: i64) !?scrobbles.Subm
             return c.param(if (s.len == 0) name else try std.mem.concat(a, u8, &.{ name, s }));
         }
     }.get;
-    const seconds: ?i64 = if (try get(call, arena, "duration", suffix)) |text| std.fmt.parseInt(i64, text, 10) catch null else null;
+    const seconds: ?i64 = if (try get(call, arena, "duration", suffix)) |text| parseSeconds(text) else null;
     return .{
         .artist = try get(call, arena, "artist", suffix) orelse return null,
         .title = try get(call, arena, "track", suffix) orelse return null,
@@ -332,7 +339,7 @@ fn scrobble(call: Call) !void {
         if (shape == .indexed and timestamp == null and
             try call.param(try std.mem.concat(arena, u8, &.{ "artist", suffix })) == null and
             try call.param(try std.mem.concat(arena, u8, &.{ "track", suffix })) == null) continue;
-        const listened_at = std.fmt.parseInt(i64, timestamp orelse "", 10) catch
+        const listened_at = parseSeconds(timestamp orelse "") orelse
             return call.fail(.missing_parameter, "timestamp is required");
         try items.append(arena, try submission(call, suffix, listened_at) orelse
             return call.fail(.missing_parameter, "artist and track are required"));

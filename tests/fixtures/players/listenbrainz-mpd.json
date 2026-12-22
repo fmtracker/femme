@@ -1,0 +1,18 @@
+[
+  {
+    "method": "POST",
+    "target": "/1/submit-listens",
+    "content_type": "application/json",
+    "user_agent": "listenbrainz-mpd/2.6.0 (https://codeberg.org/elomatreb/listenbrainz-mpd)",
+    "authorization": "Token LISTENBRAINZ_TOKEN",
+    "body": "{\"listen_type\":\"playing_now\",\"payload\":[{\"track_metadata\":{\"artist_name\":\"Portishead\",\"track_name\":\"Roads\",\"release_name\":\"Dummy\",\"additional_info\":{\"artist_names\":[\"Portishead\"],\"duration_ms\":66000,\"media_player\":\"MPD\",\"submission_client\":\"listenbrainz-mpd\",\"submission_client_version\":\"2.6.0\"}}}]}"
+  },
+  {
+    "method": "POST",
+    "target": "/1/submit-listens",
+    "content_type": "application/json",
+    "user_agent": "listenbrainz-mpd/2.6.0 (https://codeberg.org/elomatreb/listenbrainz-mpd)",
+    "authorization": "Token LISTENBRAINZ_TOKEN",
+    "body": "{\"listen_type\":\"import\",\"payload\":[{\"listened_at\":1797925653,\"track_metadata\":{\"artist_name\":\"Portishead\",\"track_name\":\"Roads\",\"release_name\":\"Dummy\",\"additional_info\":{\"artist_names\":[\"Portishead\"],\"duration_ms\":66000,\"media_player\":\"MPD\",\"submission_client\":\"listenbrainz-mpd\",\"submission_client_version\":\"2.6.0\"}}}]}"
+  }
+]

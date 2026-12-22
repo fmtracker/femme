@@ -10,4 +10,5 @@ test {
     _ = @import("enrich_test.zig");
     _ = @import("discovery_test.zig");
     _ = @import("art_test.zig");
+    _ = @import("players_test.zig");
 }
