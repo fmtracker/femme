@@ -9,4 +9,5 @@ test {
     _ = @import("stats_test.zig");
     _ = @import("enrich_test.zig");
     _ = @import("discovery_test.zig");
+    _ = @import("art_test.zig");
 }

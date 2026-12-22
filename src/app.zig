@@ -11,6 +11,7 @@ const lastfm = @import("api/lastfm.zig");
 const stats_api = @import("api/stats.zig");
 const catalog_api = @import("api/catalog.zig");
 const discovery = @import("api/discovery.zig");
+const art = @import("art.zig");
 const auth = @import("auth.zig");
 
 const log = std.log.scoped(.app);
@@ -22,6 +23,9 @@ pub const App = struct {
     config: Config,
     http_client: std.http.Client,
     password_slots: std.Io.Semaphore = .{ .permits = 4 },
+    /// Upstream art fetches under way, and how long each may take.
+    art_fetches: std.atomic.Value(u32) = .init(0),
+    art_timeout: std.Io.Duration = .fromSeconds(5),
 
     pub fn init(io: std.Io, allocator: std.mem.Allocator, pool: *pg.Pool, config: Config) App {
         return .{
@@ -132,6 +136,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     stats_api.routes(router);
     catalog_api.routes(router);
     discovery.routes(router);
+    art.routes(router);
 }
 
 fn healthz(context: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {

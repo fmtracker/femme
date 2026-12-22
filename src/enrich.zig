@@ -8,6 +8,7 @@ const App = @import("app.zig").App;
 const catalog = @import("catalog.zig");
 const db = @import("db/db.zig");
 const musicbrainz = @import("musicbrainz.zig");
+const upstream = @import("upstream.zig");
 
 const log = std.log.scoped(.enrich);
 const Allocator = std.mem.Allocator;
@@ -138,15 +139,6 @@ fn year(date: []const u8) ?i16 {
     return if (value > 0) value else null;
 }
 
-/// Appends `text` as a query string value.
-fn encode(arena: Allocator, out: *std.ArrayList(u8), text: []const u8) !void {
-    for (text) |c| {
-        if (std.ascii.isAlphanumeric(c) or c == '-' or c == '.' or c == '_' or c == '~') {
-            try out.append(arena, c);
-        } else try out.print(arena, "%{X:0>2}", .{c});
-    }
-}
-
 /// Appends a Lucene phrase `field:"value"`.
 fn phrase(arena: Allocator, out: *std.ArrayList(u8), field: []const u8, value: []const u8) !void {
     try out.appendSlice(arena, field);
@@ -161,7 +153,7 @@ fn phrase(arena: Allocator, out: *std.ArrayList(u8), field: []const u8, value: [
 fn searchPath(arena: Allocator, entity: []const u8, query: []const u8, limit: u32) ![]const u8 {
     var path: std.ArrayList(u8) = .empty;
     try path.print(arena, "/ws/2/{s}?query=", .{entity});
-    try encode(arena, &path, query);
+    try upstream.encode(arena, &path, query);
     try path.print(arena, "&limit={d}&fmt=json", .{limit});
     return path.items;
 }

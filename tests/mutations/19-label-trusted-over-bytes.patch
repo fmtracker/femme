@@ -1,0 +1,12 @@
+Expect-fail: only real images are passed on
+--- a/src/art.zig
++++ b/src/art.zig
+@@ -61,7 +61,7 @@
+             return null;
+         },
+     };
+-    const content_type = imageType(response.body) orelse return null;
++    const content_type = imageType(response.body) orelse "image/";
+     // Both the label and the bytes must say image.
+     if (!std.ascii.startsWithIgnoreCase(response.content_type, content_type)) return null;
+     return .{ .source = source, .content_type = content_type, .body = response.body };
