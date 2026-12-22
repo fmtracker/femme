@@ -12,6 +12,7 @@ pub const stats = @import("stats.zig");
 pub const musicbrainz = @import("musicbrainz.zig");
 pub const enrich = @import("enrich.zig");
 pub const worker = @import("worker.zig");
+pub const taste = @import("taste.zig");
 
 pub const Command = enum { serve, migrate, worker };
 
@@ -69,4 +70,5 @@ test {
     _ = musicbrainz;
     _ = enrich;
     _ = worker;
+    _ = taste;
 }

@@ -2,6 +2,7 @@
 const std = @import("std");
 const App = @import("app.zig").App;
 const Enricher = @import("enrich.zig").Enricher;
+const taste = @import("taste.zig");
 
 const log = std.log.scoped(.worker);
 
@@ -34,6 +35,13 @@ pub fn run(app: *App, options: Options) !void {
         // Fails once the lock's session is gone, and another worker may have taken over.
         _ = try lock.exec("select 1", .{});
         _ = arena.reset(.retain_capacity);
-        if (!try enricher.tick(arena.allocator())) try app.io.sleep(options.idle, .awake);
+        var worked = try enricher.tick(arena.allocator());
+        if (taste.refreshDue(app, arena.allocator())) |refreshed| {
+            worked = worked or refreshed;
+        } else |err| {
+            if (err == error.Canceled) return error.Canceled;
+            log.warn("taste refresh failed: {t}", .{err});
+        }
+        if (!worked) try app.io.sleep(options.idle, .awake);
     }
 }

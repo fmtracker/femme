@@ -232,6 +232,9 @@ pub const Enricher = struct {
         }
         if (try enricher.enrichTrack(arena)) worked = true;
         if (try enricher.enrichArtist(arena)) worked = true;
+        if (enricher.genresAllowed()) {
+            if (enricher.seedGenre(arena) catch |err| try enricher.delayGenres(err)) worked = true;
+        }
         return worked;
     }
 
@@ -284,6 +287,61 @@ pub const Enricher = struct {
         errdefer db.rollback(conn);
         _ = try conn.exec("insert into genres (name, mbid) select * from unnest($1::text[], $2::uuid[]) on conflict do nothing", .{ names.items, mbids.items });
         _ = try conn.exec("insert into sync_state (key, done_at) values ('genres', now()) on conflict (key) do update set done_at = now()", .{});
+        try conn.commit();
+        return true;
+    }
+
+    /// Imports the artists MusicBrainz tags with the most played genre not seeded in 90 days, so
+    /// there is something to recommend while few people are here. Known artists are left alone.
+    fn seedGenre(enricher: *Enricher, arena: Allocator) !bool {
+        const app = enricher.app;
+        const Due = struct { id: i64, name: []const u8 };
+        const genre = blk: {
+            const conn = try app.pool.acquire();
+            defer app.pool.release(conn);
+            break :blk try db.one(Due, conn, arena,
+                \\select g.id, g.name from genres g
+                \\join track_genres tg on tg.genre_id = g.id
+                \\join scrobbles s on s.track_id = tg.track_id
+                \\where g.seeded_at is null or g.seeded_at < now() - interval '90 days'
+                \\group by g.id order by count(*) desc, g.id limit 1
+            , .{}) orelse return false;
+        };
+        var query: std.ArrayList(u8) = .empty;
+        try phrase(arena, &query, "tag", genre.name);
+        const search = try enricher.getJson(ArtistSearch, arena, try searchPath(arena, "artist", query.items, 100));
+
+        const conn = try app.pool.acquire();
+        defer app.pool.release(conn);
+        try conn.begin();
+        errdefer db.rollback(conn);
+        for (search.artists) |found| {
+            const name = catalog.cleanText(found.name) orelse continue;
+            if (found.id.len != 36) continue;
+            const country = if (found.country) |code| if (code.len == 2) code else null else null;
+            var row = try conn.row(
+                \\insert into artists (name, name_key, mbid, country, enrich_state) values ($1, text_key($1), $2, $3, 'done')
+                \\on conflict (name_key) do nothing returning id
+            , .{ name, found.id, country }) orelse continue;
+            const artist_id = try row.get(i64, 0);
+            try row.deinit();
+
+            var names: std.ArrayList([]const u8) = .empty;
+            var votes: std.ArrayList(i32) = .empty;
+            for (found.tags) |tag| {
+                if (tag.count <= 0 or catalog.cleanText(tag.name) == null) continue;
+                try names.append(arena, tag.name);
+                try votes.append(arena, std.math.cast(i32, tag.count) orelse std.math.maxInt(i32));
+            }
+            // Only tags that are genres we know.
+            _ = try conn.exec(
+                \\insert into artist_genres
+                \\select $1, g.id, v.votes from unnest($2::text[], $3::int[]) as v(name, votes)
+                \\join genres g on g.name = v.name order by v.votes desc, v.name limit 10
+                \\on conflict do nothing
+            , .{ artist_id, names.items, votes.items });
+        }
+        _ = try conn.exec("update genres set seeded_at = now() where id = $1", .{genre.id});
         try conn.commit();
         return true;
     }
