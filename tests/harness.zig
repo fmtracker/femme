@@ -151,6 +151,33 @@ pub const TestApp = struct {
         return self.request(method, path, &.{}, bytes);
     }
 
+    pub const User = struct { id: i64, name: []const u8, token: []const u8 };
+
+    /// A signed-in user created directly, skipping password hashing and the registration limit.
+    pub fn user(self: *TestApp, name: []const u8) !User {
+        const conn = try self.pool.acquire();
+        defer self.pool.release(conn);
+        var row = (try conn.row("insert into users (username, username_key, password_hash) values ($1, lower($1), 'unused') returning id", .{name})).?;
+        const id = try row.get(i64, 0);
+        try row.deinit();
+        return .{ .id = id, .name = name, .token = try self.newToken(id, .session) };
+    }
+
+    pub fn newToken(self: *TestApp, user_id: i64, kind: femme.auth.TokenKind) ![]const u8 {
+        const conn = try self.pool.acquire();
+        defer self.pool.release(conn);
+        const created = try femme.auth.createToken(&self.app, conn, user_id, kind, null);
+        return self.arena.allocator().dupe(u8, &created.text);
+    }
+
+    /// The single integer a query returns.
+    pub fn count(self: *TestApp, sql: []const u8) !i64 {
+        var row = (try self.pool.row(sql, .{})).?;
+        const value = try row.get(i64, 0);
+        try row.deinit();
+        return value;
+    }
+
     pub fn parse(self: *TestApp, comptime T: type, response: Response) !T {
         return std.json.parseFromSliceLeaky(T, self.arena.allocator(), response.body, .{ .ignore_unknown_fields = true });
     }

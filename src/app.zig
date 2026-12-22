@@ -5,6 +5,7 @@ const pg = @import("pg");
 const Config = @import("config.zig").Config;
 const api = @import("api/common.zig");
 const accounts = @import("api/accounts.zig");
+const scrobble_api = @import("api/scrobbles.zig");
 const auth = @import("auth.zig");
 
 const log = std.log.scoped(.app);
@@ -113,6 +114,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     const router = try server.router(.{ .middlewares = middlewares[0..count] });
     router.get("/healthz", healthz, .{});
     accounts.routes(router);
+    scrobble_api.routes(router);
 }
 
 fn healthz(context: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {

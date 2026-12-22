@@ -1,0 +1,67 @@
+//! Artists, albums and tracks, keyed by normalised name.
+const std = @import("std");
+const pg = @import("pg");
+const Submission = @import("scrobbles.zig").Submission;
+
+const max_text = 800;
+
+/// The trimmed name, or null unless it is 1 to 800 bytes of UTF-8 without control characters.
+pub fn cleanText(raw: []const u8) ?[]const u8 {
+    const text = std.mem.trim(u8, raw, " \t\r\n");
+    if (text.len == 0 or text.len > max_text) return null;
+    var view = std.unicode.Utf8View.init(text) catch return null;
+    var points = view.iterator();
+    while (points.nextCodepoint()) |c| if (c < 0x20 or (c >= 0x7f and c <= 0x9f)) return null;
+    return text;
+}
+
+pub const Resolved = struct { track_id: i64, album_id: ?i64 };
+
+/// Finds or creates the rows for a submission whose names passed `cleanText`.
+/// Runs outside any transaction so concurrent batches cannot deadlock; an unused row is harmless.
+pub fn resolve(conn: *pg.Conn, item: Submission) !Resolved {
+    const artist_id = try resolveArtist(conn, item.artist);
+    var album_id: ?i64 = null;
+    if (item.album) |title| {
+        const owner = if (item.album_artist) |name| try resolveArtist(conn, name) else artist_id;
+        album_id = try findOrInsert(conn,
+            "select id from albums where artist_id = $1 and title_key = text_key($2)",
+            "insert into albums (artist_id, title, title_key) values ($1, $2, text_key($2)) on conflict do nothing returning id",
+            .{ owner, title },
+        );
+    }
+    const track_id = try findOrInsert(conn,
+        "select id from tracks where artist_id = $1 and title_key = text_key($2)",
+        "insert into tracks (artist_id, title, title_key) values ($1, $2, text_key($2)) on conflict do nothing returning id",
+        .{ artist_id, item.title },
+    );
+    if (item.duration_ms != null or item.recording_mbid != null) {
+        _ = try conn.exec(
+            \\update tracks set duration_ms = coalesce(duration_ms, $2), mbid = coalesce(mbid, $3)
+            \\where id = $1 and ((duration_ms is null and $2::int is not null) or (mbid is null and $3::uuid is not null))
+        , .{ track_id, item.duration_ms, item.recording_mbid });
+    }
+    return .{ .track_id = track_id, .album_id = album_id };
+}
+
+fn resolveArtist(conn: *pg.Conn, name: []const u8) !i64 {
+    return findOrInsert(conn,
+        "select id from artists where name_key = text_key($1)",
+        "insert into artists (name, name_key) values ($1, text_key($1)) on conflict do nothing returning id",
+        .{name},
+    );
+}
+
+fn findOrInsert(conn: *pg.Conn, select: []const u8, insert: []const u8, args: anytype) !i64 {
+    if (try queryId(conn, select, args)) |id| return id;
+    if (try queryId(conn, insert, args)) |id| return id;
+    // Someone else inserted it between the two statements.
+    return try queryId(conn, select, args) orelse error.CatalogRowVanished;
+}
+
+fn queryId(conn: *pg.Conn, sql: []const u8, args: anytype) !?i64 {
+    var row = try conn.row(sql, args) orelse return null;
+    const id = try row.get(i64, 0);
+    try row.deinit();
+    return id;
+}

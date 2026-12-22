@@ -1,0 +1,11 @@
+Expect-fail: composed and decomposed spellings are one artist
+--- a/src/db/migrations/0002_catalog.sql
++++ b/src/db/migrations/0002_catalog.sql
+@@ -1,6 +1,6 @@
+ -- The lookup key of a name: NFC, single spaces, trimmed, lowercased the same way on every machine.
+ create function text_key(t text) returns text language sql immutable strict parallel safe as $$
+-  select lower(btrim(regexp_replace(normalize(t, NFC) collate "pg_c_utf8", '\s+', ' ', 'g')) collate "pg_c_utf8")
++  select lower(btrim(regexp_replace(t collate "pg_c_utf8", '\s+', ' ', 'g')) collate "pg_c_utf8")
+ $$;
+ 
+ -- text_key without punctuation and spaces, for matching against other catalogs.
