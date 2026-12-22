@@ -1,0 +1,12 @@
+Expect-fail: missing, malformed and expired tokens are unauthorized
+--- a/src/auth.zig
++++ b/src/auth.zig
+@@ -121,7 +121,7 @@
+     const Row = struct { user_id: i64, token_id: i64, kind: []const u8, username: []const u8 };
+     const row = try db.one(Row, conn, arena,
+         \\select u.id, t.id, t.kind, u.username from tokens t join users u on u.id = t.user_id
+-        \\where t.token_hash = $1 and (t.expires_at is null or t.expires_at > now())
++        \\where t.token_hash = $1
+     , .{&tokenHash(secret)}) orelse return null;
+     return .{
+         .user_id = row.user_id,

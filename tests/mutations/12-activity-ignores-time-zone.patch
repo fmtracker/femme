@@ -1,0 +1,10 @@
+Expect-fail: activity is bucketed in the requested time zone
+--- a/src/stats.zig
++++ b/src/stats.zig
+@@ -118,5 +118,5 @@
+ fn activitySql(comptime label: []const u8) []const u8 {
+     // Labels are zero-padded or single digits, so text order is calendar order.
+     return plays ++ "select " ++ label ++ " as bucket, " ++ totals_columns ++
+-        " from (select p.ms, p.listened_at at time zone $4 as local from p) p group by 1 order by 1";
++        " from (select p.ms, p.listened_at at time zone coalesce(nullif($4, $4), 'UTC') as local from p) p group by 1 order by 1";
+ }

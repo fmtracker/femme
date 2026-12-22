@@ -1,0 +1,12 @@
+Expect-fail: a batch with one bad item stores the rest and escapes names
+--- a/src/api/lastfm.zig
++++ b/src/api/lastfm.zig
+@@ -117,7 +117,7 @@
+ fn escape(out: *std.Io.Writer, text: []const u8) !void {
+     for (text) |c| switch (c) {
+         '&' => try out.writeAll("&amp;"),
+-        '<' => try out.writeAll("&lt;"),
++        '<' => try out.writeByte(c),
+         '>' => try out.writeAll("&gt;"),
+         '"' => try out.writeAll("&quot;"),
+         '\'' => try out.writeAll("&apos;"),

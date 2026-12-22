@@ -1,0 +1,1502 @@
+openapi: "3.1.0"
+info:
+  title: femme
+  version: "0.1.0"
+  description: "Listening tracker API: scrobbling, statistics, discovery and cover art. Times are Unix seconds."
+servers:
+  - url: "/"
+paths:
+  /v1/auth/register:
+    post:
+      operationId: register
+      summary: Create an account and sign in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Credentials"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Session"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "409":
+          "$ref": "#/components/responses/UsernameTaken"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+  /v1/auth/login:
+    post:
+      operationId: login
+      summary: Sign in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Credentials"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Session"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+  /v1/auth/logout:
+    post:
+      operationId: logout
+      summary: End the current session
+      description: Needs a session token.
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  /v1/me:
+    get:
+      operationId: getMe
+      summary: Own account
+      description: Needs a session token.
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/User"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+    patch:
+      operationId: updateMe
+      summary: Change privacy
+      description: Needs a session token.
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["is_private"]
+              properties:
+                is_private:
+                  type: boolean
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/User"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+    delete:
+      operationId: deleteMe
+      summary: Delete the account and all its data
+      description: Needs a session token.
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["password"]
+              properties:
+                password:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+  /v1/me/password:
+    post:
+      operationId: changePassword
+      summary: Change the password and end other sessions
+      description: Needs a session token.
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["current_password", "new_password"]
+              properties:
+                current_password:
+                  type: string
+                new_password:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+  /v1/me/tokens:
+    get:
+      operationId: listTokens
+      summary: Player tokens
+      description: Needs a session token.
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["tokens"]
+                properties:
+                  tokens:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Token"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+    post:
+      operationId: createToken
+      summary: "Create an API token, shown only here"
+      description: Needs a session token.
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["name"]
+              properties:
+                name:
+                  type: string
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - "$ref": "#/components/schemas/Token"
+                  - type: object
+                    required: ["token"]
+                    properties:
+                      token:
+                        type: string
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/me/tokens/{id}":
+    delete:
+      operationId: deleteToken
+      summary: Revoke a player token
+      description: Needs a session token.
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/me/lastfm/approve:
+    post:
+      operationId: approveLastfm
+      summary: Approve a Last.fm request token
+      description: Needs a session token.
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["token"]
+              properties:
+                token:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/me/neighbours:
+    get:
+      operationId: neighbours
+      summary: Users with similar taste
+      description: Needs a session token.
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  "$ref": "#/components/schemas/Neighbour"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  /v1/me/recommendations:
+    get:
+      operationId: recommendations
+      summary: Unheard artists or tracks
+      description: Needs a session token.
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "tracks"]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Recommendations"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  /v1/scrobbles:
+    post:
+      operationId: submitScrobbles
+      summary: Submit 1 to 1000 plays
+      description: Any token.
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["scrobbles"]
+              properties:
+                scrobbles:
+                  type: array
+                  items:
+                    "$ref": "#/components/schemas/Submission"
+                  minItems: 1
+                  maxItems: 1000
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/BatchResult"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+  "/v1/scrobbles/{id}":
+    delete:
+      operationId: deleteScrobble
+      summary: Delete an own play
+      description: Needs a session token.
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/now-playing:
+    put:
+      operationId: setNowPlaying
+      summary: Set what is playing
+      description: Any token.
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/NowPlayingSubmission"
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+    delete:
+      operationId: clearNowPlaying
+      summary: Clear what is playing
+      description: Any token.
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+  "/v1/users/{username}":
+    get:
+      operationId: getProfile
+      summary: Totals and what is playing
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Profile"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/scrobbles":
+    get:
+      operationId: history
+      summary: "Plays, newest first"
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: string
+          description: The next value of the previous page
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/History"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/stats/summary":
+    get:
+      operationId: summary
+      summary: "Counts, listening time and streaks"
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+        - "$ref": "#/components/parameters/From"
+        - "$ref": "#/components/parameters/To"
+        - "$ref": "#/components/parameters/Tz"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Summary"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/stats/activity":
+    get:
+      operationId: activity
+      summary: Plays over time
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+        - "$ref": "#/components/parameters/From"
+        - "$ref": "#/components/parameters/To"
+        - "$ref": "#/components/parameters/Tz"
+        - name: bucket
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: ["day", "week", "month", "hour_of_day", "weekday"]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  "$ref": "#/components/schemas/Bucket"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/top/{kind}":
+    get:
+      operationId: top
+      summary: Most played
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+        - "$ref": "#/components/parameters/From"
+        - "$ref": "#/components/parameters/To"
+        - "$ref": "#/components/parameters/Tz"
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums", "tracks", "genres", "countries", "years"]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/TopItem"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/similarity":
+    get:
+      operationId: similarity
+      summary: Shared taste with the caller
+      description: Any token.
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Similarity"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/artists/{id}":
+    get:
+      operationId: getArtist
+      summary: Artist metadata and totals
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Artist"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/albums/{id}":
+    get:
+      operationId: getAlbum
+      summary: Album metadata and totals
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Album"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/tracks/{id}":
+    get:
+      operationId: getTrack
+      summary: Track metadata and totals
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Track"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/genres:
+    get:
+      operationId: listGenres
+      summary: Genres by name
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Part of a name
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["genres"]
+                properties:
+                  genres:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Named"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+  "/v1/genres/{id}":
+    get:
+      operationId: getGenre
+      summary: Top artists and related genres
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/GenrePage"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/art/albums/{id}":
+    get:
+      operationId: albumArt
+      summary: "Album cover, or a placeholder"
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - "$ref": "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Success
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+            "image/svg+xml": {}
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/art/artists/{id}":
+    get:
+      operationId: artistArt
+      summary: "Artist image, or a placeholder"
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - "$ref": "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Success
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+            "image/svg+xml": {}
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /1/submit-listens:
+    post:
+      operationId: submitListens
+      summary: ListenBrainz submission
+      security:
+        - listenbrainz: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Listens"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Status"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ListenBrainzError"
+        "401":
+          description: Error
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ListenBrainzError"
+  /1/validate-token:
+    get:
+      operationId: validateToken
+      summary: ListenBrainz token check
+      security:
+        - listenbrainz: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["code", "message", "valid"]
+                properties:
+                  code:
+                    type: integer
+                  message:
+                    type: string
+                  valid:
+                    type: boolean
+                  user_name:
+                    type: string
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ListenBrainzError"
+  /1/playing-now/delete:
+    post:
+      operationId: deletePlayingNow
+      summary: "ListenBrainz: clear playing now"
+      security:
+        - listenbrainz: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Status"
+        "401":
+          description: Error
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ListenBrainzError"
+  /2.0/:
+    get:
+      operationId: lastfmRead
+      summary: Last.fm auth.getToken and auth.getSession
+      parameters:
+        - name: method
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: api_key
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: token
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["xml", "json"]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/xml: {}
+            application/json: {}
+        "400":
+          description: "Last.fm errors 3, 6, 10 and 29"
+        "403":
+          description: "Last.fm errors 4, 9, 14 and 15"
+        "503":
+          description: Last.fm error 16
+    post:
+      operationId: lastfmCall
+      summary: "Last.fm 2.0 methods; api_sig is not verified"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/xml: {}
+            application/json: {}
+        "400":
+          description: "Last.fm errors 3, 6, 10 and 29"
+        "403":
+          description: "Last.fm errors 4, 9, 14 and 15"
+        "503":
+          description: Last.fm error 16
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              "$ref": "#/components/schemas/LastfmForm"
+  /api/auth/:
+    get:
+      operationId: lastfmApprovalPage
+      summary: Where a desktop player sends the browser
+      parameters:
+        - name: api_key
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to the website
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Health check
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Status"
+        "503":
+          description: The database does not answer
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Status"
+  /openapi.yaml:
+    get:
+      operationId: getOpenAPISpec
+      summary: OpenAPI specification
+      responses:
+        "200":
+          description: Success
+          content:
+            application/yaml:
+              schema:
+                type: string
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: "Authorization: Bearer <token>"
+    listenbrainz:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: "Authorization: Token <token>"
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+    Username:
+      name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    From:
+      name: from
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: "Unix seconds, inclusive"
+    To:
+      name: to
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: "Unix seconds, exclusive"
+    Tz:
+      name: tz
+      in: query
+      required: false
+      schema:
+        type: string
+      description: "IANA time zone, default UTC"
+    Size:
+      name: size
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: ["small", "medium", "large"]
+      description: Default medium
+  responses:
+    BadRequest:
+      description: Bad Request
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+    Forbidden:
+      description: Forbidden
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+    NotFound:
+      description: Not Found
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+    UsernameTaken:
+      description: Username Taken
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+    RateLimited:
+      description: Rate Limited
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: object
+      required: ["error"]
+      properties:
+        error:
+          type: object
+          required: ["code", "message"]
+          properties:
+            code:
+              type: string
+              enum: ["invalid_request", "unauthorized", "forbidden", "not_found", "username_taken", "rate_limited", "internal"]
+            message:
+              type: string
+    ListenBrainzError:
+      type: object
+      required: ["code", "error"]
+      properties:
+        code:
+          type: integer
+        error:
+          type: string
+    Credentials:
+      type: object
+      required: ["username", "password"]
+      properties:
+        username:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{2,32}$"
+        password:
+          type: string
+          description: "8 to 128 bytes"
+    User:
+      type: object
+      required: ["username", "is_private", "created_at"]
+      properties:
+        username:
+          type: string
+        is_private:
+          type: boolean
+        created_at:
+          type: integer
+    Session:
+      type: object
+      required: ["token", "user"]
+      properties:
+        token:
+          type: string
+        user:
+          "$ref": "#/components/schemas/User"
+    Token:
+      type: object
+      required: ["id", "kind", "name", "created_at"]
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          enum: ["api", "lastfm"]
+        name:
+          type: ["string", "null"]
+        created_at:
+          type: integer
+    Submission:
+      type: object
+      required: ["artist", "title", "listened_at"]
+      properties:
+        artist:
+          type: string
+        title:
+          type: string
+        album:
+          type: ["string", "null"]
+        album_artist:
+          type: ["string", "null"]
+        recording_mbid:
+          type: ["string", "null"]
+        listened_at:
+          type: integer
+          description: "Unix seconds, playback start"
+        duration_ms:
+          type: ["integer", "null"]
+        played_ms:
+          type: ["integer", "null"]
+        client:
+          type: ["string", "null"]
+    NowPlayingSubmission:
+      type: object
+      required: ["artist", "title"]
+      properties:
+        artist:
+          type: string
+        title:
+          type: string
+        album:
+          type: ["string", "null"]
+        album_artist:
+          type: ["string", "null"]
+        recording_mbid:
+          type: ["string", "null"]
+        duration_ms:
+          type: ["integer", "null"]
+        client:
+          type: ["string", "null"]
+    BatchResult:
+      type: object
+      required: ["accepted", "duplicates", "ignored", "results"]
+      properties:
+        accepted:
+          type: integer
+        duplicates:
+          type: integer
+        ignored:
+          type: integer
+        results:
+          type: array
+          items:
+            type: string
+            enum: ["accepted", "duplicate", "too_short", "bad_artist", "bad_track", "too_old", "too_new"]
+    Named:
+      type: object
+      required: ["id", "name"]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+    Titled:
+      type: object
+      required: ["id", "title"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+    Scrobble:
+      type: object
+      required: ["id", "listened_at", "artist", "track", "album", "client", "source"]
+      properties:
+        id:
+          type: integer
+        listened_at:
+          type: integer
+        artist:
+          "$ref": "#/components/schemas/Named"
+        track:
+          "$ref": "#/components/schemas/Titled"
+        album:
+          oneOf:
+            - "$ref": "#/components/schemas/Titled"
+            - type: "null"
+        client:
+          type: ["string", "null"]
+        source:
+          type: string
+          enum: ["native", "listenbrainz", "lastfm"]
+    History:
+      type: object
+      required: ["scrobbles", "next"]
+      properties:
+        scrobbles:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Scrobble"
+        next:
+          type: ["string", "null"]
+          description: Pass as before for the next page
+    NowPlaying:
+      type: object
+      required: ["artist", "track", "album", "client", "started_at"]
+      properties:
+        artist:
+          "$ref": "#/components/schemas/Named"
+        track:
+          "$ref": "#/components/schemas/Titled"
+        album:
+          oneOf:
+            - "$ref": "#/components/schemas/Titled"
+            - type: "null"
+        client:
+          type: ["string", "null"]
+        started_at:
+          type: integer
+    Totals:
+      type: object
+      required: ["plays", "listening_ms", "unknown_duration_plays"]
+      properties:
+        plays:
+          type: integer
+        listening_ms:
+          type: integer
+        unknown_duration_plays:
+          type: integer
+    Profile:
+      type: object
+      required: ["username", "created_at", "plays", "listening_ms", "unknown_duration_plays", "now_playing"]
+      properties:
+        username:
+          type: string
+        created_at:
+          type: integer
+        plays:
+          type: integer
+        listening_ms:
+          type: integer
+        unknown_duration_plays:
+          type: integer
+        now_playing:
+          oneOf:
+            - "$ref": "#/components/schemas/NowPlaying"
+            - type: "null"
+    Summary:
+      type: object
+      required: ["plays", "listening_ms", "unknown_duration_plays", "artists", "albums", "tracks", "first_at", "last_at", "longest_streak_days", "current_streak_days"]
+      properties:
+        plays:
+          type: integer
+        listening_ms:
+          type: integer
+        unknown_duration_plays:
+          type: integer
+        artists:
+          type: integer
+        albums:
+          type: integer
+        tracks:
+          type: integer
+        first_at:
+          type: ["integer", "null"]
+        last_at:
+          type: ["integer", "null"]
+        longest_streak_days:
+          type: integer
+        current_streak_days:
+          type: integer
+    TopItem:
+      type: object
+      required: ["name", "plays", "listening_ms", "unknown_duration_plays"]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        artist:
+          type: string
+        plays:
+          type: integer
+        listening_ms:
+          type: integer
+        unknown_duration_plays:
+          type: integer
+    Bucket:
+      type: object
+      required: ["bucket", "plays", "listening_ms", "unknown_duration_plays"]
+      properties:
+        bucket:
+          oneOf:
+            - type: string
+            - type: integer
+          description: "Date or month text; 0-23 for hour_of_day; 1 (Monday) to 7 for weekday"
+        plays:
+          type: integer
+        listening_ms:
+          type: integer
+        unknown_duration_plays:
+          type: integer
+    Genre:
+      type: object
+      required: ["id", "name", "votes"]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        votes:
+          type: integer
+    Artist:
+      type: object
+      required: ["id", "name", "mbid", "country", "genres", "plays", "listeners"]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        mbid:
+          type: ["string", "null"]
+        country:
+          type: ["string", "null"]
+        genres:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Genre"
+        plays:
+          type: integer
+        listeners:
+          type: integer
+    Album:
+      type: object
+      required: ["id", "title", "artist", "mbid", "release_year", "genres", "plays", "listeners"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        artist:
+          "$ref": "#/components/schemas/Named"
+        mbid:
+          type: ["string", "null"]
+        release_year:
+          type: ["integer", "null"]
+        genres:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Genre"
+        plays:
+          type: integer
+        listeners:
+          type: integer
+    Track:
+      type: object
+      required: ["id", "title", "artist", "mbid", "duration_ms", "release_year", "genres", "plays", "listeners"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        artist:
+          "$ref": "#/components/schemas/Named"
+        mbid:
+          type: ["string", "null"]
+        duration_ms:
+          type: ["integer", "null"]
+        release_year:
+          type: ["integer", "null"]
+        genres:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Genre"
+        plays:
+          type: integer
+        listeners:
+          type: integer
+    Neighbour:
+      type: object
+      required: ["username", "shared_taste", "shared_artists", "shared_genres"]
+      properties:
+        username:
+          type: string
+        shared_taste:
+          type: number
+        shared_artists:
+          type: array
+          items:
+            type: string
+        shared_genres:
+          type: array
+          items:
+            type: string
+    Similarity:
+      type: object
+      required: ["username", "shared_taste"]
+      properties:
+        username:
+          type: string
+        shared_taste:
+          type: ["number", "null"]
+          description: "0 to 100; null under 20 plays for either user"
+    Recommendations:
+      type: object
+      required: ["status", "items"]
+      properties:
+        status:
+          type: string
+          enum: ["ready", "not_enough_data"]
+        items:
+          type: array
+          items:
+            type: object
+            required: ["item", "score", "because_genres"]
+            properties:
+              item:
+                type: object
+                required: ["id", "name"]
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  artist:
+                    type: string
+              score:
+                type: number
+              because_genres:
+                type: array
+                items:
+                  type: string
+    GenrePage:
+      type: object
+      required: ["id", "name", "top_artists", "related"]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        top_artists:
+          type: array
+          items:
+            type: object
+            required: ["id", "name", "plays"]
+            properties:
+              id:
+                type: integer
+              name:
+                type: string
+              plays:
+                type: integer
+        related:
+          type: array
+          items:
+            type: object
+            required: ["id", "name", "score"]
+            properties:
+              id:
+                type: integer
+              name:
+                type: string
+              score:
+                type: number
+    Listens:
+      type: object
+      required: ["listen_type", "payload"]
+      properties:
+        listen_type:
+          type: string
+          enum: ["single", "playing_now", "import"]
+        payload:
+          type: array
+          items:
+            type: object
+            required: ["track_metadata"]
+            properties:
+              listened_at:
+                type: integer
+              track_metadata:
+                type: object
+                required: ["artist_name", "track_name"]
+                properties:
+                  artist_name:
+                    type: string
+                  track_name:
+                    type: string
+                  release_name:
+                    type: string
+                  additional_info:
+                    type: object
+    Status:
+      type: object
+      required: ["status"]
+      properties:
+        status:
+          type: string
+    LastfmForm:
+      type: object
+      required: ["method", "api_key"]
+      properties:
+        method:
+          type: string
+          enum: ["auth.getToken", "auth.getSession", "auth.getMobileSession", "track.updateNowPlaying", "track.scrobble"]
+        api_key:
+          type: string
+        api_sig:
+          type: string
+          description: Accepted and not verified
+        sk:
+          type: string
+        token:
+          type: string
+        username:
+          type: string
+        password:
+          type: string
+        artist:
+          type: string
+        track:
+          type: string
+        timestamp:
+          type: string
+        album:
+          type: string
+        albumArtist:
+          type: string
+        duration:
+          type: string
+        format:
+          type: string
+          enum: ["xml", "json"]

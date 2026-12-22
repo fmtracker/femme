@@ -1,0 +1,49 @@
+//! The `/v1` error shape and body parsing shared by the handlers.
+const std = @import("std");
+const httpz = @import("httpz");
+
+pub const Code = enum {
+    invalid_request,
+    unauthorized,
+    forbidden,
+    not_found,
+    username_taken,
+    rate_limited,
+    internal,
+
+    fn status(code: Code) u16 {
+        return switch (code) {
+            .invalid_request => 400,
+            .unauthorized => 401,
+            .forbidden => 403,
+            .not_found => 404,
+            .username_taken => 409,
+            .rate_limited => 429,
+            .internal => 500,
+        };
+    }
+};
+
+pub fn fail(res: *httpz.Response, code: Code, message: []const u8) !void {
+    res.status = code.status();
+    try res.json(.{ .@"error" = .{ .code = @tagName(code), .message = message } }, .{});
+}
+
+/// The JSON body as `T`, ignoring unknown fields. Slices live as long as the request.
+pub fn parseBody(comptime T: type, req: *httpz.Request) error{ InvalidRequest, OutOfMemory }!T {
+    const body = req.body() orelse return error.InvalidRequest;
+    return std.json.parseFromSliceLeaky(T, req.arena, body, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidRequest,
+    };
+}
+
+/// Query times are bounded well inside what a timestamp column can hold.
+pub const max_unix_seconds = 100_000_000_000;
+
+/// An integer query parameter within `min..max`, or `default` when absent.
+pub fn intParam(comptime T: type, text: ?[]const u8, default: T, min: T, max: T) error{InvalidRequest}!T {
+    const value = std.fmt.parseInt(T, text orelse return default, 10) catch return error.InvalidRequest;
+    if (value < min or value > max) return error.InvalidRequest;
+    return value;
+}

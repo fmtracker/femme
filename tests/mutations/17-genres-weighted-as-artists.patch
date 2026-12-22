@@ -1,0 +1,12 @@
+Expect-fail: shared taste matches the hand-worked percentages in both directions
+--- a/src/taste.zig
++++ b/src/taste.zig
+@@ -35,7 +35,7 @@
+ }
+ 
+ /// `(user_id, weight)`-independent percentage from two cosines and whether both have genres.
+-const shared = "round((100 * least(1, case when both_have_genres then 0.6 * artist + 0.4 * genre else artist end))::numeric, 1)::float8";
++const shared = "round((100 * least(1, case when both_have_genres then 0.5 * artist + 0.5 * genre else artist end))::numeric, 1)::float8";
+ 
+ /// The shared taste of two users computed from their scrobbles now; null under `min_plays` for either.
+ pub fn similarity(conn: *pg.Conn, arena: Allocator, a: i64, b: i64) !?f64 {

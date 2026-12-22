@@ -1,0 +1,21 @@
+Expect-fail: neighbours add what they play, unless they are private
+--- a/src/taste.zig
++++ b/src/taste.zig
+@@ -104,7 +104,7 @@
+         \\with by_artist as (
+         \\  select o.user_id from user_artist_taste m
+         \\  join user_artist_taste o on o.artist_id = m.artist_id and o.user_id <> $1
+-        \\  join users u on u.id = o.user_id and not u.is_private
++        \\  join users u on u.id = o.user_id
+         \\  where m.user_id = $1
+         \\  group by o.user_id order by sum(m.weight * o.weight) desc, o.user_id limit 200),
+         \\top_genres as (
+@@ -112,7 +112,7 @@
+         \\by_genre as (
+         \\  select o.user_id from top_genres m
+         \\  join user_genre_taste o on o.genre_id = m.genre_id and o.user_id <> $1
+-        \\  join users u on u.id = o.user_id and not u.is_private
++        \\  join users u on u.id = o.user_id
+         \\  group by o.user_id order by sum(m.weight * o.weight) desc, o.user_id limit 200),
+         \\candidates as (select user_id from by_artist union select user_id from by_genre),
+         \\parts as (

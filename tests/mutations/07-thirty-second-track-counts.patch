@@ -1,0 +1,12 @@
+Expect-fail: a play counts after half the track or four minutes, and never for 30 seconds or less
+--- a/src/scrobbles.zig
++++ b/src/scrobbles.zig
+@@ -66,7 +66,7 @@
+ 
+ /// Half the track or four minutes, and longer than 30 seconds. Doubled to avoid rounding.
+ fn playedEnough(duration_ms: i32, played_ms: i32) bool {
+-    return duration_ms > 30_000 and @as(i64, played_ms) * 2 >= @min(duration_ms, 2 * 240_000);
++    return duration_ms >= 30_000 and @as(i64, played_ms) * 2 >= @min(duration_ms, 2 * 240_000);
+ }
+ 
+ fn check(item: Submission, now: i64) ?Outcome {

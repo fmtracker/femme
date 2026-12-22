@@ -1,0 +1,405 @@
+//! The Last.fm 2.0 subset players use to sign in and scrobble.
+//!
+//! `api_key` and `api_sig` are accepted unchecked: players ship with Last.fm's own key and secret,
+//! which we cannot know. The secret session key `sk` is what authenticates a user.
+const std = @import("std");
+const httpz = @import("httpz");
+const api = @import("common.zig");
+const auth = @import("../auth.zig");
+const db = @import("../db/db.zig");
+const catalog = @import("../catalog.zig");
+const scrobbles = @import("../scrobbles.zig");
+const RequestContext = @import("../app.zig").RequestContext;
+
+const max_batch = 50;
+
+pub fn routes(router: anytype) void {
+    router.get("/2.0", handle, .{});
+    router.post("/2.0", handle, .{});
+    router.get("/api/auth", redirectToWebsite, .{});
+    router.post("/v1/me/lastfm/approve", approve, .{});
+}
+
+const Format = enum { xml, json };
+
+const Failure = enum(u8) {
+    unknown_method = 3,
+    bad_credentials = 4,
+    missing_parameter = 6,
+    bad_session = 9,
+    missing_api_key = 10,
+    not_approved = 14,
+    token_expired = 15,
+    internal = 16,
+    rate_limited = 29,
+
+    fn status(failure: Failure) u16 {
+        return switch (failure) {
+            .bad_credentials, .bad_session, .not_approved, .token_expired => 403,
+            .internal => 503,
+            else => 400,
+        };
+    }
+};
+
+const Call = struct {
+    context: *RequestContext,
+    req: *httpz.Request,
+    res: *httpz.Response,
+    format: Format,
+
+    /// A parameter from the POST body, or else the query string.
+    fn param(call: Call, name: []const u8) !?[]const u8 {
+        if (call.req.method == .POST) {
+            if ((try call.req.formData()).get(name)) |value| return value;
+        }
+        return (try call.req.query()).get(name);
+    }
+
+    fn fail(call: Call, failure: Failure, message: []const u8) !void {
+        try writeFailure(call.res, call.format, failure, message);
+    }
+};
+
+fn writeFailure(res: *httpz.Response, format: Format, failure: Failure, message: []const u8) !void {
+    res.status = failure.status();
+    switch (format) {
+        .json => try res.json(.{ .@"error" = @backingInt(failure), .message = message }, .{}),
+        .xml => {
+            res.content_type = .XML;
+            const out = res.writer();
+            try out.print(xml_declaration ++ "<lfm status=\"failed\">\n  <error code=\"{d}\">", .{@backingInt(failure)});
+            try escape(out, message);
+            try out.writeAll("</error>\n</lfm>\n");
+        },
+    }
+}
+
+/// For errors no handler answered. Players retry error 16.
+pub fn fail(req: *httpz.Request, res: *httpz.Response, bad_request: bool) !void {
+    var format: Format = .xml;
+    // A query that cannot be parsed may be why we are here.
+    if (req.query()) |query| {
+        if (query.get("format")) |name| format = std.meta.stringToEnum(Format, name) orelse .xml;
+    } else |_| {}
+    if (bad_request) return writeFailure(res, format, .missing_parameter, "malformed parameters");
+    try writeFailure(res, format, .internal, "temporary error, please try again");
+}
+
+const Method = enum {
+    @"auth.gettoken",
+    @"auth.getsession",
+    @"auth.getmobilesession",
+    @"track.updatenowplaying",
+    @"track.scrobble",
+};
+
+fn handle(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    var call: Call = .{ .context = context, .req = req, .res = res, .format = .xml };
+    if (try call.param("format")) |name| {
+        if (std.ascii.eqlIgnoreCase(name, "json")) call.format = .json;
+    }
+    const name = try call.param("method") orelse return call.fail(.missing_parameter, "method is required");
+    var lower: [32]u8 = undefined;
+    const method = (if (name.len <= lower.len) std.meta.stringToEnum(Method, std.ascii.lowerString(&lower, name)) else null) orelse
+        return call.fail(.unknown_method, "no method with that name");
+    const api_key = try call.param("api_key") orelse "";
+    if (api_key.len == 0) return call.fail(.missing_api_key, "api_key is required");
+    if (method != .@"auth.gettoken" and method != .@"auth.getsession" and req.method != .POST)
+        return call.fail(.unknown_method, "this method needs POST");
+
+    switch (method) {
+        .@"auth.gettoken" => try getToken(call, api_key),
+        .@"auth.getsession" => try getSession(call),
+        .@"auth.getmobilesession" => try getMobileSession(call),
+        .@"track.updatenowplaying" => try updateNowPlaying(call),
+        .@"track.scrobble" => try scrobble(call),
+    }
+}
+
+const xml_declaration = "<?xml version='1.0' encoding='utf-8'?>\n";
+
+fn escape(out: *std.Io.Writer, text: []const u8) !void {
+    for (text) |c| switch (c) {
+        '&' => try out.writeAll("&amp;"),
+        '<' => try out.writeAll("&lt;"),
+        '>' => try out.writeAll("&gt;"),
+        '"' => try out.writeAll("&quot;"),
+        '\'' => try out.writeAll("&apos;"),
+        else => try out.writeByte(c),
+    };
+}
+
+fn getToken(call: Call, api_key: []const u8) !void {
+    const app = call.context.app;
+    if (!std.unicode.utf8ValidateSlice(api_key) or api_key.len > 200 or std.mem.findScalar(u8, api_key, 0) != null)
+        return call.fail(.missing_api_key, "invalid api_key");
+    const secret = try auth.newSecret(app.io);
+    const bucket = try std.fmt.allocPrint(call.req.arena, "gettoken:{s}", .{try call.context.clientIp(call.req)});
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    // Anyone may ask for one and each is a row.
+    if (try auth.hit(conn, bucket, 60 * 60) > 30) return call.fail(.rate_limited, "too many token requests, try again later");
+    _ = try conn.exec("delete from lastfm_requests where expires_at < now() - interval '1 day'", .{});
+    _ = try conn.exec("insert into lastfm_requests (token_hash, api_key, expires_at) values ($1, $2, now() + interval '60 minutes')", .{ &auth.tokenHash(secret), api_key });
+
+    const token = std.fmt.bytesToHex(secret, .lower);
+    switch (call.format) {
+        .json => try call.res.json(.{ .token = &token }, .{}),
+        .xml => {
+            call.res.content_type = .XML;
+            try call.res.writer().print(xml_declaration ++ "<lfm status=\"ok\">\n  <token>{s}</token>\n</lfm>\n", .{&token});
+        },
+    }
+}
+
+fn writeSession(call: Call, username: []const u8, key: []const u8) !void {
+    switch (call.format) {
+        .json => try call.res.json(.{ .session = .{ .name = username, .key = key, .subscriber = 0 } }, .{}),
+        .xml => {
+            call.res.content_type = .XML;
+            // Usernames and keys contain nothing XML would read as markup.
+            try call.res.writer().print(xml_declaration ++ "<lfm status=\"ok\">\n  <session>\n    <name>{s}</name>\n    <key>{s}</key>\n    <subscriber>0</subscriber>\n  </session>\n</lfm>\n", .{ username, key });
+        },
+    }
+}
+
+fn getSession(call: Call) !void {
+    const app = call.context.app;
+    const text = try call.param("token") orelse return call.fail(.missing_parameter, "token is required");
+    const secret = auth.parseSecret(text) orelse return call.fail(.bad_credentials, "unknown token");
+    const hash = auth.tokenHash(secret);
+
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    const Owner = struct { id: i64, username: []const u8 };
+    // Deleting first makes the exchange single use.
+    const owner = try db.one(Owner, conn, call.req.arena,
+        \\delete from lastfm_requests r using users u
+        \\where r.token_hash = $1 and u.id = r.user_id and r.expires_at > now()
+        \\returning u.id, u.username
+    , .{&hash}) orelse {
+        try conn.rollback();
+        const Request = struct { expired: bool };
+        const pending = try db.one(Request, conn, call.req.arena, "select expires_at <= now() from lastfm_requests where token_hash = $1", .{&hash}) orelse
+            return call.fail(.bad_credentials, "unknown token");
+        if (pending.expired) return call.fail(.token_expired, "this token has expired");
+        return call.fail(.not_approved, "this token has not been approved");
+    };
+    const token = try auth.createToken(app, conn, owner.id, .lastfm, null);
+    try conn.commit();
+    try writeSession(call, owner.username, &token.text);
+}
+
+fn getMobileSession(call: Call) !void {
+    const app = call.context.app;
+    const username = try call.param("username") orelse return call.fail(.missing_parameter, "username is required");
+    const password = try call.param("password") orelse return call.fail(.missing_parameter, "password is required");
+    const account = auth.login(app, call.req.arena, username, password, try call.context.clientIp(call.req)) catch |err| switch (err) {
+        error.BadCredentials => return call.fail(.bad_credentials, "wrong username or password"),
+        error.RateLimited => return call.fail(.rate_limited, "too many failed attempts, try again later"),
+        else => return err,
+    };
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    const token = try auth.createLoginToken(app, conn, account, .lastfm) orelse
+        return call.fail(.bad_credentials, "wrong username or password");
+    try writeSession(call, account.username, &token.text);
+}
+
+/// The user the session key `sk` belongs to; answers the request itself when there is none.
+fn sessionUser(call: Call) !?i64 {
+    const key = try call.param("sk") orelse {
+        try call.fail(.bad_session, "sk is required");
+        return null;
+    };
+    const app = call.context.app;
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    const identity = try auth.authenticate(conn, call.req.arena, key) orelse {
+        try call.fail(.bad_session, "invalid session key, please re-authenticate");
+        return null;
+    };
+    return identity.user_id;
+}
+
+/// Whole seconds. Some players send fractions (`1797925659.4576037`), which are dropped.
+fn parseSeconds(text: []const u8) ?i64 {
+    const point = std.mem.findScalar(u8, text, '.') orelse text.len;
+    for (text[@min(point + 1, text.len)..]) |c| if (!std.ascii.isDigit(c)) return null;
+    return std.fmt.parseInt(i64, text[0..point], 10) catch null;
+}
+
+/// The track parameters of one play; `suffix` is `""` or `"[i]"`.
+fn submission(call: Call, suffix: []const u8, listened_at: i64) !?scrobbles.Submission {
+    const arena = call.req.arena;
+    const get = struct {
+        fn get(c: Call, a: std.mem.Allocator, name: []const u8, s: []const u8) !?[]const u8 {
+            return c.param(if (s.len == 0) name else try std.mem.concat(a, u8, &.{ name, s }));
+        }
+    }.get;
+    const seconds: ?i64 = if (try get(call, arena, "duration", suffix)) |text| parseSeconds(text) else null;
+    return .{
+        .artist = try get(call, arena, "artist", suffix) orelse return null,
+        .title = try get(call, arena, "track", suffix) orelse return null,
+        .album = try get(call, arena, "album", suffix),
+        .album_artist = try get(call, arena, "albumArtist", suffix),
+        // `mbid` is a track id, not the recording id we store, so it is ignored.
+        .listened_at = listened_at,
+        .duration_ms = scrobbles.validDuration(if (seconds) |s| std.math.mul(i64, s, 1000) catch null else null),
+        .rule = .client,
+    };
+}
+
+const Text = struct { corrected: []const u8 = "0", @"#text": []const u8 };
+
+/// One `<scrobble>` or `<nowplaying>` element, echoing what the player sent.
+const Entry = struct {
+    track: Text,
+    artist: Text,
+    album: Text,
+    albumArtist: Text,
+    timestamp: ?[]const u8 = null,
+    ignoredMessage: struct { code: []const u8, @"#text": []const u8 = "" },
+
+    fn init(arena: std.mem.Allocator, item: scrobbles.Submission, outcome: scrobbles.Outcome, timed: bool) !Entry {
+        const echo = struct {
+            fn echo(raw: ?[]const u8) Text {
+                return .{ .@"#text" = catalog.cleanText(raw orelse "") orelse "" };
+            }
+        }.echo;
+        return .{
+            .track = echo(item.title),
+            .artist = echo(item.artist),
+            .album = echo(item.album),
+            .albumArtist = echo(item.album_artist),
+            .timestamp = if (timed) try std.fmt.allocPrint(arena, "{d}", .{item.listened_at}) else null,
+            .ignoredMessage = .{ .code = switch (outcome) {
+                .accepted, .duplicate, .too_short => "0",
+                .bad_artist => "1",
+                .bad_track => "2",
+                .too_old => "3",
+                .too_new => "4",
+            } },
+        };
+    }
+
+    fn writeXml(entry: Entry, out: *std.Io.Writer, element: []const u8, indent: []const u8) !void {
+        try out.print("{s}<{s}>\n", .{ indent, element });
+        inline for (.{ "track", "artist", "album", "albumArtist" }) |name| {
+            const text = @field(entry, name);
+            try out.print("{s}  <{s} corrected=\"{s}\">", .{ indent, name, text.corrected });
+            try escape(out, text.@"#text");
+            try out.print("</{s}>\n", .{name});
+        }
+        if (entry.timestamp) |timestamp| try out.print("{s}  <timestamp>{s}</timestamp>\n", .{ indent, timestamp });
+        try out.print("{s}  <ignoredMessage code=\"{s}\"></ignoredMessage>\n{s}</{s}>\n", .{ indent, entry.ignoredMessage.code, indent, element });
+    }
+};
+
+fn updateNowPlaying(call: Call) !void {
+    const user_id = try sessionUser(call) orelse return;
+    const item = try submission(call, "", 0) orelse return call.fail(.missing_parameter, "artist and track are required");
+    var outcome: scrobbles.Outcome = .accepted;
+    scrobbles.setNowPlaying(call.context.app, user_id, item) catch |err| switch (err) {
+        error.BadArtist => outcome = .bad_artist,
+        error.BadTrack => outcome = .bad_track,
+        else => return err,
+    };
+    const entry = try Entry.init(call.req.arena, item, outcome, false);
+    switch (call.format) {
+        .json => try call.res.json(.{ .nowplaying = entry }, .{ .emit_null_optional_fields = false }),
+        .xml => {
+            call.res.content_type = .XML;
+            const out = call.res.writer();
+            try out.writeAll(xml_declaration ++ "<lfm status=\"ok\">\n");
+            try entry.writeXml(out, "nowplaying", "  ");
+            try out.writeAll("</lfm>\n");
+        },
+    }
+}
+
+/// Whether the body uses `name[i]` parameters, and whether every index is one we take.
+fn batchShape(call: Call) !enum { single, indexed, too_many } {
+    var indexed = false;
+    var fields = (try call.req.formData()).iterator();
+    while (fields.next()) |field| {
+        const open = std.mem.findScalar(u8, field.key, '[') orelse continue;
+        if (!std.mem.endsWith(u8, field.key, "]")) continue;
+        const index = std.fmt.parseInt(u32, field.key[open + 1 .. field.key.len - 1], 10) catch continue;
+        if (index >= max_batch) return .too_many;
+        indexed = true;
+    }
+    return if (indexed) .indexed else .single;
+}
+
+fn scrobble(call: Call) !void {
+    const user_id = try sessionUser(call) orelse return;
+    const arena = call.req.arena;
+    const shape = try batchShape(call);
+    if (shape == .too_many) return call.fail(.missing_parameter, "at most 50 scrobbles, numbered 0 to 49");
+
+    var items: std.ArrayList(scrobbles.Submission) = .empty;
+    for (0..if (shape == .indexed) max_batch else 1) |index| {
+        const suffix = if (shape == .indexed) try std.fmt.allocPrint(arena, "[{d}]", .{index}) else "";
+        const timestamp = try call.param(try std.mem.concat(arena, u8, &.{ "timestamp", suffix }));
+        if (shape == .indexed and timestamp == null and
+            try call.param(try std.mem.concat(arena, u8, &.{ "artist", suffix })) == null and
+            try call.param(try std.mem.concat(arena, u8, &.{ "track", suffix })) == null) continue;
+        const listened_at = parseSeconds(timestamp orelse "") orelse
+            return call.fail(.missing_parameter, "timestamp is required");
+        try items.append(arena, try submission(call, suffix, listened_at) orelse
+            return call.fail(.missing_parameter, "artist and track are required"));
+    }
+    if (items.items.len == 0) return call.fail(.missing_parameter, "no scrobbles");
+
+    const outcomes = try scrobbles.submit(call.context.app, arena, user_id, .lastfm, items.items);
+    const entries = try arena.alloc(Entry, items.items.len);
+    var accepted: usize = 0;
+    for (items.items, outcomes, entries) |item, outcome, *entry| {
+        if (outcome == .accepted or outcome == .duplicate) accepted += 1;
+        entry.* = try .init(arena, item, outcome, true);
+    }
+    const ignored = items.items.len - accepted;
+
+    switch (call.format) {
+        .json => {
+            // Implementations read the counts from either place; one scrobble is an object, not an array.
+            const counts = .{ .accepted = accepted, .ignored = ignored };
+            const options: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
+            if (entries.len == 1) {
+                try call.res.json(.{ .scrobbles = .{ .scrobble = entries[0], .accepted = accepted, .ignored = ignored, .@"@attr" = counts } }, options);
+            } else {
+                try call.res.json(.{ .scrobbles = .{ .scrobble = entries, .accepted = accepted, .ignored = ignored, .@"@attr" = counts } }, options);
+            }
+        },
+        .xml => {
+            call.res.content_type = .XML;
+            const out = call.res.writer();
+            try out.print(xml_declaration ++ "<lfm status=\"ok\">\n  <scrobbles accepted=\"{d}\" ignored=\"{d}\">\n", .{ accepted, ignored });
+            for (entries) |entry| try entry.writeXml(out, "scrobble", "    ");
+            try out.writeAll("  </scrobbles>\n</lfm>\n");
+        },
+    }
+}
+
+/// Where a desktop player sends the user's browser to approve its token.
+fn redirectToWebsite(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const web = context.app.config.web_url orelse return api.fail(res, .not_found, "no website is configured");
+    const token = (try req.query()).get("token") orelse "";
+    // Only hex reaches the header.
+    if (auth.parseSecret(token) == null) return api.fail(res, .invalid_request, "invalid token");
+    res.status = 302;
+    res.header("Location", try std.fmt.allocPrint(res.arena, "{s}/connect/lastfm?token={s}", .{ web, token }));
+}
+
+fn approve(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const body = api.parseBody(struct { token: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected token");
+    const secret = auth.parseSecret(body.token) orelse return api.fail(res, .not_found, "no such token");
+    const updated = try context.app.pool.exec("update lastfm_requests set user_id = $1 where token_hash = $2 and user_id is null and expires_at > now()", .{ caller.user_id, &auth.tokenHash(secret) });
+    if (updated != 1) return api.fail(res, .not_found, "no such token");
+    res.status = 204;
+}

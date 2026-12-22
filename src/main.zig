@@ -2,8 +2,14 @@ const std = @import("std");
 const lib = @import("femme");
 
 pub fn main(init: std.process.Init) !void {
-    var buf: [1024]u8 = undefined;
-    var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buf);
-    try lib.greeting(&stdout.interface, "femme");
-    try stdout.interface.flush();
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const command = lib.parseCommand(args[1..]) orelse {
+        std.debug.print("usage: femme <serve|migrate|worker>\n", .{});
+        std.process.exit(2);
+    };
+    const config = lib.Config.fromEnv(init.environ_map) catch |err| {
+        std.debug.print("configuration error: {t}\n", .{err});
+        std.process.exit(2);
+    };
+    try lib.run(command, init.io, init.gpa, config);
 }

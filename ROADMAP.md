@@ -1,0 +1,83 @@
+# Roadmap
+
+We are building an open, non-commercial listening tracker: record what you play,
+see complete statistics, and find music and people that match your taste.
+
+`femme` is the working name of this API. The product name and logo are undecided.
+
+A milestone is done when its "Done when" line is true and the full check passes.
+
+## 0. Foundation
+
+- [x] HTTP server, PostgreSQL and migrations
+- [x] Tests against a real database and real HTTP
+- [x] Deliberate-bug checks that prove the tests catch mistakes
+
+Done when: a fresh clone passes `check`, locally and in CI.
+
+## 1. Accounts
+
+- [x] Register, sign in, sign out, change password, delete account
+- [x] API tokens for music players, which can be revoked
+- [x] Private profile switch
+
+Done when: a revoked token stops working at once, and a private profile looks like a missing one.
+
+## 2. Scrobbling
+
+- [x] Now playing and scrobbles through our own API
+- [x] ListenBrainz-compatible submissions
+- [x] Last.fm-compatible submissions
+- [x] Safe retries: sending a play twice stores it once
+
+Done when: one play sent through all three protocols appears once.
+
+## 3. Statistics
+
+- [x] Total plays and total listening time
+- [x] Top artists, albums, tracks, countries and years for any period
+- [x] Activity by hour, day, week and month in the user's time zone
+- [x] Listening streaks
+
+Done when: every number matches a history worked out by hand.
+
+## 4. Music metadata
+
+- [x] Genres, release year, country and duration from MusicBrainz
+- [ ] Our own MusicBrainz mirror, with the public service as fallback
+- [x] Top genres
+
+Done when: metadata fills in by itself after a scrobble and recovers from MusicBrainz outages.
+
+## 5. Discovery
+
+- [x] Artist and track recommendations, with the reason for each
+- [x] People with similar taste and a shared-taste percentage
+- [x] Genre pages with top artists and related genres
+
+Done when: a new user with 20 plays gets recommendations, and private users never appear.
+
+## 6. Cover art
+
+- [ ] Album and artist images from liebe
+- [x] Cover Art Archive as second source, then a placeholder
+
+Done when: every known album and artist returns an image, even with all sources offline.
+
+## 7. First release
+
+- [x] Tested with real music players
+- [x] Load test with no lost or duplicated plays
+- [x] Complete API documentation
+
+## Not scheduled
+
+- Website and mobile apps (separate projects)
+- Importing history from Last.fm, ListenBrainz or Spotify
+- Password recovery, which needs an email address on the account
+- Following friends, comments and shared playlists
+
+## Open decisions
+
+- Product name and logo
+- Where to host the API and the MusicBrainz mirror
