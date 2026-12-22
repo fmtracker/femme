@@ -24,13 +24,15 @@ pub fn resolve(conn: *pg.Conn, item: Submission) !Resolved {
     var album_id: ?i64 = null;
     if (item.album) |title| {
         const owner = if (item.album_artist) |name| try resolveArtist(conn, name) else artist_id;
-        album_id = try findOrInsert(conn,
+        album_id = try findOrInsert(
+            conn,
             "select id from albums where artist_id = $1 and title_key = text_key($2)",
             "insert into albums (artist_id, title, title_key) values ($1, $2, text_key($2)) on conflict do nothing returning id",
             .{ owner, title },
         );
     }
-    const track_id = try findOrInsert(conn,
+    const track_id = try findOrInsert(
+        conn,
         "select id from tracks where artist_id = $1 and title_key = text_key($2)",
         "insert into tracks (artist_id, title, title_key) values ($1, $2, text_key($2)) on conflict do nothing returning id",
         .{ artist_id, item.title },
@@ -45,7 +47,8 @@ pub fn resolve(conn: *pg.Conn, item: Submission) !Resolved {
 }
 
 fn resolveArtist(conn: *pg.Conn, name: []const u8) !i64 {
-    return findOrInsert(conn,
+    return findOrInsert(
+        conn,
         "select id from artists where name_key = text_key($1)",
         "insert into artists (name, name_key) values ($1, text_key($1)) on conflict do nothing returning id",
         .{name},

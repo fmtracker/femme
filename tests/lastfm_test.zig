@@ -146,11 +146,11 @@ test "a batch with one bad item stores the rest and escapes names" {
     const key = try sessionKey(t, try t.user("abe"));
 
     const response = try post(t, &.{
-        .{ "method", "track.scrobble" },  .{ "api_key", "any" },           .{ "sk", key },
+        .{ "method", "track.scrobble" },       .{ "api_key", "any" },                 .{ "sk", key },
         .{ "artist[0]", "AC/DC & <Friends>" }, .{ "track[0]", "\"Quote\" 'n' roll" }, .{ "timestamp[0]", "1700000000" },
-        .{ "album[0]", "Back" },          .{ "duration[0]", "200" },
-        .{ "artist[1]", "A" },            .{ "track[1]", "Old" },          .{ "timestamp[1]", "5" },
-        .{ "artist[2]", "A" },            .{ "track[2]", "T" },            .{ "timestamp[2]", "1700000300" },
+        .{ "album[0]", "Back" },               .{ "duration[0]", "200" },             .{ "artist[1]", "A" },
+        .{ "track[1]", "Old" },                .{ "timestamp[1]", "5" },              .{ "artist[2]", "A" },
+        .{ "track[2]", "T" },                  .{ "timestamp[2]", "1700000300" },
     });
     try expectEqual(200, response.status);
     try expect(std.mem.find(u8, response.body, "<scrobbles accepted=\"2\" ignored=\"1\">") != null);

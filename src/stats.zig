@@ -50,10 +50,9 @@ pub fn summary(conn: *pg.Conn, arena: Allocator, user_id: i64, range: Range) !Su
         " floor(extract(epoch from min(p.listened_at)))::bigint, floor(extract(epoch from max(p.listened_at)))::bigint from p", .{ user_id, range.from, range.to })).?;
     // Consecutive days share the same date minus row number. A streak is current while it reaches yesterday.
     const Streaks = struct { longest: i64, current: i64 };
-    const streaks = (try db.one(Streaks, conn, arena,
-        "with days as (select distinct (s.listened_at at time zone $4)::date as d from scrobbles s where " ++ in_range ++ ")," ++
-            \\ runs as (select count(*) as length, max(d) as last from (select d, d - row_number() over (order by d)::int as run from days) numbered group by run)
-            \\ select coalesce(max(length), 0), coalesce(max(length) filter (where last >= (now() at time zone $4)::date - 1), 0) from runs
+    const streaks = (try db.one(Streaks, conn, arena, "with days as (select distinct (s.listened_at at time zone $4)::date as d from scrobbles s where " ++ in_range ++ ")," ++
+        \\ runs as (select count(*) as length, max(d) as last from (select d, d - row_number() over (order by d)::int as run from days) numbered group by run)
+        \\ select coalesce(max(length), 0), coalesce(max(length) filter (where last >= (now() at time zone $4)::date - 1), 0) from runs
     , .{ user_id, range.from, range.to, range.tz })).?;
     return .{
         .plays = counts.plays,

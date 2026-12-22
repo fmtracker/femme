@@ -107,17 +107,17 @@ test "the served OpenAPI document covers every route" {
     try std.testing.expectEqual(200, response.status);
     try std.testing.expectEqualStrings("application/yaml", response.header("content-type").?);
     for ([_][]const u8{
-        "/healthz",                               "/openapi.yaml",                          "/v1/auth/register",
-        "/v1/auth/login",                         "/v1/auth/logout",                        "/v1/me",
-        "/v1/me/password",                        "/v1/me/tokens",                          "/v1/me/tokens/{id}",
-        "/v1/me/lastfm/approve",                  "/v1/me/neighbours",                      "/v1/me/recommendations",
-        "/v1/scrobbles",                          "/v1/scrobbles/{id}",                     "/v1/now-playing",
-        "/v1/users/{username}",                   "/v1/users/{username}/scrobbles",         "/v1/users/{username}/stats/summary",
-        "/v1/users/{username}/stats/activity",    "/v1/users/{username}/top/{kind}",        "/v1/users/{username}/similarity",
-        "/v1/artists/{id}",                       "/v1/albums/{id}",                        "/v1/tracks/{id}",
-        "/v1/genres",                             "/v1/genres/{id}",                        "/v1/art/albums/{id}",
-        "/v1/art/artists/{id}",                   "/1/submit-listens",                      "/1/validate-token",
-        "/1/playing-now/delete",                  "/2.0/",                                  "/api/auth/",
+        "/healthz",                            "/openapi.yaml",                   "/v1/auth/register",
+        "/v1/auth/login",                      "/v1/auth/logout",                 "/v1/me",
+        "/v1/me/password",                     "/v1/me/tokens",                   "/v1/me/tokens/{id}",
+        "/v1/me/lastfm/approve",               "/v1/me/neighbours",               "/v1/me/recommendations",
+        "/v1/scrobbles",                       "/v1/scrobbles/{id}",              "/v1/now-playing",
+        "/v1/users/{username}",                "/v1/users/{username}/scrobbles",  "/v1/users/{username}/stats/summary",
+        "/v1/users/{username}/stats/activity", "/v1/users/{username}/top/{kind}", "/v1/users/{username}/similarity",
+        "/v1/artists/{id}",                    "/v1/albums/{id}",                 "/v1/tracks/{id}",
+        "/v1/genres",                          "/v1/genres/{id}",                 "/v1/art/albums/{id}",
+        "/v1/art/artists/{id}",                "/1/submit-listens",               "/1/validate-token",
+        "/1/playing-now/delete",               "/2.0/",                           "/api/auth/",
     }) |path| {
         const key = try std.fmt.allocPrint(t.arena.allocator(), "\n  {s}:\n", .{path});
         const quoted = try std.fmt.allocPrint(t.arena.allocator(), "\n  \"{s}\":\n", .{path});
