@@ -138,8 +138,8 @@ fn storeNeighbours(conn: *pg.Conn, user_id: i64, is_private: bool) !void {
 /// their mean, or the genre part alone for a user without neighbours.
 fn storeRecommendations(conn: *pg.Conn, user_id: i64) !void {
     _ = try conn.exec("delete from recommendations where user_id = $1", .{user_id});
-    // Neighbours who have since turned private contribute nothing.
-    const neighbours = "n as (select n.neighbour_id, n.score from user_neighbours n join users u on u.id = n.neighbour_id and not u.is_private where n.user_id = $1)";
+    // `storeNeighbours` has just left private users out.
+    const neighbours = "n as (select neighbour_id, score from user_neighbours where user_id = $1)";
     _ = try conn.exec("with " ++ neighbours ++
         ", heard as (select distinct t.artist_id as id from scrobbles s join tracks t on t.id = s.track_id where s.user_id = $1)" ++
         ", played as (select n.neighbour_id as user_id, v.artist_id as id, v.weight::float8 as weight from n join user_artist_taste v on v.user_id = n.neighbour_id)" ++

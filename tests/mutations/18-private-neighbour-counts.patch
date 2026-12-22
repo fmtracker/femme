@@ -1,12 +1,21 @@
 Expect-fail: neighbours add what they play, unless they are private
 --- a/src/taste.zig
 +++ b/src/taste.zig
-@@ -135,7 +135,7 @@
- fn storeRecommendations(conn: *pg.Conn, user_id: i64) !void {
-     _ = try conn.exec("delete from recommendations where user_id = $1", .{user_id});
-     // Neighbours who have since turned private contribute nothing.
--    const neighbours = "n as (select n.neighbour_id, n.score from user_neighbours n join users u on u.id = n.neighbour_id and not u.is_private where n.user_id = $1)";
-+    const neighbours = "n as (select n.neighbour_id, n.score from user_neighbours n where n.user_id = $1)";
-     _ = try conn.exec("with " ++ neighbours ++
-         ", heard as (select distinct t.artist_id as id from scrobbles s join tracks t on t.id = s.track_id where s.user_id = $1)" ++
-         ", played as (select n.neighbour_id as user_id, v.artist_id as id, v.weight::float8 as weight from n join user_artist_taste v on v.user_id = n.neighbour_id)" ++
+@@ -104,7 +104,7 @@
+         \\with by_artist as (
+         \\  select o.user_id from user_artist_taste m
+         \\  join user_artist_taste o on o.artist_id = m.artist_id and o.user_id <> $1
+-        \\  join users u on u.id = o.user_id and not u.is_private
++        \\  join users u on u.id = o.user_id
+         \\  where m.user_id = $1
+         \\  group by o.user_id order by sum(m.weight * o.weight) desc, o.user_id limit 200),
+         \\top_genres as (
+@@ -112,7 +112,7 @@
+         \\by_genre as (
+         \\  select o.user_id from top_genres m
+         \\  join user_genre_taste o on o.genre_id = m.genre_id and o.user_id <> $1
+-        \\  join users u on u.id = o.user_id and not u.is_private
++        \\  join users u on u.id = o.user_id
+         \\  group by o.user_id order by sum(m.weight * o.weight) desc, o.user_id limit 200),
+         \\candidates as (select user_id from by_artist union select user_id from by_genre),
+         \\parts as (
