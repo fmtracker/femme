@@ -4,6 +4,7 @@ const httpz = @import("httpz");
 const api = @import("common.zig");
 const auth = @import("../auth.zig");
 const db = @import("../db/db.zig");
+const taste = @import("../taste.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
 pub fn routes(router: anytype) void {
@@ -113,10 +114,10 @@ fn setPrivacy(context: *RequestContext, user_id: i64, is_private: bool) !void {
     defer context.app.pool.release(conn);
     try conn.begin();
     errdefer db.rollback(conn);
+    // Waits for running refreshes and other privacy changes, before this takes any row lock.
+    _ = try conn.exec("select pg_advisory_xact_lock(" ++ taste.privacy_lock ++ ")", .{});
     _ = try conn.exec("update users set is_private = $2 where id = $1", .{ user_id, is_private });
     if (is_private) {
-        // User rows first and in id order, the order a taste refresh takes them.
-        _ = try conn.exec("select 1 from users where id in (select user_id from user_neighbours where neighbour_id = $1) order by id for update", .{user_id});
         _ = try conn.exec(
             \\with affected as (delete from user_neighbours where neighbour_id = $1 returning user_id),
             \\stale as (delete from recommendations r using affected a where r.user_id = a.user_id)

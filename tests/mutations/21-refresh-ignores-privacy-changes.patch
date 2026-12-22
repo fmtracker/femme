@@ -1,0 +1,12 @@
+Expect-fail: turning private while a neighbour is being recomputed still withdraws the plays
+--- a/src/taste.zig
++++ b/src/taste.zig
+@@ -61,7 +61,7 @@
+     defer app.pool.release(conn);
+     try conn.begin();
+     errdefer db.rollback(conn);
+-    _ = try conn.exec("select pg_advisory_xact_lock_shared(" ++ privacy_lock ++ ")", .{});
++    _ = privacy_lock;
+     // Before reading any play, so a scrobble arriving meanwhile waits and marks the user dirty again afterwards.
+     const User = struct { is_private: bool };
+     const user = try db.one(User, conn, arena, "update users set taste_dirty = false, taste_refreshed_at = now() where id = $1 returning is_private", .{user_id}) orelse {

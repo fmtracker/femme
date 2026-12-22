@@ -296,3 +296,90 @@ test "a user whose refresh fails does not hold up the others" {
     try std.testing.expectError(error.PG, femme.taste.refreshDue(&t.app, t.arena.allocator()));
     try expect(!try femme.taste.refreshDue(&t.app, t.arena.allocator()));
 }
+
+/// `PATCH /v1/me {is_private: true}` with its own client, so it can run beside other work.
+fn goPrivate(port: u16, token: []const u8) !u16 {
+    var client: std.http.Client = .{ .io = std.testing.io, .allocator = std.testing.allocator };
+    defer client.deinit();
+    var url_buffer: [48]u8 = undefined;
+    var auth_buffer: [48]u8 = undefined;
+    const result = try client.fetch(.{
+        .location = .{ .url = try std.fmt.bufPrint(&url_buffer, "http://127.0.0.1:{d}/v1/me", .{port}) },
+        .method = .PATCH,
+        .payload = "{\"is_private\":true}",
+        .keep_alive = false,
+        .extra_headers = &.{.{ .name = "authorization", .value = try std.fmt.bufPrint(&auth_buffer, "Bearer {s}", .{token}) }},
+    });
+    return @backingInt(result.status);
+}
+
+/// Waits up to two seconds for `count` sessions of this database to be queued on advisory locks.
+fn awaitBlocked(t: *TestApp, count: i64) !void {
+    for (0..100) |_| {
+        if (try t.count(
+            \\select count(*) from pg_locks where locktype = 'advisory' and not granted
+            \\and database = (select oid from pg_database where datname = current_database())
+        ) >= count) return;
+        try std.testing.io.sleep(.fromMilliseconds(20), .awake);
+    }
+}
+
+/// Makes every row written by `event` wait until the test releases advisory lock 1.
+fn gate(t: *TestApp, comptime event: []const u8) !void {
+    _ = try t.pool.exec("create function gate() returns trigger language plpgsql as $$ begin perform pg_advisory_xact_lock_shared(1); return new; end $$", .{});
+    _ = try t.pool.exec("create trigger gate " ++ event ++ " for each row execute function gate()", .{});
+}
+
+test "turning private while a neighbour is being recomputed still withdraws the plays" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    try catalogue(t, "Shared", "rock");
+    try catalogue(t, "Theirs", "jazz");
+    const user = try t.user("nora");
+    const other = try t.user("omar");
+    try listen(t, user, &.{"Shared"}, 20);
+    try listen(t, other, &.{ "Shared", "Theirs" }, 20);
+    try refresh(t, other);
+    try gate(t, "before insert on recommendations");
+
+    const holder = try t.pool.acquire();
+    defer t.pool.release(holder);
+    _ = try holder.exec("select pg_advisory_lock(1)", .{});
+    // Stops after choosing its neighbours, before it commits them.
+    var recompute = try std.testing.io.concurrent(refresh, .{ t, user });
+    try awaitBlocked(t, 1);
+    var patch = try std.testing.io.concurrent(goPrivate, .{ t.port, other.token });
+    try awaitBlocked(t, 2);
+    _ = try holder.exec("select pg_advisory_unlock(1)", .{});
+
+    const recomputed = recompute.await(std.testing.io);
+    const patched = patch.await(std.testing.io);
+    try recomputed;
+    try expectEqual(200, try patched);
+    try expectEqual(0, (try get(t, Recommendations, "/v1/me/recommendations?kind=artists", user.token)).items.len);
+}
+
+test "two neighbours turning private at once both succeed" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const a = try t.user("pia");
+    const b = try t.user("quin");
+    try listen(t, a, &.{"X"}, 20);
+    try listen(t, b, &.{"X"}, 20);
+    for ([_]TestApp.User{ a, b, a }) |user| try refresh(t, user);
+    try expectEqual(2, try t.count("select count(*) from user_neighbours"));
+    try gate(t, "after update of is_private on users");
+
+    const holder = try t.pool.acquire();
+    defer t.pool.release(holder);
+    _ = try holder.exec("select pg_advisory_lock(1)", .{});
+    var first = try std.testing.io.concurrent(goPrivate, .{ t.port, a.token });
+    var second = try std.testing.io.concurrent(goPrivate, .{ t.port, b.token });
+    try awaitBlocked(t, 2);
+    _ = try holder.exec("select pg_advisory_unlock(1)", .{});
+
+    const one = first.await(std.testing.io);
+    const two = second.await(std.testing.io);
+    try expectEqual(200, try one);
+    try expectEqual(200, try two);
+}

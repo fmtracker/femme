@@ -51,13 +51,18 @@ pub fn similarity(conn: *pg.Conn, arena: Allocator, a: i64, b: i64) !?f64 {
     return row.?.shared;
 }
 
+/// Held shared by every refresh and exclusively by a privacy change, so no refresh can commit
+/// what it read about a user who has since turned private. Taken before any row lock.
+pub const privacy_lock = "72179";
+
 /// Recomputes the user's vectors, neighbours and recommendations in one transaction.
 pub fn refresh(app: *App, arena: Allocator, user_id: i64) !void {
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
     try conn.begin();
     errdefer db.rollback(conn);
-    // First, so a scrobble arriving meanwhile waits and marks the user dirty again afterwards.
+    _ = try conn.exec("select pg_advisory_xact_lock_shared(" ++ privacy_lock ++ ")", .{});
+    // Before reading any play, so a scrobble arriving meanwhile waits and marks the user dirty again afterwards.
     const User = struct { is_private: bool };
     const user = try db.one(User, conn, arena, "update users set taste_dirty = false, taste_refreshed_at = now() where id = $1 returning is_private", .{user_id}) orelse {
         try conn.rollback();
