@@ -81,7 +81,11 @@ pub fn refreshDue(app: *App, arena: Allocator) !bool {
             \\order by taste_refreshed_at nulls first limit 1
         , .{}) orelse return false;
     };
-    try refresh(app, arena, due.id);
+    refresh(app, arena, due.id) catch |err| {
+        // Back to the end of the line, so one failing user cannot hold up the rest.
+        _ = try app.pool.exec("update users set taste_refreshed_at = now() where id = $1", .{due.id});
+        return err;
+    };
     return true;
 }
 

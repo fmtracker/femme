@@ -21,7 +21,7 @@ pub fn routes(router: anytype) void {
 
 const Credentials = struct { username: []const u8, password: []const u8 };
 
-fn userJson(account: auth.Account) struct { username: []const u8, is_private: bool, created_at: i64 } {
+fn userJson(account: anytype) struct { username: []const u8, is_private: bool, created_at: i64 } {
     return .{ .username = account.username, .is_private = account.is_private, .created_at = account.created_at };
 }
 
@@ -57,7 +57,7 @@ fn register(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
 }
 
 /// Verifies the password, answering the request itself on failure.
-fn checkPassword(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, username: []const u8, password: []const u8, failure: api.Code) !?auth.Account {
+fn checkPassword(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, username: []const u8, password: []const u8, failure: api.Code) !?auth.Login {
     return auth.login(context.app, req.arena, username, password, try context.clientIp(req)) catch |err| switch (err) {
         error.BadCredentials => {
             try api.fail(res, failure, "wrong username or password");
@@ -76,7 +76,8 @@ fn login(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !v
     const account = try checkPassword(context, req, res, body.username, body.password, .unauthorized) orelse return;
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
-    const token = try auth.createToken(context.app, conn, account.id, .session, null);
+    const token = try auth.createLoginToken(context.app, conn, account, .session) orelse
+        return api.fail(res, .unauthorized, "wrong username or password");
     try res.json(.{ .token = &token.text, .user = userJson(account) }, .{});
 }
 
@@ -102,8 +103,27 @@ fn me(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void
 fn updateMe(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
     const body = api.parseBody(struct { is_private: bool }, req) catch return api.fail(res, .invalid_request, "expected is_private");
-    _ = try context.app.pool.exec("update users set is_private = $2 where id = $1", .{ caller.user_id, body.is_private });
+    try setPrivacy(context, caller.user_id, body.is_private);
     try respondWithAccount(context, req, res, caller.user_id);
+}
+
+/// Turning private also withdraws the user from what others were computed to see.
+fn setPrivacy(context: *RequestContext, user_id: i64, is_private: bool) !void {
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    _ = try conn.exec("update users set is_private = $2 where id = $1", .{ user_id, is_private });
+    if (is_private) {
+        // User rows first and in id order, the order a taste refresh takes them.
+        _ = try conn.exec("select 1 from users where id in (select user_id from user_neighbours where neighbour_id = $1) order by id for update", .{user_id});
+        _ = try conn.exec(
+            \\with affected as (delete from user_neighbours where neighbour_id = $1 returning user_id),
+            \\stale as (delete from recommendations r using affected a where r.user_id = a.user_id)
+            \\update users set taste_dirty = true, taste_refreshed_at = null where id in (select user_id from affected)
+        , .{user_id});
+    }
+    try conn.commit();
 }
 
 fn changePassword(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {

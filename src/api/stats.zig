@@ -16,8 +16,8 @@ pub fn routes(router: anytype) void {
 }
 
 fn timestamp(text: ?[]const u8) error{InvalidRequest}!?i64 {
-    // Bounded to what a timestamp column can hold.
-    const max = 1 << 40;
+    // Well inside what a timestamp column can hold.
+    const max = api.max_unix_seconds;
     if (text == null) return null;
     return try api.intParam(i64, text, 0, -max, max);
 }

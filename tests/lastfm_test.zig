@@ -274,3 +274,42 @@ test "one play sent through all three protocols at once is stored once" {
     try c;
     try expectEqual(1, try t.count("select count(*) from scrobbles"));
 }
+
+test "a full batch with every documented parameter keeps all 50 plays" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const key = try sessionKey(t, try t.user("fred"));
+    const arena = t.arena.allocator();
+
+    var params: std.ArrayList(Param) = .empty;
+    try params.appendSlice(arena, &.{ .{ "method", "track.scrobble" }, .{ "api_key", "any" }, .{ "api_sig", "x" }, .{ "sk", key } });
+    for (0..50) |i| {
+        for ([_][]const u8{ "artist", "track", "timestamp", "album", "albumArtist", "duration", "trackNumber", "mbid", "context", "streamId", "chosenByUser" }) |name| {
+            const value = if (std.mem.eql(u8, name, "timestamp")) try std.fmt.allocPrint(arena, "{d}", .{1_700_000_000 + i}) else "1";
+            try params.append(arena, .{ try std.fmt.allocPrint(arena, "{s}[{d}]", .{ name, i }), value });
+        }
+    }
+    try expectEqual(200, (try post(t, params.items)).status);
+    try expectEqual(50, try t.count("select count(*) from scrobbles"));
+}
+
+test "request tokens are rate limited per address" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    for (0..30) |_| try expectEqual(200, (try t.request(.GET, "/2.0/?method=auth.getToken&api_key=any", &.{}, null)).status);
+    const limited = try t.request(.GET, "/2.0/?method=auth.getToken&api_key=any", &.{}, null);
+    try expectEqual(400, limited.status);
+    try expect(std.mem.find(u8, limited.body, "<error code=\"29\">") != null);
+    try expectEqual(30, try t.count("select count(*) from lastfm_requests"));
+}
+
+test "a broken percent escape is the caller's mistake in every protocol" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const lastfm = try t.request(.GET, "/2.0/?method=auth.getToken&api_key=%zz", &.{}, null);
+    try expectEqual(400, lastfm.status);
+    try expect(std.mem.find(u8, lastfm.body, "<error code=\"6\">") != null);
+    const native = try t.request(.GET, "/v1/genres?q=%zz", &.{}, null);
+    try expectEqual(400, native.status);
+    try expect(std.mem.find(u8, native.body, "invalid_request") != null);
+}

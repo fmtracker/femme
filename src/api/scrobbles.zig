@@ -121,10 +121,9 @@ const Cursor = struct {
 
     fn parse(text: []const u8) !Cursor {
         const split = std.mem.findScalar(u8, text, '_') orelse return error.InvalidRequest;
-        return .{
-            .listened_at = try std.fmt.parseInt(i64, text[0..split], 10),
-            .id = try std.fmt.parseInt(i64, text[split + 1 ..], 10),
-        };
+        const listened_at = try std.fmt.parseInt(i64, text[0..split], 10);
+        if (@abs(listened_at) > api.max_unix_seconds * std.time.us_per_s) return error.InvalidRequest;
+        return .{ .listened_at = listened_at, .id = try std.fmt.parseInt(i64, text[split + 1 ..], 10) };
     }
 };
 

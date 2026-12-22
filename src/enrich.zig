@@ -204,6 +204,8 @@ pub const Enricher = struct {
     client: musicbrainz.Client,
     /// Genre work that failed is not retried before this.
     genres_after: ?std.Io.Timestamp = null,
+    /// Where an interrupted import of the genre list continues.
+    genre_offset: usize = 0,
 
     pub fn init(app: *App) Enricher {
         return .{ .app = app, .client = .{
@@ -238,7 +240,7 @@ pub const Enricher = struct {
     fn delayGenres(enricher: *Enricher, err: anyerror) !bool {
         if (err == error.Canceled) return error.Canceled;
         log.warn("genre work failed: {t}", .{err});
-        enricher.genres_after = std.Io.Timestamp.now(enricher.app.io, .awake).addDuration(.fromSeconds(5 * 60));
+        enricher.genres_after = std.Io.Timestamp.now(enricher.app.io, .awake).addDuration(.fromSeconds(30));
         return false;
     }
 
@@ -260,27 +262,26 @@ pub const Enricher = struct {
             const state = try db.one(Fresh, conn, arena, "select exists(select 1 from sync_state where key = 'genres' and done_at > now() - interval '30 days')", .{});
             if (state.?.fresh) return false;
         }
-        var names: std.ArrayList([]const u8) = .empty;
-        var mbids: std.ArrayList([]const u8) = .empty;
-        var offset: usize = 0;
+        // The public service answers 503 often enough that twenty pages in a row rarely succeed,
+        // so each page is stored as it arrives and a failure resumes there.
         while (true) {
-            const page = try enricher.getJson(GenrePage, arena, try std.fmt.allocPrint(arena, "/ws/2/genre/all?limit=100&offset={d}&fmt=json", .{offset}));
-            for (page.genres) |genre| {
-                try names.append(arena, genre.name);
-                try mbids.append(arena, genre.id);
+            const page = try enricher.getJson(GenrePage, arena, try std.fmt.allocPrint(arena, "/ws/2/genre/all?limit=100&offset={d}&fmt=json", .{enricher.genre_offset}));
+            const names = try arena.alloc([]const u8, page.genres.len);
+            const mbids = try arena.alloc([]const u8, page.genres.len);
+            for (page.genres, names, mbids) |genre, *name, *mbid| {
+                name.* = genre.name;
+                mbid.* = genre.id;
             }
-            offset += page.genres.len;
-            if (page.genres.len == 0 or offset >= page.@"genre-count") break;
+            const conn = try app.pool.acquire();
+            defer app.pool.release(conn);
+            _ = try conn.exec("insert into genres (name, mbid) select * from unnest($1::text[], $2::uuid[]) on conflict do nothing", .{ names, mbids });
+            enricher.genre_offset += page.genres.len;
+            if (page.genres.len == 0 or enricher.genre_offset >= page.@"genre-count") {
+                _ = try conn.exec("insert into sync_state (key, done_at) values ('genres', now()) on conflict (key) do update set done_at = now()", .{});
+                enricher.genre_offset = 0;
+                return true;
+            }
         }
-
-        const conn = try app.pool.acquire();
-        defer app.pool.release(conn);
-        try conn.begin();
-        errdefer db.rollback(conn);
-        _ = try conn.exec("insert into genres (name, mbid) select * from unnest($1::text[], $2::uuid[]) on conflict do nothing", .{ names.items, mbids.items });
-        _ = try conn.exec("insert into sync_state (key, done_at) values ('genres', now()) on conflict (key) do update set done_at = now()", .{});
-        try conn.commit();
-        return true;
     }
 
     /// Imports the artists MusicBrainz tags with the most played genre not seeded in 90 days, so

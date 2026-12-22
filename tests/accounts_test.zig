@@ -1,4 +1,5 @@
 const std = @import("std");
+const femme = @import("femme");
 const harness = @import("harness.zig");
 
 const TestApp = harness.TestApp;
@@ -257,4 +258,56 @@ test "two registrations of one name at once give one account" {
     try ra;
     try rb;
     try expectEqual(201 + 409, @as(u32, first) + second);
+}
+
+test "failed logins across many names are limited per address" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    _ = try register(t, "quinn");
+
+    var buffer: [16]u8 = undefined;
+    for (0..50) |i| try expectEqual(401, (try login(t, try std.fmt.bufPrint(&buffer, "guess{d}", .{i}), password)).status);
+    try expectEqual(429, (try login(t, "quinn", password)).status);
+    // A refused address stops creating per-name buckets.
+    try expectEqual(429, (try login(t, "another", password)).status);
+    try expectEqual(0, try t.count("select count(*) from rate_limits where bucket like 'login:another:%'"));
+}
+
+test "a proxy that appends its own forwarded header wins over the client's" {
+    const t = try TestApp.start(allocator, .{ .trust_proxy = true });
+    defer t.deinit();
+
+    var name_buffer: [8]u8 = undefined;
+    var forged_buffer: [16]u8 = undefined;
+    for (0..6) |i| {
+        const body = try std.json.Stringify.valueAlloc(t.arena.allocator(), .{ .username = try std.fmt.bufPrint(&name_buffer, "rita{d}", .{i}), .password = password }, .{});
+        const response = try t.request(.POST, "/v1/auth/register", &.{
+            .{ .name = "x-forwarded-for", .value = try std.fmt.bufPrint(&forged_buffer, "203.0.113.{d}", .{i}) },
+            .{ .name = "x-forwarded-for", .value = "198.51.100.1" },
+        }, body);
+        try expectEqual(@as(u16, if (i < 5) 201 else 429), response.status);
+    }
+}
+
+test "a login verified against a password that has since changed gets no session" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    _ = try register(t, "sam");
+    const account = try femme.auth.login(&t.app, t.arena.allocator(), "sam", password, "test");
+    const conn = try t.pool.acquire();
+    defer t.pool.release(conn);
+    try expect(try femme.auth.createLoginToken(&t.app, conn, account, .session) != null);
+    _ = try conn.exec("update users set password_hash = 'changed'", .{});
+    try expectEqual(null, try femme.auth.createLoginToken(&t.app, conn, account, .session));
+}
+
+test "IPv6 clients are rate limited by their /64" {
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first = try femme.auth.clientIp(a, false, try std.Io.net.IpAddress.parseLiteral("[2001:db8:1:2::1]:1000"), null);
+    const second = try femme.auth.clientIp(a, false, try std.Io.net.IpAddress.parseLiteral("[2001:db8:1:2:ffff::9]:2000"), null);
+    const other = try femme.auth.clientIp(a, false, try std.Io.net.IpAddress.parseLiteral("[2001:db8:1:3::1]:1000"), null);
+    try expectString(first, second);
+    try expect(!std.mem.eql(u8, first, other));
 }

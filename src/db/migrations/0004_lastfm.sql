@@ -5,3 +5,4 @@ create table lastfm_requests (
   user_id bigint references users on delete cascade,
   expires_at timestamptz not null
 );
+create index lastfm_requests_expiry on lastfm_requests (expires_at);

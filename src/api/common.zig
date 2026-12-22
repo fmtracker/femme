@@ -38,6 +38,9 @@ pub fn parseBody(comptime T: type, req: *httpz.Request) error{ InvalidRequest, O
     };
 }
 
+/// Query times are bounded well inside what a timestamp column can hold.
+pub const max_unix_seconds = 100_000_000_000;
+
 /// An integer query parameter within `min..max`, or `default` when absent.
 pub fn intParam(comptime T: type, text: ?[]const u8, default: T, min: T, max: T) error{InvalidRequest}!T {
     const value = std.fmt.parseInt(T, text orelse return default, 10) catch return error.InvalidRequest;

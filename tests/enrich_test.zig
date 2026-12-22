@@ -261,3 +261,25 @@ test "a server that never answers is given up on" {
     try std.testing.expectError(error.Unavailable, client.get(arena.allocator(), "/x"));
     try expect(started.untilNow(io, .awake).toMilliseconds() < 5000);
 }
+
+test "an interrupted genre import resumes where it stopped" {
+    const upstream = try Fake.start(allocator, &.{
+        .{ .match = "offset=0&", .body = "{\"genre-count\":4,\"genres\":[{\"id\":\"00000000-0000-0000-0000-000000000001\",\"name\":\"a\"},{\"id\":\"00000000-0000-0000-0000-000000000002\",\"name\":\"b\"}]}" },
+        .{ .match = "offset=2&", .status = 503, .times = 1 },
+        .{ .match = "offset=2&", .body = "{\"genre-count\":4,\"genres\":[{\"id\":\"00000000-0000-0000-0000-000000000003\",\"name\":\"c\"},{\"id\":\"00000000-0000-0000-0000-000000000004\",\"name\":\"d\"}]}" },
+    });
+    defer upstream.deinit();
+    const t = try TestApp.start(allocator, .{ .mb_public_url = upstream.url });
+    defer t.deinit();
+
+    var enricher: Enricher = .init(&t.app);
+    _ = try enricher.tick(t.arena.allocator());
+    try expectEqual(2, try t.count("select count(*) from genres"));
+    try expectEqual(0, try t.count("select count(*) from sync_state"));
+    // As if the retry delay had passed.
+    enricher.genres_after = null;
+    try expect(try enricher.tick(t.arena.allocator()));
+    try expectEqual(4, try t.count("select count(*) from genres"));
+    try expectEqual(1, try t.count("select count(*) from sync_state"));
+    try expectEqual(1, try upstream.count("offset=0&"));
+}

@@ -205,3 +205,15 @@ test "invalid stats parameters are refused and private stats are hidden" {
         try expectEqual(404, (try t.request(.GET, path, &.{}, null)).status);
     }
 }
+
+test "times no database can hold are refused, not crashed on" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    _ = try t.user("lark");
+    for ([_][]const u8{
+        "/v1/users/lark/stats/summary?from=-1000000000000",
+        "/v1/users/lark/stats/summary?to=1000000000000000",
+        "/v1/users/lark/scrobbles?before=-300000000000000000_1",
+        "/v1/users/lark/scrobbles?before=9223372036854775807_1",
+    }) |path| try expectEqual(400, (try t.request(.GET, path, &.{}, null)).status);
+}

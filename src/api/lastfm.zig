@@ -76,8 +76,13 @@ fn writeFailure(res: *httpz.Response, format: Format, failure: Failure, message:
 }
 
 /// For errors no handler answered. Players retry error 16.
-pub fn fail(req: *httpz.Request, res: *httpz.Response) !void {
-    const format = if ((try req.query()).get("format")) |name| std.meta.stringToEnum(Format, name) orelse .xml else .xml;
+pub fn fail(req: *httpz.Request, res: *httpz.Response, bad_request: bool) !void {
+    var format: Format = .xml;
+    // A query that cannot be parsed may be why we are here.
+    if (req.query()) |query| {
+        if (query.get("format")) |name| format = std.meta.stringToEnum(Format, name) orelse .xml;
+    } else |_| {}
+    if (bad_request) return writeFailure(res, format, .missing_parameter, "malformed parameters");
     try writeFailure(res, format, .internal, "temporary error, please try again");
 }
 
@@ -130,8 +135,11 @@ fn getToken(call: Call, api_key: []const u8) !void {
     if (!std.unicode.utf8ValidateSlice(api_key) or api_key.len > 200 or std.mem.findScalar(u8, api_key, 0) != null)
         return call.fail(.missing_api_key, "invalid api_key");
     const secret = try auth.newSecret(app.io);
+    const bucket = try std.fmt.allocPrint(call.req.arena, "gettoken:{s}", .{try call.context.clientIp(call.req)});
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
+    // Anyone may ask for one and each is a row.
+    if (try auth.hit(conn, bucket, 60 * 60) > 30) return call.fail(.rate_limited, "too many token requests, try again later");
     _ = try conn.exec("delete from lastfm_requests where expires_at < now() - interval '1 day'", .{});
     _ = try conn.exec("insert into lastfm_requests (token_hash, api_key, expires_at) values ($1, $2, now() + interval '60 minutes')", .{ &auth.tokenHash(secret), api_key });
 
@@ -196,7 +204,8 @@ fn getMobileSession(call: Call) !void {
     };
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
-    const token = try auth.createToken(app, conn, account.id, .lastfm, null);
+    const token = try auth.createLoginToken(app, conn, account, .lastfm) orelse
+        return call.fail(.bad_credentials, "wrong username or password");
     try writeSession(call, account.username, &token.text);
 }
 

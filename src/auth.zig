@@ -57,26 +57,37 @@ pub const account_columns = "id, username, is_private, extract(epoch from create
 
 pub const LoginError = error{ BadCredentials, RateLimited };
 
-/// Checks a username and password, counting failures per name and client address.
-pub fn login(app: *App, arena: Allocator, username: []const u8, password: []const u8, ip: []const u8) !Account {
+/// A verified password: the account and the hash it was checked against.
+pub const Login = struct { id: i64, username: []const u8, is_private: bool, created_at: i64, password_hash: []const u8 };
+
+/// Failures one client address may make across all usernames in 15 minutes.
+const max_failures_per_address = 50;
+
+/// Checks a username and password, counting failures per client address and per name and address.
+pub fn login(app: *App, arena: Allocator, username: []const u8, password: []const u8, ip: []const u8) !Login {
     const valid = validUsername(username) and validPassword(password);
     // Invalid names share one bucket per address, so they cannot grow the table without bound.
     const key = if (valid) try usernameKey(arena, username) else "";
+    const address = try std.fmt.allocPrint(arena, "loginip:{s}", .{ip});
     const bucket = try std.fmt.allocPrint(arena, "login:{s}:{s}", .{ key, ip });
 
-    const conn = try app.pool.acquire();
-    defer app.pool.release(conn);
-    // Counted before the check so concurrent guesses cannot slip past the limit.
-    if (try hit(conn, bucket, 15 * 60) > 10) return error.RateLimited;
-
-    const Row = struct { id: i64, username: []const u8, is_private: bool, created_at: i64, password_hash: []const u8 };
-    const found = if (valid) try db.one(Row, conn, arena, "select " ++ account_columns ++ ", password_hash from users where username_key = $1", .{key}) else null;
+    const found = blk: {
+        const conn = try app.pool.acquire();
+        defer app.pool.release(conn);
+        // Counted before the check so concurrent guesses cannot slip past the limit. The address
+        // comes first: once it is refused it creates no more name buckets.
+        if (try hit(conn, address, 15 * 60) > max_failures_per_address) return error.RateLimited;
+        if (try hit(conn, bucket, 15 * 60) > 10) return error.RateLimited;
+        if (!valid) break :blk null;
+        break :blk try db.one(Login, conn, arena, "select " ++ account_columns ++ ", password_hash from users where username_key = $1", .{key});
+    };
+    // No connection is held while waiting for a hash slot.
     const matches = try passwordMatches(app, if (found) |row| row.password_hash else dummy_hash, password);
-    const row = found orelse return error.BadCredentials;
+    const account = found orelse return error.BadCredentials;
     if (!matches) return error.BadCredentials;
 
-    _ = try conn.exec("update rate_limits set count = count - 1 where bucket = $1", .{bucket});
-    return .{ .id = row.id, .username = row.username, .is_private = row.is_private, .created_at = row.created_at };
+    _ = try app.pool.exec("update rate_limits set count = count - 1 where bucket = $1 or bucket = $2", .{ address, bucket });
+    return account;
 }
 
 /// Adds one to the bucket, starting over once its window has passed, and returns the count.
@@ -90,6 +101,8 @@ pub fn hit(conn: *pg.Conn, bucket: []const u8, window_seconds: i32) !i32 {
     , .{ bucket, window_seconds })).?;
     const count = try row.get(i32, 0);
     try row.deinit();
+    // A new bucket is when the table grows, so that is when old ones go.
+    if (count == 1) _ = try conn.exec("delete from rate_limits where window_start < now() - interval '1 day'", .{});
     return count;
 }
 
@@ -127,6 +140,21 @@ pub fn tokenHash(secret: [16]u8) [32]u8 {
     return out;
 }
 
+/// A token for a login, unless the password changed since it was verified.
+pub fn createLoginToken(app: *App, conn: *pg.Conn, account: Login, kind: TokenKind) !?Token {
+    const secret = try newSecret(app.io);
+    // The share lock makes a concurrent password change either see this token or be seen here.
+    var row = try conn.row(
+        \\insert into tokens (user_id, kind, token_hash, expires_at)
+        \\select u.id, $2::text, $3, case when $2::text = 'session' then now() + interval '30 days' end
+        \\from (select id from users where id = $1 and password_hash = $4 for share) u
+        \\returning id, extract(epoch from created_at)::bigint
+    , .{ account.id, @tagName(kind), &tokenHash(secret), account.password_hash }) orelse return null;
+    const token: Token = .{ .id = try row.get(i64, 0), .created_at = try row.get(i64, 1), .text = std.fmt.bytesToHex(secret, .lower) };
+    try row.deinit();
+    return token;
+}
+
 /// The identity behind a live token, or null when it is malformed, unknown or expired.
 pub fn authenticate(conn: *pg.Conn, arena: Allocator, text: []const u8) !?Identity {
     const secret = parseSecret(text) orelse return null;
@@ -143,16 +171,21 @@ pub fn authenticate(conn: *pg.Conn, arena: Allocator, text: []const u8) !?Identi
     };
 }
 
-/// The client address used for rate limits: the proxy's last `X-Forwarded-For` entry when trusted.
+/// The client address used for rate limits: the proxy's last `X-Forwarded-For` entry when given.
+/// IPv6 addresses count by their /64, which one client commonly holds whole.
 pub fn clientIp(arena: Allocator, trust_proxy: bool, address: std.Io.net.IpAddress, forwarded: ?[]const u8) ![]const u8 {
+    var client = address;
     if (trust_proxy) if (forwarded) |list| {
         const start = if (std.mem.findScalarLast(u8, list, ',')) |comma| comma + 1 else 0;
         const last = std.mem.trim(u8, list[start..], " ");
-        if (last.len > 0) return last;
+        if (last.len > 0) client = std.Io.net.IpAddress.parse(last, 0) catch return last;
     };
-    var without_port = address;
-    switch (without_port) {
-        inline else => |*ip| ip.port = 0,
+    switch (client) {
+        .ip4 => |*ip| ip.port = 0,
+        .ip6 => |*ip| {
+            ip.port = 0;
+            @memset(ip.bytes[8..], 0);
+        },
     }
-    return std.fmt.allocPrint(arena, "{f}", .{without_port});
+    return std.fmt.allocPrint(arena, "{f}", .{client});
 }

@@ -51,18 +51,20 @@ pub const App = struct {
     }
 
     pub fn uncaughtError(_: *App, req: *httpz.Request, res: *httpz.Response, err: anyerror) void {
+        const bad_request = err == error.InvalidEscapeSequence;
         // Only the path: query strings and bodies can carry credentials.
-        log.warn("{t} {s}: {t}", .{ req.method, req.url.path, err });
-        writeFailure(req, res) catch {
+        if (!bad_request) log.warn("{t} {s}: {t}", .{ req.method, req.url.path, err });
+        writeFailure(req, res, bad_request) catch {
             res.status = 500;
         };
     }
 
     /// Each protocol reports an internal error in its own shape.
-    fn writeFailure(req: *httpz.Request, res: *httpz.Response) !void {
-        if (std.mem.startsWith(u8, req.url.path, "/1/")) return listenbrainz.fail(res, 500, "internal error");
-        if (std.mem.startsWith(u8, req.url.path, "/2.0")) return lastfm.fail(req, res);
-        try api.fail(res, .internal, "internal error");
+    fn writeFailure(req: *httpz.Request, res: *httpz.Response, bad_request: bool) !void {
+        if (std.mem.startsWith(u8, req.url.path, "/2.0")) return lastfm.fail(req, res, bad_request);
+        const message = if (bad_request) "malformed percent escape" else "internal error";
+        if (std.mem.startsWith(u8, req.url.path, "/1/")) return listenbrainz.fail(res, if (bad_request) 400 else 500, message);
+        try api.fail(res, if (bad_request) .invalid_request else .internal, message);
     }
 };
 
@@ -99,7 +101,16 @@ pub const RequestContext = struct {
     }
 
     pub fn clientIp(context: *RequestContext, req: *httpz.Request) ![]const u8 {
-        return auth.clientIp(req.arena, context.app.config.trust_proxy, req.address, req.header("x-forwarded-for"));
+        // A proxy may append its own header line, so the last one counts. httpz drops headers
+        // past its limit; a full table may have lost that line, so none of them is trusted.
+        var forwarded: ?[]const u8 = null;
+        if (req.headers.len < req.headers.keys.len) {
+            var headers = req.headers.iterator();
+            while (headers.next()) |header| {
+                if (std.mem.eql(u8, header.key, "x-forwarded-for")) forwarded = header.value;
+            }
+        }
+        return auth.clientIp(req.arena, context.app.config.trust_proxy, req.address, forwarded);
     }
 };
 
@@ -109,7 +120,7 @@ pub const Server = httpz.Server(*App);
 pub fn initServer(server: *Server, app: *App) !void {
     server.* = try Server.init(app.io, app.allocator, .{
         .address = .{ .ip = app.config.listen },
-        .request = .{ .max_body_size = 2 * 1024 * 1024, .max_form_count = 512, .buffer_size = 8192 },
+        .request = .{ .max_body_size = 2 * 1024 * 1024, .max_form_count = 640, .buffer_size = 8192 },
         .workers = .{ .max_conn = 512 },
         .thread_pool = .{ .count = 32 },
         .timeout = .{ .request = 10, .keepalive = 60 },

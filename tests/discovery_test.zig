@@ -265,3 +265,34 @@ test "the worker seeds a played genre with artists and leaves known ones alone" 
     try expectEqual(1, try t.count("select count(*) from artists where name = 'Portishead' and country is null and mbid is null"));
     try expectEqual(1, try t.count("select count(*) from genres where seeded_at is not null"));
 }
+
+test "turning private withdraws one's plays from other people's recommendations at once" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    try catalogue(t, "Shared", "rock");
+    try catalogue(t, "Theirs", "jazz");
+    const user = try t.user("kurt");
+    const other = try t.user("lena");
+    try listen(t, user, &.{"Shared"}, 20);
+    try listen(t, other, &.{ "Shared", "Theirs" }, 20);
+    try refresh(t, other);
+    try refresh(t, user);
+    try expectEqual(1, (try get(t, Recommendations, "/v1/me/recommendations?kind=artists", user.token)).items.len);
+
+    try expectEqual(200, (try t.json(.PATCH, "/v1/me", other.token, .{ .is_private = true })).status);
+    try expectEqual(0, (try get(t, Recommendations, "/v1/me/recommendations?kind=artists", user.token)).items.len);
+    // And the other user is due for a recomputation without waiting an hour.
+    try expect(try femme.taste.refreshDue(&t.app, t.arena.allocator()));
+}
+
+test "a user whose refresh fails does not hold up the others" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const broken = try t.user("mina");
+    try listen(t, broken, &.{"X"}, 20);
+    _ = try t.pool.exec("create function boom() returns trigger language plpgsql as $$ begin raise exception 'boom'; end $$", .{});
+    _ = try t.pool.exec("create trigger boom before insert on user_artist_taste for each row execute function boom()", .{});
+
+    try std.testing.expectError(error.PG, femme.taste.refreshDue(&t.app, t.arena.allocator()));
+    try expect(!try femme.taste.refreshDue(&t.app, t.arena.allocator()));
+}
