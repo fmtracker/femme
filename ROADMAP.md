@@ -9,66 +9,66 @@ A milestone is done when its "Done when" line is true and the full check passes.
 
 ## 0. Foundation
 
-- [ ] HTTP server, PostgreSQL and migrations
-- [ ] Tests against a real database and real HTTP
-- [ ] Deliberate-bug checks that prove the tests catch mistakes
+- [x] HTTP server, PostgreSQL and migrations
+- [x] Tests against a real database and real HTTP
+- [x] Deliberate-bug checks that prove the tests catch mistakes
 
 Done when: a fresh clone passes `check`, locally and in CI.
 
 ## 1. Accounts
 
-- [ ] Register, sign in, sign out, change password, delete account
-- [ ] API tokens for music players, which can be revoked
-- [ ] Private profile switch
+- [x] Register, sign in, sign out, change password, delete account
+- [x] API tokens for music players, which can be revoked
+- [x] Private profile switch
 
 Done when: a revoked token stops working at once, and a private profile looks like a missing one.
 
 ## 2. Scrobbling
 
-- [ ] Now playing and scrobbles through our own API
-- [ ] ListenBrainz-compatible submissions
-- [ ] Last.fm-compatible submissions
-- [ ] Safe retries: sending a play twice stores it once
+- [x] Now playing and scrobbles through our own API
+- [x] ListenBrainz-compatible submissions
+- [x] Last.fm-compatible submissions
+- [x] Safe retries: sending a play twice stores it once
 
 Done when: one play sent through all three protocols appears once.
 
 ## 3. Statistics
 
-- [ ] Total plays and total listening time
-- [ ] Top artists, albums, tracks, countries and years for any period
-- [ ] Activity by hour, day, week and month in the user's time zone
-- [ ] Listening streaks
+- [x] Total plays and total listening time
+- [x] Top artists, albums, tracks, countries and years for any period
+- [x] Activity by hour, day, week and month in the user's time zone
+- [x] Listening streaks
 
 Done when: every number matches a history worked out by hand.
 
 ## 4. Music metadata
 
-- [ ] Genres, release year, country and duration from MusicBrainz
+- [x] Genres, release year, country and duration from MusicBrainz
 - [ ] Our own MusicBrainz mirror, with the public service as fallback
-- [ ] Top genres
+- [x] Top genres
 
 Done when: metadata fills in by itself after a scrobble and recovers from MusicBrainz outages.
 
 ## 5. Discovery
 
-- [ ] Artist and track recommendations, with the reason for each
-- [ ] People with similar taste and a shared-taste percentage
-- [ ] Genre pages with top artists and related genres
+- [x] Artist and track recommendations, with the reason for each
+- [x] People with similar taste and a shared-taste percentage
+- [x] Genre pages with top artists and related genres
 
 Done when: a new user with 20 plays gets recommendations, and private users never appear.
 
 ## 6. Cover art
 
 - [ ] Album and artist images from liebe
-- [ ] Cover Art Archive as second source, then a placeholder
+- [x] Cover Art Archive as second source, then a placeholder
 
 Done when: every known album and artist returns an image, even with all sources offline.
 
 ## 7. First release
 
-- [ ] Tested with real music players
-- [ ] Load test with no lost or duplicated plays
-- [ ] Complete API documentation
+- [x] Tested with real music players
+- [x] Load test with no lost or duplicated plays
+- [x] Complete API documentation
 
 ## Not scheduled
 
