@@ -30,11 +30,28 @@ pub fn build(b: *std.Build) void {
     run_cmd.addPassthruArgs();
     b.step("run", "Run the app").dependOn(&run_cmd.step);
 
-    const test_step = b.step("test", "Run tests");
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = exe.root_module })).step);
+    const integration = b.createModule(.{
+        .root_source_file = b.path("tests/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "femme", .module = mod },
+            .{ .name = "httpz", .module = httpz },
+            .{ .name = "pg", .module = pg },
+        },
+    });
 
+    const test_step = b.step("test", "Run tests (needs TEST_DATABASE_URL, see scripts/with-postgres.sh)");
     // Compile-only step: ZLS runs it on save for diagnostics, `check fast` runs it as the quick gate.
     const check_step = b.step("check", "Compile without installing or running");
     check_step.dependOn(&exe.step);
+
+    for ([_]*std.Build.Module{ mod, exe.root_module, integration }) |module| {
+        const tests = b.addTest(.{ .root_module = module });
+        check_step.dependOn(&tests.step);
+        const run_tests = b.addRunArtifact(tests);
+        // The database is an input the build graph cannot see, so never reuse a result.
+        run_tests.has_side_effects = true;
+        test_step.dependOn(&run_tests.step);
+    }
 }

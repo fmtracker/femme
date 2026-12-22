@@ -16,7 +16,7 @@ case "${1:-}" in
 esac
 
 # zig fmt also formats build.zig.zon, which only exists once `zig fetch --save` made it.
-fmt_paths=(build.zig src)
+fmt_paths=(build.zig src tests)
 [ -f build.zig.zon ] && fmt_paths+=(build.zig.zon)
 zig fmt --check "${fmt_paths[@]}"
 
@@ -25,7 +25,7 @@ if [ "$mode" = fast ]; then
   exit 0
 fi
 
-zig build test --summary all
+scripts/with-postgres.sh zig build test --summary all
 zig build -Doptimize=ReleaseSafe
 shellcheck scripts/*.sh
 typos
