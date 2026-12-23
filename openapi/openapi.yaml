@@ -2,7 +2,7 @@ openapi: "3.1.0"
 info:
   title: femme
   version: "0.1.0"
-  description: "Listening tracker API: scrobbling, statistics, discovery and cover art. Times are Unix seconds."
+  description: "Listening tracker API: scrobbling, statistics, discovery and cover art. Times are Unix seconds. Reads without a token are rate limited per address; send an app's client_id as X-Api-Key or api_key for a higher limit."
 servers:
   - url: "/"
 paths:
@@ -70,7 +70,7 @@ paths:
     get:
       operationId: getMe
       summary: Own account
-      description: Needs a session token.
+      description: Needs a session or app token.
       security:
         - bearer: []
       responses:
@@ -279,7 +279,7 @@ paths:
     get:
       operationId: neighbours
       summary: Users with similar taste
-      description: Needs a session token.
+      description: Needs a session token, or an app token with read:private.
       security:
         - bearer: []
       responses:
@@ -299,7 +299,7 @@ paths:
     get:
       operationId: recommendations
       summary: Unheard artists or tracks
-      description: Needs a session token.
+      description: Needs a session token, or an app token with read:private.
       security:
         - bearer: []
       parameters:
@@ -914,6 +914,258 @@ paths:
             application/yaml:
               schema:
                 type: string
+  /v1/me/apps:
+    get:
+      operationId: listApps
+      summary: "Your registered apps"
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object","required":["apps"],"properties":{"apps":{"type":"array","items":{"type":"object","required":["id","client_id","name","redirect_uris","created_at"],"properties":{"id":{"type":"integer"},"client_id":{"type":"string"},"name":{"type":"string"},"redirect_uris":{"type":"array","items":{"type":"string"}},"created_at":{"type":"integer"}}}}}}
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+    post:
+      operationId: createApp
+      summary: "Register a third-party app"
+      description: "The client_id is the public API key; there is no secret. redirect_uris are https, http://127.0.0.1 or http://[::1] (any port matches), or a reverse-domain scheme. Leave them empty for device flow only."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type":"object","required":["name"],"properties":{"name":{"type":"string"},"redirect_uris":{"type":"array","items":{"type":"string"}}}}
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object","required":["id","client_id","name","redirect_uris","created_at"],"properties":{"id":{"type":"integer"},"client_id":{"type":"string"},"name":{"type":"string"},"redirect_uris":{"type":"array","items":{"type":"string"}},"created_at":{"type":"integer"}}}
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  /v1/me/apps/{id}:
+    delete:
+      operationId: deleteApp
+      summary: "Delete an app and every token it holds"
+      security:
+        - bearer: []
+      parameters:
+        - {"name":"id","in":"path","required":true,"schema":{"type":"integer"}}
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/apps/{client_id}:
+    get:
+      operationId: aboutApp
+      summary: "Name and owner of an app, for the consent page"
+      parameters:
+        - {"name":"client_id","in":"path","required":true,"schema":{"type":"string"}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object","required":["name","owner"],"properties":{"name":{"type":"string"},"owner":{"type":"string"}}}
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+  /oauth/authorize:
+    get:
+      operationId: authorize
+      summary: "Start the authorization code flow in the browser"
+      description: "Redirects to the website consent page. PKCE with S256 is required."
+      parameters:
+        - {"name":"response_type","in":"query","required":true,"schema":{"type":"string"}}
+        - {"name":"client_id","in":"query","required":true,"schema":{"type":"string"}}
+        - {"name":"redirect_uri","in":"query","required":true,"schema":{"type":"string"}}
+        - {"name":"code_challenge","in":"query","required":true,"schema":{"type":"string"}}
+        - {"name":"code_challenge_method","in":"query","required":true,"schema":{"type":"string"}}
+        - {"name":"scope","in":"query","required":false,"schema":{"type":"string"}}
+        - {"name":"state","in":"query","required":false,"schema":{"type":"string"}}
+      responses:
+        "302":
+          description: Redirect
+        "400":
+          description: "An OAuth error: {error, error_description}"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/me/oauth/authorize:
+    post:
+      operationId: decideAuthorization
+      summary: "The website's approval or refusal for the signed-in user"
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type":"object","required":["client_id","redirect_uri","code_challenge","approve"],"properties":{"client_id":{"type":"string"},"redirect_uri":{"type":"string"},"scope":{"type":"string","description":"Space separated: scrobble, read:private"},"state":{"type":"string"},"code_challenge":{"type":"string"},"approve":{"type":"boolean"}}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object","required":["redirect_to"],"properties":{"redirect_to":{"type":"string"}}}
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /oauth/device_authorization:
+    post:
+      operationId: startDevice
+      summary: "Start the device flow"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {"type":"object","required":["client_id"],"properties":{"client_id":{"type":"string"},"scope":{"type":"string","description":"Space separated: scrobble, read:private"}}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object","required":["device_code","user_code","verification_uri","verification_uri_complete","expires_in","interval"],"properties":{"device_code":{"type":"string"},"user_code":{"type":"string"},"verification_uri":{"type":"string"},"verification_uri_complete":{"type":"string"},"expires_in":{"type":"integer"},"interval":{"type":"integer"}}}
+        "400":
+          description: "An OAuth error: {error, error_description}"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          description: "An OAuth error: {error, error_description}"
+  /v1/me/oauth/device/{user_code}:
+    get:
+      operationId: showDevice
+      summary: "The app behind a typed code"
+      security:
+        - bearer: []
+      parameters:
+        - {"name":"user_code","in":"path","required":true,"schema":{"type":"string"}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object","required":["name","owner","scope"],"properties":{"name":{"type":"string"},"owner":{"type":"string"},"scope":{"type":"string","description":"Space separated: scrobble, read:private"}}}
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+  /v1/me/oauth/device:
+    post:
+      operationId: decideDevice
+      summary: "Approve or refuse a typed code"
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type":"object","required":["user_code","approve"],"properties":{"user_code":{"type":"string"},"approve":{"type":"boolean"}}}
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+  /oauth/token:
+    post:
+      operationId: issueToken
+      summary: "Exchange a code, or poll the device flow"
+      description: "grant_type authorization_code needs code, client_id, redirect_uri and code_verifier. grant_type urn:ietf:params:oauth:grant-type:device_code needs device_code and client_id. Tokens last until revoked and work as Bearer on /v1, Token on /1 and sk on /2.0."
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {"type":"object","required":["grant_type","client_id"],"properties":{"grant_type":{"type":"string"},"client_id":{"type":"string"},"code":{"type":"string"},"redirect_uri":{"type":"string"},"code_verifier":{"type":"string"},"device_code":{"type":"string"}}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object","required":["access_token","token_type","scope"],"properties":{"access_token":{"type":"string"},"token_type":{"type":"string"},"scope":{"type":"string","description":"Space separated: scrobble, read:private"}}}
+        "400":
+          description: "An OAuth error: {error, error_description}"
+  /oauth/revoke:
+    post:
+      operationId: revokeToken
+      summary: "Revoke an app token"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {"type":"object","required":["token"],"properties":{"token":{"type":"string"}}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object"}
+        "400":
+          description: "An OAuth error: {error, error_description}"
+  /v1/me/authorizations:
+    get:
+      operationId: listAuthorizations
+      summary: "Apps you have approved"
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object","required":["authorizations"],"properties":{"authorizations":{"type":"array","items":{"type":"object","required":["client_id","name","owner","scope","created_at"],"properties":{"client_id":{"type":"string"},"name":{"type":"string"},"owner":{"type":"string"},"scope":{"type":"string","description":"Space separated: scrobble, read:private"},"created_at":{"type":"integer"}}}}}}
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  /v1/me/authorizations/{client_id}:
+    delete:
+      operationId: deleteAuthorization
+      summary: "Take back an app's access"
+      security:
+        - bearer: []
+      parameters:
+        - {"name":"client_id","in":"path","required":true,"schema":{"type":"string"}}
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
 components:
   securitySchemes:
     bearer:

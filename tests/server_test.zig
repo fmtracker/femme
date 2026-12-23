@@ -118,6 +118,10 @@ test "the served OpenAPI document covers every route" {
         "/v1/genres",                          "/v1/genres/{id}",                 "/v1/art/albums/{id}",
         "/v1/art/artists/{id}",                "/1/submit-listens",               "/1/validate-token",
         "/1/playing-now/delete",               "/2.0/",                           "/api/auth/",
+        "/v1/me/apps",                         "/v1/me/apps/{id}",                "/v1/apps/{client_id}",
+        "/oauth/authorize",                    "/v1/me/oauth/authorize",          "/oauth/device_authorization",
+        "/v1/me/oauth/device/{user_code}",     "/v1/me/oauth/device",             "/oauth/token",
+        "/oauth/revoke",                       "/v1/me/authorizations",           "/v1/me/authorizations/{client_id}",
     }) |path| {
         const key = try std.fmt.allocPrint(t.arena.allocator(), "\n  {s}:\n", .{path});
         const quoted = try std.fmt.allocPrint(t.arena.allocator(), "\n  \"{s}\":\n", .{path});

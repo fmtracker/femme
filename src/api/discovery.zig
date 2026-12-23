@@ -23,7 +23,7 @@ fn isPrivate(context: *RequestContext, user_id: i64) !bool {
 }
 
 fn neighbours(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const caller = try context.require(req, res, .session) orelse return;
+    const caller = try context.require(req, res, .private) orelse return;
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
     const Row = struct { username: []const u8, shared_taste: f64, shared_artists: [][]const u8, shared_genres: [][]const u8 };
@@ -44,7 +44,7 @@ fn neighbours(context: *RequestContext, req: *httpz.Request, res: *httpz.Respons
 }
 
 fn similarity(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const caller = try context.require(req, res, .any) orelse return;
+    const caller = try context.require(req, res, .read) orelse return;
     const other = try users.loadVisibleUser(context, req, res) orelse return;
     if (other.is_private or try isPrivate(context, caller.user_id)) return api.fail(res, .not_found, "no such user");
     const conn = try context.app.pool.acquire();
@@ -54,7 +54,7 @@ fn similarity(context: *RequestContext, req: *httpz.Request, res: *httpz.Respons
 }
 
 fn recommendations(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const caller = try context.require(req, res, .session) orelse return;
+    const caller = try context.require(req, res, .private) orelse return;
     const query = try req.query();
     const Kind = enum { artists, tracks };
     const kind = std.meta.stringToEnum(Kind, query.get("kind") orelse "") orelse return api.fail(res, .invalid_request, "kind is artists or tracks");

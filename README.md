@@ -25,6 +25,22 @@ zig build run -- worker                      # MusicBrainz metadata, taste and r
 | `FEMME_MB_MIN_INTERVAL_MS` | `1100` |
 | `FEMME_LIEBE_URL` | `http://127.0.0.1:8080` |
 | `FEMME_CAA_URL` | `https://coverartarchive.org` |
+| `FEMME_ANON_RATE` | `120` reads per minute and address without a token; `0` is no limit |
+| `FEMME_KEY_RATE` | `600` reads per minute, app and address with an API key; `0` is no limit |
+
+## Third-party apps
+
+A developer registers an app with `POST /v1/me/apps` and gets a `client_id`. It is the public
+API key. There is no secret, so nothing has to be hidden in a program or typed in by its users.
+
+- Web and desktop apps: OAuth 2.0 authorization code with PKCE (S256), starting at `/oauth/authorize`.
+- Bots, TVs and terminal players: the device flow, starting at `/oauth/device_authorization`.
+- Scopes: `scrobble` and `read:private`. No scope reaches account management.
+- Tokens come from `/oauth/token` and last until the user or the app revokes them.
+
+The website named by `FEMME_WEB_URL` serves the consent pages `/oauth/authorize` and
+`/oauth/device`. Apps that call the API from a browser on another origin need
+`FEMME_CORS_ORIGIN=*`.
 
 Players: ListenBrainz-compatible ones take the server's base URL and an API token from
 `POST /v1/me/tokens`. Last.fm-compatible ones take `<base>/2.0/`. Every route is in

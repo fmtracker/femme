@@ -7,10 +7,72 @@ const db = @import("db/db.zig");
 const Allocator = std.mem.Allocator;
 const argon2 = std.crypto.pwhash.argon2;
 
-pub const TokenKind = enum { session, api, lastfm };
+pub const TokenKind = enum { session, api, lastfm, app };
+
+/// What a user let a third-party app do.
+pub const Scopes = struct {
+    scrobble: bool = false,
+    read_private: bool = false,
+
+    /// The space-separated OAuth form, or null when a name is unknown.
+    pub fn parse(string: []const u8) ?Scopes {
+        var scopes: Scopes = .{};
+        var names = std.mem.tokenizeScalar(u8, string, ' ');
+        while (names.next()) |name| {
+            if (std.mem.eql(u8, name, "scrobble")) {
+                scopes.scrobble = true;
+            } else if (std.mem.eql(u8, name, "read:private")) {
+                scopes.read_private = true;
+            } else return null;
+        }
+        return scopes;
+    }
+
+    pub fn text(scopes: Scopes) []const u8 {
+        if (scopes.scrobble and scopes.read_private) return "scrobble read:private";
+        if (scopes.scrobble) return "scrobble";
+        return if (scopes.read_private) "read:private" else "";
+    }
+};
+
+/// What a route asks of its caller.
+pub const Access = enum {
+    /// Submitting plays and now playing.
+    scrobble,
+    /// Public data computed for the caller, such as similarity.
+    read,
+    /// The caller's own private data.
+    private,
+    /// Knowing who the caller is.
+    identity,
+    /// Account management, which only a signed-in session does.
+    session,
+};
 
 /// The owner of the token a request carries.
-pub const Identity = struct { user_id: i64, token_id: i64, kind: TokenKind, username: []const u8 };
+pub const Identity = struct {
+    user_id: i64,
+    token_id: i64,
+    kind: TokenKind,
+    username: []const u8,
+    /// Only meaningful for app tokens.
+    scopes: Scopes = .{},
+
+    /// The one rule every protocol uses for what a token may do.
+    pub fn allows(identity: Identity, access: Access) bool {
+        return switch (identity.kind) {
+            .session => true,
+            // Player tokens scrobble and read.
+            .api, .lastfm => access == .scrobble or access == .read,
+            .app => switch (access) {
+                .scrobble => identity.scopes.scrobble,
+                .read, .private => identity.scopes.read_private,
+                .identity => true,
+                .session => false,
+            },
+        };
+    }
+};
 
 /// A new token. `text` is the only copy of the secret.
 pub const Token = struct { id: i64, created_at: i64, text: [32]u8 };
@@ -155,12 +217,19 @@ pub fn createLoginToken(app: *App, conn: *pg.Conn, account: Login, kind: TokenKi
     return token;
 }
 
+/// A token a user granted to an app; it lasts until revoked.
+pub fn createAppToken(app: *App, conn: *pg.Conn, user_id: i64, app_id: i64, scope: []const u8) ![32]u8 {
+    const secret = try newSecret(app.io);
+    _ = try conn.exec("insert into tokens (user_id, kind, token_hash, app_id, scope) values ($1, 'app', $2, $3, $4)", .{ user_id, &tokenHash(secret), app_id, scope });
+    return std.fmt.bytesToHex(secret, .lower);
+}
+
 /// The identity behind a live token, or null when it is malformed, unknown or expired.
 pub fn authenticate(conn: *pg.Conn, arena: Allocator, text: []const u8) !?Identity {
     const secret = parseSecret(text) orelse return null;
-    const Row = struct { user_id: i64, token_id: i64, kind: []const u8, username: []const u8 };
+    const Row = struct { user_id: i64, token_id: i64, kind: []const u8, username: []const u8, scope: ?[]const u8 };
     const row = try db.one(Row, conn, arena,
-        \\select u.id, t.id, t.kind, u.username from tokens t join users u on u.id = t.user_id
+        \\select u.id, t.id, t.kind, u.username, t.scope from tokens t join users u on u.id = t.user_id
         \\where t.token_hash = $1 and (t.expires_at is null or t.expires_at > now())
     , .{&tokenHash(secret)}) orelse return null;
     return .{
@@ -168,6 +237,7 @@ pub fn authenticate(conn: *pg.Conn, arena: Allocator, text: []const u8) !?Identi
         .token_id = row.token_id,
         .kind = std.meta.stringToEnum(TokenKind, row.kind) orelse return error.UnknownTokenKind,
         .username = row.username,
+        .scopes = Scopes.parse(row.scope orelse "") orelse return error.UnknownScope,
     };
 }
 

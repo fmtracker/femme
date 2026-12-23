@@ -15,7 +15,7 @@ pub fn loadVisibleUser(context: *RequestContext, req: *httpz.Request, res: *http
     defer context.app.pool.release(conn);
     const found = try db.one(PublicUser, conn, req.arena, "select id, username, is_private, extract(epoch from created_at)::bigint from users where username_key = lower($1)", .{req.param("username").?});
     if (found) |user| {
-        const own = if (caller) |identity| identity.user_id == user.id else false;
+        const own = if (caller) |identity| identity.user_id == user.id and (identity.kind != .app or identity.scopes.read_private) else false;
         if (!user.is_private or own) return user;
     }
     try api.fail(res, .not_found, "no such user");

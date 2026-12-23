@@ -30,7 +30,7 @@ from generate_series(1, 800000) i join users u on u.username = 'u' || (1 + i % 4
 analyze;
 SQL
 
-"$femme" serve 2>/dev/null &
+FEMME_ANON_RATE=0 "$femme" serve 2>/dev/null &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
 base="http://$FEMME_LISTEN"

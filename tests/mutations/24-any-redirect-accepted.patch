@@ -1,0 +1,12 @@
+Expect-fail: authorization requests never redirect to an address the app did not register
+--- a/src/api/oauth.zig
++++ b/src/api/oauth.zig
+@@ -119,7 +119,7 @@
+         const b = loopbackParts(uri) orelse continue;
+         if (std.mem.eql(u8, a.host, b.host) and std.mem.eql(u8, a.rest, b.rest)) return true;
+     }
+-    return false;
++    return true;
+ }
+ 
+ /// `uri` with the non-null parameters appended to its query.

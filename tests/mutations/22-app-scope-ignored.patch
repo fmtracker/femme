@@ -1,0 +1,12 @@
+Expect-fail: an app token does only what its scopes say, in every protocol
+--- a/src/auth.zig
++++ b/src/auth.zig
+@@ -65,7 +65,7 @@
+             // Player tokens scrobble and read.
+             .api, .lastfm => access == .scrobble or access == .read,
+             .app => switch (access) {
+-                .scrobble => identity.scopes.scrobble,
++                .scrobble => true,
+                 .read, .private => identity.scopes.read_private,
+                 .identity => true,
+                 .session => false,
