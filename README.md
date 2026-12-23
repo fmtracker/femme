@@ -12,13 +12,17 @@ zig build run -- serve                       # HTTP on 127.0.0.1:5882, TLS belon
 zig build run -- worker                      # MusicBrainz metadata, taste and recommendations
 ```
 
+Rate limits count by client address. Behind a reverse proxy without `FEMME_TRUST_PROXY=1`, every
+visitor has the proxy's address and shares one limit. A bot or server-rendered website calls from
+one address, so all its users share that app's limit.
+
 | Variable | Default |
 |---|---|
 | `DATABASE_URL` | required |
 | `FEMME_LISTEN` | `127.0.0.1:5882` |
 | `FEMME_DB_POOL` | `16` |
 | `FEMME_CORS_ORIGIN` | unset, CORS off |
-| `FEMME_TRUST_PROXY` | `0`; `1` takes the client address from `X-Forwarded-For` |
+| `FEMME_TRUST_PROXY` | `0`; `1` takes the client address from `X-Forwarded-For`. **Set `1` behind a reverse proxy** |
 | `FEMME_WEB_URL` | unset; needed for the Last.fm desktop sign-in |
 | `FEMME_MB_MIRROR_URL` | unset |
 | `FEMME_MB_PUBLIC_URL` | `https://musicbrainz.org` |

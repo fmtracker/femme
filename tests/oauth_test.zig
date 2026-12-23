@@ -269,3 +269,15 @@ test "anonymous reads are limited, a key raises the limit and a signed-in user h
 
     for (0..5) |_| try expectEqual(200, try status(t, .GET, "/v1/users/dev", owner.token));
 }
+
+test "without a website the OAuth routes fail in the shape OAuth libraries read" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    for ([_]Response{
+        try form(t, "/oauth/device_authorization", "client_id=x", .{}),
+        try t.request(.GET, "/oauth/authorize", &.{}, null),
+    }) |response| {
+        try expectEqual(500, response.status);
+        try expectString("server_error", (try t.parse(struct { @"error": []const u8 }, response)).@"error");
+    }
+}

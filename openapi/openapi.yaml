@@ -1004,8 +1004,8 @@ paths:
           description: Redirect
         "400":
           description: "An OAuth error: {error, error_description}"
-        "404":
-          "$ref": "#/components/responses/NotFound"
+        "500":
+          description: "No website is configured. An OAuth error: {error, error_description}"
   /v1/me/oauth/authorize:
     post:
       operationId: decideAuthorization
@@ -1048,8 +1048,8 @@ paths:
               schema: {"type":"object","required":["device_code","user_code","verification_uri","verification_uri_complete","expires_in","interval"],"properties":{"device_code":{"type":"string"},"user_code":{"type":"string"},"verification_uri":{"type":"string"},"verification_uri_complete":{"type":"string"},"expires_in":{"type":"integer"},"interval":{"type":"integer"}}}
         "400":
           description: "An OAuth error: {error, error_description}"
-        "404":
-          "$ref": "#/components/responses/NotFound"
+        "500":
+          description: "No website is configured. An OAuth error: {error, error_description}"
         "429":
           description: "An OAuth error: {error, error_description}"
   /v1/me/oauth/device/{user_code}:

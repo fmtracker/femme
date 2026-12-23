@@ -228,7 +228,7 @@ fn about(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !v
 /// Where an app sends the user's browser. A bad client or redirect URI is answered here; other
 /// mistakes go back to the app; a good request moves to the website's consent page.
 fn startAuthorization(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const web = context.app.config.web_url orelse return api.fail(res, .not_found, "no website is configured");
+    const web = context.app.config.web_url orelse return oauthError(res, .server_error, "no website is configured");
     const query = try req.query();
     const client_id = query.get("client_id") orelse "";
     const redirect_uri = query.get("redirect_uri") orelse "";
@@ -330,7 +330,7 @@ fn normalizeUserCode(text: []const u8) ?[8]u8 {
 }
 
 fn startDevice(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const web = context.app.config.web_url orelse return api.fail(res, .not_found, "no website is configured");
+    const web = context.app.config.web_url orelse return oauthError(res, .server_error, "no website is configured");
     const fields = try req.formData();
     const scopes = auth.Scopes.parse(fields.get("scope") orelse "") orelse return oauthError(res, .invalid_scope, "unknown scope");
     const secret = try auth.newSecret(context.app.io);
