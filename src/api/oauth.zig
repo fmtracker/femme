@@ -154,6 +154,17 @@ fn verifierMatches(verifier: []const u8, challenge: []const u8) bool {
 
 // Developers.
 
+/// Whether valid UTF-8 has no control, zero-width or direction-changing code point, any of which
+/// could make one app's name look like another's on the consent page.
+fn showsAsWritten(name: []const u8) bool {
+    var points: std.unicode.Utf8Iterator = .{ .bytes = name, .i = 0 };
+    while (points.nextCodepoint()) |point| switch (point) {
+        0...0x1f, 0x7f...0x9f, 0x200b...0x200f, 0x2028...0x202e, 0x2060...0x2069, 0xfeff => return false,
+        else => {},
+    };
+    return true;
+}
+
 const AppInput = struct { name: []const u8, redirect_uris: []const []const u8 = &.{} };
 
 fn createApp(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
@@ -161,7 +172,7 @@ fn createApp(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
     const body = api.parseBody(AppInput, req) catch return api.fail(res, .invalid_request, "expected name and redirect_uris");
     if (body.name.len == 0 or body.name.len > 100 or !std.unicode.utf8ValidateSlice(body.name))
         return api.fail(res, .invalid_request, "names are 1 to 100 bytes");
-    for (body.name) |c| if (std.ascii.isControl(c)) return api.fail(res, .invalid_request, "names have no control characters");
+    if (!showsAsWritten(body.name)) return api.fail(res, .invalid_request, "names have no control or invisible characters");
     if (body.redirect_uris.len > max_redirect_uris) return api.fail(res, .invalid_request, "at most 5 redirect_uris");
     for (body.redirect_uris) |uri| {
         if (!validRedirectUri(uri)) return api.fail(res, .invalid_request, "redirect_uris are https, http://127.0.0.1 or a reverse-domain scheme, without a fragment");

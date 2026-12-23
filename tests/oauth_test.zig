@@ -265,7 +265,9 @@ test "anonymous reads are limited, a key raises the limit and a signed-in user h
     for (0..3) |_| try expectEqual(200, (try t.request(.GET, "/v1/users/dev", &keyed, null)).status);
     try expectEqual(200, try status(t, .GET, try std.fmt.allocPrint(a, "/v1/users/dev?api_key={s}", .{app.client_id}), null));
     try expectEqual(429, (try t.request(.GET, "/v1/users/dev", &keyed, null)).status);
-    try expectEqual(401, try status(t, .GET, "/v1/users/dev?api_key=nope", null));
+    // More keys from the same address buy nothing.
+    const other = try register(t, owner);
+    try expectEqual(429, (try t.request(.GET, "/v1/users/dev", &.{.{ .name = "x-api-key", .value = other.client_id }}, null)).status);
 
     for (0..5) |_| try expectEqual(200, try status(t, .GET, "/v1/users/dev", owner.token));
 }
@@ -280,4 +282,39 @@ test "without a website the OAuth routes fail in the shape OAuth libraries read"
         try expectEqual(500, response.status);
         try expectString("server_error", (try t.parse(struct { @"error": []const u8 }, response)).@"error");
     }
+}
+
+test "unknown API keys are refused and counted like anonymous reads" {
+    const t = try TestApp.start(allocator, .{ .anon_rate = 2 });
+    defer t.deinit();
+    _ = try t.user("dev");
+    for (0..2) |_| try expectEqual(401, try status(t, .GET, "/v1/users/dev?api_key=nope", null));
+    try expectEqual(429, try status(t, .GET, "/v1/users/dev?api_key=00000000000000000000000000000000", null));
+}
+
+test "changing the password drops approvals that were not exchanged yet" {
+    const t = try TestApp.start(allocator, .{ .web_url = "http://web.invalid" });
+    defer t.deinit();
+    const owner = try t.user("dev");
+    const registered = try t.json(.POST, "/v1/auth/register", null, .{ .username = "eve", .password = "first-password" });
+    const user: TestApp.User = .{ .id = 0, .name = "eve", .token = (try t.parse(struct { token: []const u8 }, registered)).token };
+    const app = try register(t, owner);
+
+    const code = try approve(t, user, app, "read:private");
+    const device = try t.parse(struct { device_code: []const u8, user_code: []const u8 }, try form(t, "/oauth/device_authorization", "client_id={s}", .{app.client_id}));
+    try expectEqual(204, (try t.json(.POST, "/v1/me/oauth/device", user.token, .{ .user_code = device.user_code, .approve = true })).status);
+
+    try expectEqual(204, (try t.json(.POST, "/v1/me/password", user.token, .{ .current_password = "first-password", .new_password = "second-password" })).status);
+    try expectOauthError(t, try exchange(t, app, code, verifier), "invalid_grant");
+    try expectOauthError(t, try form(t, "/oauth/token", "grant_type=urn:ietf:params:oauth:grant-type:device_code&device_code={s}&client_id={s}", .{ device.device_code, app.client_id }), "invalid_grant");
+}
+
+test "app names cannot hide or reorder characters" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const owner = try t.user("dev");
+    for ([_][]const u8{ "a\u{202E}b", "fem\u{200B}me", "\u{2066}x", "a\u{0085}" }) |name| {
+        try expectEqual(400, (try t.json(.POST, "/v1/me/apps", owner.token, .{ .name = name })).status);
+    }
+    try expectEqual(201, (try t.json(.POST, "/v1/me/apps", owner.token, .{ .name = "Björk ボット" })).status);
 }

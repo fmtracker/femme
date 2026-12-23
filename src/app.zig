@@ -108,28 +108,30 @@ pub const RequestContext = struct {
     }
 
     /// Signed-in callers read freely. Everyone else is counted per address, with a higher limit
-    /// per app and address when an API key is sent. Answers the request itself when refused.
+    /// when a known API key is sent. Keys are public and free to make, so more of them from one
+    /// address buy nothing. Answers the request itself when refused.
     fn admitRead(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !bool {
         if (try context.identify(req, "Bearer") != null) return true;
         const config = context.app.config;
         const key = req.header("x-api-key") orelse (try req.query()).get("api_key");
-        const limit = if (key == null) config.anon_rate else config.key_rate;
         const ip = try context.clientIp(req);
         const conn = try context.app.pool.acquire();
         defer context.app.pool.release(conn);
-        var bucket = try std.fmt.allocPrint(req.arena, "read:{s}", .{ip});
-        if (key) |client_id| {
-            // Parsing first keeps bytes the database would reject out of the query.
-            if (auth.parseSecret(client_id) == null or !try oauth.appExists(conn, client_id)) {
-                try api.fail(res, .unauthorized, "unknown api key");
-                return false;
-            }
-            bucket = try std.fmt.allocPrint(req.arena, "key:{s}:{s}", .{ client_id, ip });
+        // Parsing first keeps bytes the database would reject out of the query.
+        const known = if (key) |client_id| auth.parseSecret(client_id) != null and try oauth.appExists(conn, client_id) else false;
+        const limit = if (known) config.key_rate else config.anon_rate;
+        const bucket = try std.fmt.allocPrint(req.arena, "{s}:{s}", .{ if (known) "key" else "read", ip });
+        // Unknown keys are counted too, or guessing them would be free.
+        if (limit != 0 and try auth.hit(conn, bucket, 60) > limit) {
+            res.header("Retry-After", "60");
+            try api.fail(res, .rate_limited, "too many requests, try again later");
+            return false;
         }
-        if (limit == 0 or try auth.hit(conn, bucket, 60) <= limit) return true;
-        res.header("Retry-After", "60");
-        try api.fail(res, .rate_limited, "too many requests, try again later");
-        return false;
+        if (key != null and !known) {
+            try api.fail(res, .unauthorized, "unknown api key");
+            return false;
+        }
+        return true;
     }
 
     pub fn clientIp(context: *RequestContext, req: *httpz.Request) ![]const u8 {

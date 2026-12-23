@@ -140,6 +140,10 @@ fn changePassword(context: *RequestContext, req: *httpz.Request, res: *httpz.Res
     try conn.begin();
     errdefer db.rollback(conn);
     _ = try conn.exec("update users set password_hash = $2 where id = $1", .{ caller.user_id, hash });
+    // Whoever held the old password may have approved something that is not a token yet.
+    _ = try conn.exec("delete from oauth_codes where user_id = $1", .{caller.user_id});
+    _ = try conn.exec("delete from oauth_devices where user_id = $1", .{caller.user_id});
+    _ = try conn.exec("delete from lastfm_requests where user_id = $1", .{caller.user_id});
     _ = try conn.exec("delete from tokens where user_id = $1 and kind = 'session' and id <> $2", .{ caller.user_id, caller.token_id });
     try conn.commit();
     res.status = 204;

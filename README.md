@@ -14,7 +14,7 @@ zig build run -- worker                      # MusicBrainz metadata, taste and r
 
 Rate limits count by client address. Behind a reverse proxy without `FEMME_TRUST_PROXY=1`, every
 visitor has the proxy's address and shares one limit. A bot or server-rendered website calls from
-one address, so all its users share that app's limit.
+one address, so all its users share one limit. More keys from one address do not raise it.
 
 | Variable | Default |
 |---|---|
@@ -30,7 +30,7 @@ one address, so all its users share that app's limit.
 | `FEMME_LIEBE_URL` | `http://127.0.0.1:8080` |
 | `FEMME_CAA_URL` | `https://coverartarchive.org` |
 | `FEMME_ANON_RATE` | `120` reads per minute and address without a token; `0` is no limit |
-| `FEMME_KEY_RATE` | `600` reads per minute, app and address with an API key; `0` is no limit |
+| `FEMME_KEY_RATE` | `600` reads per minute and address with an API key; `0` is no limit |
 
 ## Third-party apps
 
