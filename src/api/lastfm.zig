@@ -474,7 +474,7 @@ fn validCallback(uri: []const u8) bool {
         if (std.mem.startsWith(u8, uri, scheme)) break uri[scheme.len..];
     } else return false;
     const host = rest[0 .. std.mem.findAny(u8, rest, "/?") orelse rest.len];
-    return host.len > 0 and host[0] != ':' and std.mem.findScalar(u8, host, '@') == null;
+    return host.len > 0 and host[0] != ':' and std.mem.findAny(u8, host, "@%") == null;
 }
 
 /// The signed-in user approves a web app: answers where to send the browser next.
@@ -484,6 +484,7 @@ fn authorizeCallback(context: *RequestContext, req: *httpz.Request, res: *httpz.
     if (!validCallback(body.callback)) return api.fail(res, .invalid_request, invalid_callback);
     if (!validApiKey(body.api_key)) return api.fail(res, .invalid_request, "invalid api_key");
     const secret = try auth.newSecret(context.app.io);
+    _ = try context.app.pool.exec("delete from lastfm_requests where expires_at < now() - interval '1 day'", .{});
     // Approved from the start. The app exchanges it as soon as the browser arrives, so it is short-lived.
     _ = try context.app.pool.exec("insert into lastfm_requests (token_hash, api_key, user_id, expires_at) values ($1, $2, $3, now() + interval '2 minutes')", .{ &auth.tokenHash(secret), body.api_key, caller.user_id });
     const token = std.fmt.bytesToHex(secret, .lower);

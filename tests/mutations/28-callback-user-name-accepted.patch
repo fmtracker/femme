@@ -5,7 +5,7 @@ Expect-fail: a callback cannot pass for another host
          if (std.mem.startsWith(u8, uri, scheme)) break uri[scheme.len..];
      } else return false;
      const host = rest[0 .. std.mem.findAny(u8, rest, "/?") orelse rest.len];
--    return host.len > 0 and host[0] != ':' and std.mem.findScalar(u8, host, '@') == null;
+-    return host.len > 0 and host[0] != ':' and std.mem.findAny(u8, host, "@%") == null;
 +    return host.len > 0 and host[0] != ':';
  }
  

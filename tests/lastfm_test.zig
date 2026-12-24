@@ -145,21 +145,26 @@ test "a callback cannot pass for another host" {
     defer t.deinit();
     const user = try t.user("uma");
     for ([_][]const u8{
-        "",                             "app.example",
-        "javascript:alert(1)",          "ftp://app.example",
-        "https://",                     "https:///path",
-        "https://:443/",                "https://bank.example@evil.example/",
-        "https://evil.example\\@bank",  "https://evil.example#bank.example",
+        "",                                     "app.example",
+        "javascript:alert(1)",                  "ftp://app.example",
+        "https://",                             "https:///path",
+        "https://:443/",                        "https://bank.example@evil.example/",
+        "https://evil.example\\@bank",          "https://evil.example#bank.example",
         "https://app.example/\r\nX: y",
         "https://bänk.example/",
+        "https://bank.example%2eevil.example/",
     }) |callback| {
         try expectEqual(400, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = callback, .api_key = "any" })).status);
         const url = try std.fmt.allocPrint(t.arena.allocator(), "/api/auth?{s}", .{try encode(t, &.{ .{ "api_key", "any" }, .{ "cb", callback } })});
         try expectEqual(400, (try t.request(.GET, url, &.{}, null)).status);
     }
     try expectEqual(0, try t.count("select count(*) from lastfm_requests"));
-    // An @ after the host names nobody.
-    try expectEqual(200, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = "https://app.example/@me", .api_key = "any" })).status);
+    // An @ or % after the host names nobody.
+    try expectEqual(200, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = "https://app.example/@me%20", .api_key = "any" })).status);
+    // Requests nobody finished are cleared by the next one.
+    _ = try t.pool.exec("update lastfm_requests set expires_at = now() - interval '2 days'", .{});
+    try expectEqual(200, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = "https://app.example/", .api_key = "any" })).status);
+    try expectEqual(1, try t.count("select count(*) from lastfm_requests"));
 }
 
 test "an expired request token cannot be approved or exchanged" {
