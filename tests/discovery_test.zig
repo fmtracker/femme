@@ -383,3 +383,30 @@ test "two neighbours turning private at once both succeed" {
     try expectEqual(200, try one);
     try expectEqual(200, try two);
 }
+
+test "stopping a worker during a refresh is not taken for a failed refresh" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("hana");
+    try listen(t, user, &.{"X"}, 1);
+    // Setting a user aside after a failure breaks this rule; a refresh does not.
+    _ = try t.pool.exec("alter table users add check (not taste_dirty or taste_refreshed_at is null)", .{});
+    // Holding the user's row stops the refresh midway.
+    const io = std.testing.io;
+    const holder = try t.pool.acquire();
+    defer t.pool.release(holder);
+    try holder.begin();
+    _ = try holder.exec("select 1 from users where id = $1 for update", .{user.id});
+    var refreshing = try io.concurrent(femme.taste.refreshDue, .{ &t.app, t.arena.allocator() });
+    while (try t.count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'") == 0) try io.sleep(.fromMilliseconds(5), .awake);
+
+    const release = struct {
+        fn release(conn: *femme.pg.Conn) !void {
+            try std.testing.io.sleep(.fromMilliseconds(200), .awake);
+            try conn.commit();
+        }
+    }.release;
+    var releasing = try io.concurrent(release, .{holder});
+    try std.testing.expectError(error.Canceled, refreshing.cancel(io));
+    try releasing.await(io);
+}
