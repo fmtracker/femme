@@ -72,7 +72,7 @@ fn recommendations(context: *RequestContext, req: *httpz.Request, res: *httpz.Re
         .artists => "select a.id, a.name, null::text, round(r.score::numeric, 4)::float8, " ++ because ++
             " from recommendations r join artists a on a.id = r.item_id where r.user_id = $1 and r.kind = 'artists'" ++
             " and not exists (select 1 from scrobbles s join tracks t on t.id = s.track_id where s.user_id = $1 and t.artist_id = a.id)" ++
-            " and not exists (select 1 from loves l where l.user_id = $1 and l.kind = 'artists' and l.item_id = a.id)" ++
+            " and a.id not in (select artist_id from (" ++ taste.lovedArtists("$1") ++ ") loved)" ++
             " order by r.score desc, a.id limit $2",
         .tracks => "select t.id, t.title, a.name, round(r.score::numeric, 4)::float8, " ++ because ++
             " from recommendations r join tracks t on t.id = r.item_id join artists a on a.id = t.artist_id where r.user_id = $1 and r.kind = 'tracks'" ++

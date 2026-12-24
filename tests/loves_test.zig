@@ -144,7 +144,10 @@ test "loves shape recommendations and are never recommended themselves" {
     try expectEqual(1, artists.items.len);
     try expectString("New Rock", artists.items[0].item.name);
 
-    // Loved since the last refresh: gone at once.
+    // Loved since the last refresh, by one of its tracks or itself: gone at once.
+    try expectEqual(204, (try t.json(.PUT, "/v1/me/loves/tracks/2", user.token, null)).status);
+    try expectEqual(0, (try t.parse(Recommendations, try t.json(.GET, "/v1/me/recommendations?kind=artists", user.token, null))).items.len);
+    try expectEqual(204, (try t.json(.DELETE, "/v1/me/loves/tracks/2", user.token, null)).status);
     try expectEqual(204, (try t.json(.PUT, "/v1/me/loves/artists/2", user.token, null)).status);
     try expectEqual(0, (try t.parse(Recommendations, try t.json(.GET, "/v1/me/recommendations?kind=artists", user.token, null))).items.len);
 

@@ -66,6 +66,9 @@ test "search puts the exact name first, then beginnings, then the most played" {
     try expectNames(&.{"100% Real_ly"}, (try read(t, Results, "/v1/search?q=l_l", null)).artists.?);
     try expectEqual(0, (try read(t, Results, "/v1/search?q=%5C", null)).artists.?.len);
 
+    // A Japanese space alone is nothing to look for.
+    try expectEqual(0, (try read(t, Results, "/v1/search?q=%E3%80%80", null)).tracks.?.len);
+
     for ([_][]const u8{ "", "?q=", "?q=a&kind=genres", "?q=a&limit=51", "?q=a&artist=", "?q=%00" }) |query| {
         try expectEqual(400, (try t.request(.GET, try std.fmt.allocPrint(t.arena.allocator(), "/v1/search{s}", .{query}), &.{}, null)).status);
     }
@@ -137,6 +140,9 @@ test "Last.fm apps search artists, albums and tracks" {
     try expectString("2", tracks.@"opensearch:totalResults");
     try expectEqual(1, tracks.trackmatches.?.track.len);
     try expectString("Cover Band", tracks.trackmatches.?.track[0].artist.?);
+    const past = (try read(t, Found, base ++ "track.search&track=road&page=9", null)).results;
+    try expectString("2", past.@"opensearch:totalResults");
+    try expectEqual(0, past.trackmatches.?.track.len);
     try expectString("Portishead", (try read(t, Found, base ++ "artist.search&artist=porti", null)).results.artistmatches.?.artist[0].name);
     try expectString("Dummy", (try read(t, Found, base ++ "album.search&album=dummy", null)).results.albummatches.?.album[0].name);
     try expectEqual(400, (try t.request(.GET, base ++ "artist.search", &.{}, null)).status);

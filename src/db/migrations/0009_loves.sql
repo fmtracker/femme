@@ -6,3 +6,4 @@ create table loves (
   primary key (user_id, kind, item_id)
 );
 create index loves_user_time on loves (user_id, kind, loved_at desc, item_id desc);
+create index loves_item on loves (kind, item_id);

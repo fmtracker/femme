@@ -388,6 +388,8 @@ fn search(call: Call, conn: *pg.Conn, comptime kind: Kind) !void {
     const by = if (kind == .track) catalog.cleanText(try call.param("artist") orelse "") else null;
     const hits = try searching.search(conn, arena, kind.table(), text, by, page.limit, page.offset());
 
+    // A page past the end has no row to carry the total.
+    const counted = if (hits.len == 0 and page.number > 1) try searching.search(conn, arena, kind.table(), text, by, 1, 0) else hits;
     const Match = struct { name: []const u8, artist: ?[]const u8, mbid: []const u8, url: []const u8, image: []const Image };
     const matches = try arena.alloc(Match, hits.len);
     for (hits, matches) |hit, *match| match.* = .{
@@ -411,7 +413,7 @@ fn search(call: Call, conn: *pg.Conn, comptime kind: Kind) !void {
     };
     var results: Results = .{
         .@"opensearch:Query" = .{ .searchTerms = text, .startPage = try decimal(arena, page.number) },
-        .@"opensearch:totalResults" = try decimal(arena, if (hits.len > 0) hits[0].total else 0),
+        .@"opensearch:totalResults" = try decimal(arena, if (counted.len > 0) counted[0].total else 0),
         .@"opensearch:startIndex" = try decimal(arena, page.offset()),
         .@"opensearch:itemsPerPage" = try decimal(arena, page.limit),
     };

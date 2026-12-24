@@ -22,7 +22,7 @@ inline fn window(comptime user: []const u8) []const u8 {
 const love_plays = "10";
 
 /// `(kind, artist_id)` of everything the user loves; an album or track stands for its artist.
-inline fn lovedArtists(comptime user: []const u8) []const u8 {
+pub inline fn lovedArtists(comptime user: []const u8) []const u8 {
     return "select l.kind, coalesce(al.artist_id, t.artist_id, l.item_id) as artist_id from loves l" ++
         " left join albums al on l.kind = 'albums' and al.id = l.item_id" ++
         " left join tracks t on l.kind = 'tracks' and t.id = l.item_id where l.user_id = " ++ user;

@@ -26,7 +26,8 @@ pub fn search(conn: *pg.Conn, arena: std.mem.Allocator, kind: Kind, text: []cons
 const by_artist = " and ($4::text is null or artist_id in (select id from artists where name_key like contains_key($4)))";
 
 inline fn candidates(comptime table: []const u8, comptime key: []const u8, comptime filter: []const u8) []const u8 {
-    const from = "(select id from " ++ table ++ " where " ++ key;
+    // Text that is only spaces has an empty key, which every name contains.
+    const from = "(select id from " ++ table ++ " where text_key($1) <> '' and " ++ key;
     return from ++ " = text_key($1)" ++ filter ++ " limit 500) union " ++
         from ++ " like substr(contains_key($1), 2)" ++ filter ++ " limit 500) union " ++
         from ++ " like contains_key($1)" ++ filter ++ " limit 500)";
