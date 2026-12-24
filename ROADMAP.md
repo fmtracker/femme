@@ -83,6 +83,7 @@ Done when: an app can sign a user in without any secret and can do only what the
 - [x] Profile, recent tracks, top lists and genres of a user
 - [x] Artist, album and track details by name or MusicBrainz ID
 - [x] Clearing what is playing, and history between two times
+- [x] Web sign-in with a callback address
 - [ ] Tested with real apps
 
 Done when: an app made for Last.fm shows a user's history and top lists from this server.

@@ -65,10 +65,12 @@ Any `api_key` works. An app's `client_id` raises the read limit, and a session k
 | App | Where to set the address |
 |---|---|
 | Pano Scrobbler | Add a GNU FM account with the API address `<base>/2.0/` |
+| multi-scrobbler | Libre.fm client or source with `urlBase` set to `<base>/2.0/`. Needs HTTPS |
 | pylast | Pass `ws_server=("<host>", "/2.0/")` to `_Network`. Needs HTTPS |
 
-multi-scrobbler reads these answers but cannot sign in yet. It uses the Last.fm web sign-in with a
-callback address (`cb`), and `/api/auth` supports only the desktop sign-in.
+Desktop and web sign-in need the page `/connect/lastfm` at `FEMME_WEB_URL`. It gets either `token`,
+to send to `POST /v1/me/lastfm/approve`, or `cb`, to send to `POST /v1/me/lastfm/authorize`. Any site
+can ask with `cb`, so the page must show the host of that address before the user approves.
 
 ## Setup
 

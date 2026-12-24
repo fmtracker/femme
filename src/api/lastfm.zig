@@ -9,6 +9,7 @@ const auth = @import("../auth.zig");
 const db = @import("../db/db.zig");
 const catalog = @import("../catalog.zig");
 const reads = @import("lastfm_reads.zig");
+const oauth = @import("oauth.zig");
 const scrobbles = @import("../scrobbles.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
@@ -19,6 +20,7 @@ pub fn routes(router: anytype) void {
     router.post("/2.0", handle, .{});
     router.get("/api/auth", redirectToWebsite, .{});
     router.post("/v1/me/lastfm/approve", approve, .{});
+    router.post("/v1/me/lastfm/authorize", authorizeCallback, .{});
 }
 
 const Format = enum { xml, json };
@@ -430,14 +432,48 @@ fn scrobble(call: Call) !void {
     }
 }
 
-/// Where a desktop player sends the user's browser to approve its token.
+/// Where an app sends the user's browser: a desktop player with the token to approve, a web app
+/// with the address `cb` that gets a token once the user approves.
 fn redirectToWebsite(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const web = context.app.config.web_url orelse return api.fail(res, .not_found, "no website is configured");
-    const token = (try req.query()).get("token") orelse "";
-    // Only hex reaches the header.
-    if (auth.parseSecret(token) == null) return api.fail(res, .invalid_request, "invalid token");
+    const query = try req.query();
+    const token = query.get("token");
+    const callback = query.get("cb");
+    if (token) |text| {
+        // Only hex reaches the header.
+        if (auth.parseSecret(text) == null) return api.fail(res, .invalid_request, "invalid token");
+    } else if (!validCallback(callback orelse return api.fail(res, .invalid_request, "token or cb is required"))) {
+        return api.fail(res, .invalid_request, invalid_callback);
+    }
+    const page = try std.mem.concat(res.arena, u8, &.{ web, "/connect/lastfm" });
     res.status = 302;
-    res.header("Location", try std.fmt.allocPrint(res.arena, "{s}/connect/lastfm?token={s}", .{ web, token }));
+    res.header("Location", try oauth.withParams(res.arena, page, &.{if (token != null) .{ "token", token } else .{ "cb", callback }}));
+}
+
+const invalid_callback = "cb is an http or https address without a user name or fragment";
+
+/// Nobody registers these, so the host the website shows is all a user can judge by. What makes
+/// an address look like another host is refused. Plain http stays: self-hosted apps live on home networks.
+fn validCallback(uri: []const u8) bool {
+    if (uri.len > 500) return false;
+    for (uri) |c| if (c <= ' ' or c >= 0x7f or c == '#' or c == '\\') return false;
+    const rest = for ([_][]const u8{ "https://", "http://" }) |scheme| {
+        if (std.mem.startsWith(u8, uri, scheme)) break uri[scheme.len..];
+    } else return false;
+    const host = rest[0 .. std.mem.findAny(u8, rest, "/?") orelse rest.len];
+    return host.len > 0 and host[0] != ':' and std.mem.findScalar(u8, host, '@') == null;
+}
+
+/// The signed-in user approves a web app: answers where to send the browser next.
+fn authorizeCallback(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const body = api.parseBody(struct { callback: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected callback");
+    if (!validCallback(body.callback)) return api.fail(res, .invalid_request, invalid_callback);
+    const secret = try auth.newSecret(context.app.io);
+    // Approved from the start. The api_key is not checked anywhere, so there is none to keep.
+    _ = try context.app.pool.exec("insert into lastfm_requests (token_hash, api_key, user_id, expires_at) values ($1, '', $2, now() + interval '10 minutes')", .{ &auth.tokenHash(secret), caller.user_id });
+    const token = std.fmt.bytesToHex(secret, .lower);
+    try res.json(.{ .redirect_to = try oauth.withParams(req.arena, body.callback, &.{.{ "token", &token }}) }, .{});
 }
 
 fn approve(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {

@@ -79,6 +79,69 @@ test "the desktop flow: get a token, approve it on the web, exchange it once" {
     try expectEqual(1, try t.count("select count(*) from scrobbles where source = 'lastfm'"));
 }
 
+test "the web flow: a callback address gets a token that is exchanged once" {
+    const t = try TestApp.start(allocator, .{ .web_url = "https://web.example" });
+    defer t.deinit();
+    const user = try t.user("vera");
+    const arena = t.arena.allocator();
+    // What multi-scrobbler opens and expects back, `state` included.
+    const callback = "http://192.168.1.10:9078/librefm/callback?state=a%2Bb";
+
+    const redirect = try t.request(.GET, "/api/auth?api_key=any&cb=http%3A%2F%2F192.168.1.10%3A9078%2Flibrefm%2Fcallback%3Fstate%3Da%252Bb", &.{}, null);
+    try expectEqual(302, redirect.status);
+    try expectString("https://web.example/connect/lastfm?cb=http%3A%2F%2F192.168.1.10%3A9078%2Flibrefm%2Fcallback%3Fstate%3Da%252Bb", redirect.header("location").?);
+
+    try expectEqual(401, (try t.json(.POST, "/v1/me/lastfm/authorize", null, .{ .callback = callback })).status);
+    // An app's own session key cannot approve more apps.
+    try expectEqual(403, (try t.json(.POST, "/v1/me/lastfm/authorize", try sessionKey(t, user), .{ .callback = callback })).status);
+
+    const Approved = struct { redirect_to: []const u8 };
+    const approved = try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = callback });
+    try expectEqual(200, approved.status);
+    const back = (try t.parse(Approved, approved)).redirect_to;
+    try expect(std.mem.startsWith(u8, back, callback ++ "&token="));
+    const token = back[callback.len + "&token=".len ..];
+
+    const granted = try post(t, &.{ .{ "method", "auth.getSession" }, .{ "api_key", "any" }, .{ "token", token } });
+    try expectEqual(200, granted.status);
+    try expectString("vera", try element(granted.body, "name"));
+    const again = try post(t, &.{ .{ "method", "auth.getSession" }, .{ "api_key", "any" }, .{ "token", token } });
+    try expect(std.mem.find(u8, again.body, "<error code=\"4\">") != null);
+
+    const plain = try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = "https://app.example/done" });
+    const late = (try t.parse(Approved, plain)).redirect_to;
+    const start = "https://app.example/done?token=";
+    try expect(std.mem.startsWith(u8, late, start));
+    _ = try t.pool.exec("update lastfm_requests set expires_at = now() - interval '1 second'", .{});
+    const expired = try post(t, &.{ .{ "method", "auth.getSession" }, .{ "api_key", "any" }, .{ "token", late[start.len..] } });
+    try expect(std.mem.find(u8, expired.body, "<error code=\"15\">") != null);
+
+    try expectEqual(400, (try t.request(.GET, "/api/auth?api_key=any", &.{}, null)).status);
+    try expectString(try std.fmt.allocPrint(arena, "https://web.example/connect/lastfm?token={s}", .{token}), (try t.request(.GET, try std.fmt.allocPrint(arena, "/api/auth?token={s}&cb=https%3A%2F%2Fapp.example", .{token}), &.{}, null)).header("location").?);
+}
+
+test "a callback cannot pass for another host" {
+    const t = try TestApp.start(allocator, .{ .web_url = "https://web.example" });
+    defer t.deinit();
+    const user = try t.user("uma");
+    for ([_][]const u8{
+        "",                             "app.example",
+        "javascript:alert(1)",          "ftp://app.example",
+        "https://",                     "https:///path",
+        "https://:443/",                "https://bank.example@evil.example/",
+        "https://evil.example\\@bank",  "https://evil.example#bank.example",
+        "https://app.example/\r\nX: y",
+        "https://bänk.example/",
+    }) |callback| {
+        try expectEqual(400, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = callback })).status);
+        const url = try std.fmt.allocPrint(t.arena.allocator(), "/api/auth?{s}", .{try encode(t, &.{.{ "cb", callback }})});
+        try expectEqual(400, (try t.request(.GET, url, &.{}, null)).status);
+    }
+    try expectEqual(0, try t.count("select count(*) from lastfm_requests"));
+    // An @ after the host names nobody.
+    try expectEqual(200, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = "https://app.example/@me" })).status);
+}
+
 test "an expired request token cannot be approved or exchanged" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
