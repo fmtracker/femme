@@ -13,6 +13,9 @@ pub const Config = struct {
     mb_min_interval_ms: u32 = 1100,
     liebe_url: []const u8 = "http://127.0.0.1:8080",
     caa_url: []const u8 = "https://coverartarchive.org",
+    /// Reads per minute from one address without a token, and with an API key; 0 is no limit.
+    anon_rate: u32 = 120,
+    key_rate: u32 = 600,
 
     pub const Error = error{ MissingDatabaseUrl, InvalidValue };
 
@@ -28,6 +31,8 @@ pub const Config = struct {
             if (std.mem.eql(u8, v, "1")) config.trust_proxy = true else if (!std.mem.eql(u8, v, "0")) return error.InvalidValue;
         }
         if (get(map, "FEMME_MB_MIN_INTERVAL_MS")) |v| config.mb_min_interval_ms = std.fmt.parseInt(u32, v, 10) catch return error.InvalidValue;
+        if (get(map, "FEMME_ANON_RATE")) |v| config.anon_rate = std.fmt.parseInt(u32, v, 10) catch return error.InvalidValue;
+        if (get(map, "FEMME_KEY_RATE")) |v| config.key_rate = std.fmt.parseInt(u32, v, 10) catch return error.InvalidValue;
         config.cors_origin = get(map, "FEMME_CORS_ORIGIN");
         config.web_url = get(map, "FEMME_WEB_URL");
         config.mb_mirror_url = get(map, "FEMME_MB_MIRROR_URL");

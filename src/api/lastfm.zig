@@ -222,6 +222,10 @@ fn sessionUser(call: Call) !?i64 {
         try call.fail(.bad_session, "invalid session key, please re-authenticate");
         return null;
     };
+    if (!identity.allows(.scrobble)) {
+        try call.fail(.bad_session, "this session key may not scrobble");
+        return null;
+    }
     return identity.user_id;
 }
 

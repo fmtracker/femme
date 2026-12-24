@@ -12,6 +12,7 @@ const stats_api = @import("api/stats.zig");
 const catalog_api = @import("api/catalog.zig");
 const discovery = @import("api/discovery.zig");
 const art = @import("art.zig");
+const oauth = @import("api/oauth.zig");
 const auth = @import("auth.zig");
 
 const log = std.log.scoped(.app);
@@ -43,6 +44,10 @@ pub const App = struct {
 
     pub fn dispatch(app: *App, action: httpz.Action(*RequestContext), req: *httpz.Request, res: *httpz.Response) !void {
         var context: RequestContext = .{ .app = app };
+        // Art is exempt: one page shows many images, and upstream fetches have their own cap.
+        if (req.method == .GET and std.mem.startsWith(u8, req.url.path, "/v1/") and !std.mem.startsWith(u8, req.url.path, "/v1/art/")) {
+            if (!try context.admitRead(req, res)) return;
+        }
         try action(&context, req, res);
     }
 
@@ -61,6 +66,7 @@ pub const App = struct {
 
     /// Each protocol reports an internal error in its own shape.
     fn writeFailure(req: *httpz.Request, res: *httpz.Response, bad_request: bool) !void {
+        if (std.mem.startsWith(u8, req.url.path, "/oauth/")) return oauth.fail(res, bad_request);
         if (std.mem.startsWith(u8, req.url.path, "/2.0")) return lastfm.fail(req, res, bad_request);
         const message = if (bad_request) "malformed percent escape" else "internal error";
         if (std.mem.startsWith(u8, req.url.path, "/1/")) return listenbrainz.fail(res, if (bad_request) 400 else 500, message);
@@ -70,34 +76,62 @@ pub const App = struct {
 
 pub const RequestContext = struct {
     app: *App,
+    /// The `Bearer` caller once looked up.
+    bearer: ??auth.Identity = null,
 
     /// Who the `Authorization: <scheme> <token>` header names, if it names anyone.
     pub fn identify(context: *RequestContext, req: *httpz.Request, scheme: []const u8) !?auth.Identity {
-        const header = req.header("authorization") orelse return null;
-        if (header.len <= scheme.len or !std.ascii.startsWithIgnoreCase(header, scheme) or header[scheme.len] != ' ') return null;
-        const conn = try context.app.pool.acquire();
-        defer context.app.pool.release(conn);
-        return auth.authenticate(conn, req.arena, header[scheme.len + 1 ..]);
+        const is_bearer = std.mem.eql(u8, scheme, "Bearer");
+        if (is_bearer) if (context.bearer) |known| return known;
+        const found: ?auth.Identity = found: {
+            const header = req.header("authorization") orelse break :found null;
+            if (header.len <= scheme.len or !std.ascii.startsWithIgnoreCase(header, scheme) or header[scheme.len] != ' ') break :found null;
+            const conn = try context.app.pool.acquire();
+            defer context.app.pool.release(conn);
+            break :found try auth.authenticate(conn, req.arena, header[scheme.len + 1 ..]);
+        };
+        if (is_bearer) context.bearer = found;
+        return found;
     }
 
-    pub const Access = enum {
-        /// Any live token: player tokens may scrobble and read.
-        any,
-        /// Account management needs a signed-in session.
-        session,
-    };
-
     /// The `/v1` caller. Answers 401 or 403 itself and returns null when the request may not proceed.
-    pub fn require(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, access: Access) !?auth.Identity {
+    pub fn require(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, access: auth.Access) !?auth.Identity {
         const caller = try context.identify(req, "Bearer") orelse {
             try api.fail(res, .unauthorized, "missing or invalid token");
             return null;
         };
-        if (access == .session and caller.kind != .session) {
-            try api.fail(res, .forbidden, "this needs a signed-in session");
+        if (!caller.allows(access)) {
+            try api.fail(res, .forbidden, "this token may not do that");
             return null;
         }
         return caller;
+    }
+
+    /// Signed-in callers read freely. Everyone else is counted per address, with a higher limit
+    /// when a known API key is sent. Keys are public and free to make, so more of them from one
+    /// address buy nothing. Answers the request itself when refused.
+    fn admitRead(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !bool {
+        if (try context.identify(req, "Bearer") != null) return true;
+        const config = context.app.config;
+        const key = req.header("x-api-key") orelse (try req.query()).get("api_key");
+        const ip = try context.clientIp(req);
+        const conn = try context.app.pool.acquire();
+        defer context.app.pool.release(conn);
+        // Parsing first keeps bytes the database would reject out of the query.
+        const known = if (key) |client_id| auth.parseSecret(client_id) != null and try oauth.appExists(conn, client_id) else false;
+        const limit = if (known) config.key_rate else config.anon_rate;
+        const bucket = try std.fmt.allocPrint(req.arena, "{s}:{s}", .{ if (known) "key" else "read", ip });
+        // Unknown keys are counted too, or guessing them would be free.
+        if (limit != 0 and try auth.hit(conn, bucket, 60) > limit) {
+            res.header("Retry-After", "60");
+            try api.fail(res, .rate_limited, "too many requests, try again later");
+            return false;
+        }
+        if (key != null and !known) {
+            try api.fail(res, .unauthorized, "unknown api key");
+            return false;
+        }
+        return true;
     }
 
     pub fn clientIp(context: *RequestContext, req: *httpz.Request) ![]const u8 {
@@ -132,7 +166,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     if (app.config.cors_origin) |origin| {
         middlewares[0] = try server.middleware(httpz.middleware.Cors, .{
             .origin = origin,
-            .headers = "Authorization, Content-Type",
+            .headers = "Authorization, Content-Type, X-Api-Key",
             .methods = "GET, POST, PUT, PATCH, DELETE",
             .max_age = "86400",
         });
@@ -149,6 +183,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     catalog_api.routes(router);
     discovery.routes(router);
     art.routes(router);
+    oauth.routes(router);
 }
 
 fn openapi(_: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {

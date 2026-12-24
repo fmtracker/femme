@@ -2,6 +2,7 @@
 const std = @import("std");
 const httpz = @import("httpz");
 const api = @import("common.zig");
+const auth = @import("../auth.zig");
 const scrobbles = @import("../scrobbles.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
@@ -14,6 +15,12 @@ pub fn routes(router: anytype) void {
 pub fn fail(res: *httpz.Response, status: u16, message: []const u8) !void {
     res.status = status;
     try res.json(.{ .code = status, .@"error" = message }, .{});
+}
+
+/// The caller, if its token may submit plays.
+fn submitter(context: *RequestContext, req: *httpz.Request) !?auth.Identity {
+    const caller = try context.identify(req, "Token") orelse return null;
+    return if (caller.allows(.scrobble)) caller else null;
 }
 
 const Listen = struct {
@@ -59,7 +66,7 @@ const Document = struct {
 };
 
 fn submitListens(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const caller = try context.identify(req, "Token") orelse return fail(res, 401, "invalid authorization token");
+    const caller = try submitter(context, req) orelse return fail(res, 401, "invalid authorization token");
     const document = api.parseBody(Document, req) catch return fail(res, 400, "invalid JSON document");
     const count = document.payload.len;
     const max: usize = if (document.listen_type == .import) 1000 else 1;
@@ -86,13 +93,13 @@ fn submitListens(context: *RequestContext, req: *httpz.Request, res: *httpz.Resp
 
 fn validateToken(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     if (req.header("authorization") == null) return fail(res, 400, "you need to provide an Authorization token");
-    const caller = try context.identify(req, "Token") orelse
+    const caller = try submitter(context, req) orelse
         return res.json(.{ .code = 200, .message = "Token invalid.", .valid = false }, .{});
     try res.json(.{ .code = 200, .message = "Token valid.", .valid = true, .user_name = caller.username }, .{});
 }
 
 fn deletePlayingNow(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const caller = try context.identify(req, "Token") orelse return fail(res, 401, "invalid authorization token");
+    const caller = try submitter(context, req) orelse return fail(res, 401, "invalid authorization token");
     try scrobbles.clearNowPlaying(context.app, caller.user_id);
     try res.json(.{ .status = "ok" }, .{});
 }

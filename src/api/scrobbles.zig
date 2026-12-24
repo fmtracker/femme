@@ -43,7 +43,7 @@ const Item = struct {
 };
 
 fn submit(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const caller = try context.require(req, res, .any) orelse return;
+    const caller = try context.require(req, res, .scrobble) orelse return;
     const body = api.parseBody(struct { scrobbles: []const Item }, req) catch
         return api.fail(res, .invalid_request, "expected {\"scrobbles\":[...]}, each with artist, title and listened_at");
     if (body.scrobbles.len == 0 or body.scrobbles.len > 1000) return api.fail(res, .invalid_request, "send 1 to 1000 scrobbles");
@@ -63,7 +63,7 @@ fn submit(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
 }
 
 fn setNowPlaying(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const caller = try context.require(req, res, .any) orelse return;
+    const caller = try context.require(req, res, .scrobble) orelse return;
     const Playing = struct {
         artist: []const u8,
         title: []const u8,
@@ -91,7 +91,7 @@ fn setNowPlaying(context: *RequestContext, req: *httpz.Request, res: *httpz.Resp
 }
 
 fn clearNowPlaying(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const caller = try context.require(req, res, .any) orelse return;
+    const caller = try context.require(req, res, .scrobble) orelse return;
     try scrobbles.clearNowPlaying(context.app, caller.user_id);
     res.status = 204;
 }

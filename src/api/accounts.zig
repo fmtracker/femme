@@ -97,7 +97,7 @@ fn respondWithAccount(context: *RequestContext, req: *httpz.Request, res: *httpz
 }
 
 fn me(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const caller = try context.require(req, res, .session) orelse return;
+    const caller = try context.require(req, res, .identity) orelse return;
     try respondWithAccount(context, req, res, caller.user_id);
 }
 
@@ -140,6 +140,10 @@ fn changePassword(context: *RequestContext, req: *httpz.Request, res: *httpz.Res
     try conn.begin();
     errdefer db.rollback(conn);
     _ = try conn.exec("update users set password_hash = $2 where id = $1", .{ caller.user_id, hash });
+    // Whoever held the old password may have approved something that is not a token yet.
+    _ = try conn.exec("delete from oauth_codes where user_id = $1", .{caller.user_id});
+    _ = try conn.exec("delete from oauth_devices where user_id = $1", .{caller.user_id});
+    _ = try conn.exec("delete from lastfm_requests where user_id = $1", .{caller.user_id});
     _ = try conn.exec("delete from tokens where user_id = $1 and kind = 'session' and id <> $2", .{ caller.user_id, caller.token_id });
     try conn.commit();
     res.status = 204;
@@ -159,7 +163,7 @@ fn listTokens(context: *RequestContext, req: *httpz.Request, res: *httpz.Respons
     const caller = try context.require(req, res, .session) orelse return;
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
-    const tokens = try db.all(TokenRow, conn, req.arena, "select id, kind, name, extract(epoch from created_at)::bigint from tokens where user_id = $1 and kind <> 'session' order by id", .{caller.user_id});
+    const tokens = try db.all(TokenRow, conn, req.arena, "select id, kind, name, extract(epoch from created_at)::bigint from tokens where user_id = $1 and kind in ('api', 'lastfm') order by id", .{caller.user_id});
     try res.json(.{ .tokens = tokens }, .{});
 }
 
@@ -178,7 +182,7 @@ fn createToken(context: *RequestContext, req: *httpz.Request, res: *httpz.Respon
 fn deleteToken(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
     const id = std.fmt.parseInt(i64, req.param("id").?, 10) catch return api.fail(res, .not_found, "no such token");
-    const deleted = try context.app.pool.exec("delete from tokens where id = $1 and user_id = $2 and kind <> 'session'", .{ id, caller.user_id });
+    const deleted = try context.app.pool.exec("delete from tokens where id = $1 and user_id = $2 and kind in ('api', 'lastfm')", .{ id, caller.user_id });
     if (deleted != 1) return api.fail(res, .not_found, "no such token");
     res.status = 204;
 }

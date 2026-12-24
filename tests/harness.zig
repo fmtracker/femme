@@ -92,6 +92,8 @@ pub const TestApp = struct {
         mb_public_url: []const u8 = "http://127.0.0.1:1",
         liebe_url: []const u8 = "http://127.0.0.1:1",
         caa_url: []const u8 = "http://127.0.0.1:1",
+        anon_rate: u32 = 120,
+        key_rate: u32 = 600,
     };
 
     pub fn start(allocator: Allocator, options: Options) !*TestApp {

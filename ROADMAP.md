@@ -70,6 +70,14 @@ Done when: every known album and artist returns an image, even with all sources 
 - [x] Load test with no lost or duplicated plays
 - [x] Complete API documentation
 
+## 8. Third-party apps
+
+- [x] App registration with a public API key and no secret
+- [x] OAuth 2.0 sign-in with PKCE, and the device flow for bots and terminal players
+- [x] Scopes, revocation and read limits
+
+Done when: an app can sign a user in without any secret and can do only what the user approved.
+
 ## Not scheduled
 
 - Website and mobile apps (separate projects)
