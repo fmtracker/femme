@@ -297,6 +297,16 @@ test "artists, albums and tracks are found by name or MusicBrainz id" {
     }) |query| try expectFailure(t, 6, query);
 }
 
+test "names XML cannot hold are replaced" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("max");
+    try scrobble(t, user, &.{.{ .artist = "Portishead", .title = "Roads", .album = "Dummy\u{ffff}\u{fffe} \u{fff}\u{1f3bf}", .listened_at = 1_700_000_000 }});
+    const response = try t.request(.GET, "/2.0/?api_key=any&method=track.getInfo&artist=portishead&track=roads", &.{}, null);
+    try expectEqual(200, response.status);
+    try expect(std.mem.find(u8, response.body, "<title>Dummy\u{fffd}\u{fffd} \u{fff}\u{1f3bf}</title>") != null);
+}
+
 test "a player can clear what is playing" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();

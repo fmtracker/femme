@@ -199,12 +199,14 @@ fn handle(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
 const xml_declaration = "<?xml version='1.0' encoding='utf-8'?>\n";
 
 fn escape(out: *std.Io.Writer, text: []const u8) !void {
-    for (text) |c| switch (c) {
+    for (text, 0..) |c, i| switch (c) {
         '&' => try out.writeAll("&amp;"),
         '<' => try out.writeAll("&lt;"),
         '>' => try out.writeAll("&gt;"),
         '"' => try out.writeAll("&quot;"),
         '\'' => try out.writeAll("&apos;"),
+        // XML forbids U+FFFE and U+FFFF even escaped, so they become U+FFFD, which differs in the last byte.
+        0xbe, 0xbf => try out.writeByte(if (std.mem.endsWith(u8, text[0..i], "\xef\xbf")) 0xbd else c),
         else => try out.writeByte(c),
     };
 }
