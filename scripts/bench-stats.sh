@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# p95 of the statistics routes for a user with 200,000 plays of 5,000 tracks, among 800,000 others.
+# p95 of the statistics routes and Last.fm reads for a user with 200,000 plays of 5,000 tracks, among 800,000 others,
+# and of the details of a hit with 200,000 plays by 40 users.
 # Fails when a p95 is above 200 ms.
 set -euo pipefail
 
@@ -27,6 +28,14 @@ from generate_series(1, 200000) i;
 insert into scrobbles (user_id, track_id, listened_at, source)
 select u.id, 1 + (i * 7) % 20000, to_timestamp(1700000000 + i * 75), 'native'
 from generate_series(1, 800000) i join users u on u.username = 'u' || (1 + i % 40);
+insert into genres (name) select 'genre ' || i from generate_series(1, 50) i;
+insert into artist_genres select a.id, g.id, g.id from artists a join genres g on g.id % 10 = a.id % 10;
+insert into track_genres select t.id, g.id, g.id from tracks t join genres g on g.id % 10 = t.id % 10;
+insert into albums (artist_id, title, title_key) values (1, 'hit album', 'hit album');
+insert into scrobbles (user_id, track_id, album_id, listened_at, source)
+select u.id, t.id, al.id, to_timestamp(1600000000 + i * 75), 'native'
+from generate_series(1, 200000) i join users u on u.username = 'u' || (1 + i % 40)
+cross join albums al cross join lateral (select min(id) as id from tracks where artist_id = al.artist_id) t;
 analyze;
 SQL
 
@@ -40,8 +49,12 @@ for _ in $(seq 50); do
 done
 
 status=0
-for path in stats/summary top/artists "stats/activity?bucket=day"; do
-  times=$(for _ in $(seq 50); do curl -sf -o /dev/null -w '%{time_total}\n' "$base/v1/users/u0/$path"; done | sort -n)
+lastfm="/2.0/?api_key=x&format=json&user=u0&username=u1&method"
+hit="artist=artist%201&album=hit%20album&track=track%201000"
+for path in /v1/users/u0/{stats/summary,top/artists,"stats/activity?bucket=day"} \
+  "$lastfm=user.getInfo" "$lastfm=user.getRecentTracks&limit=200" "$lastfm=user.getRecentTracks&limit=200&page=1000" "$lastfm=user.getTopArtists" "${lastfm/user=u0/user=u1}=user.getTopAlbums" "$lastfm=user.getTopTracks" "$lastfm=user.getTopTags" \
+  "$lastfm=artist.getInfo&$hit" "$lastfm=album.getInfo&$hit" "$lastfm=track.getInfo&$hit"; do
+  times=$(for _ in $(seq 50); do curl -sf -o /dev/null -w '%{time_total}\n' "$base$path"; done | sort -n)
   p95=$(sed -n '48p' <<<"$times")
   echo "p50 $(sed -n '25p' <<<"$times")s  p95 ${p95}s  $path"
   awk -v t="$p95" 'BEGIN { exit !(t <= 0.2) }' || status=1

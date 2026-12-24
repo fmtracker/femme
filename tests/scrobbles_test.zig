@@ -236,7 +236,7 @@ test "paging through plays with equal timestamps loses and repeats none" {
     }
     try expectEqual(7, seen.items.len);
     try expectEqual(3, pages);
-    for ([_][]const u8{ "limit=0", "limit=201", "limit=x", "before=junk" }) |query| {
+    for ([_][]const u8{ "limit=0", "limit=201", "limit=x", "before=junk", "from=x", "to=1.5" }) |query| {
         const url = try std.fmt.allocPrint(t.arena.allocator(), "/v1/users/lee/scrobbles?{s}", .{query});
         try expectEqual(400, (try t.json(.GET, url, null, null)).status);
     }

@@ -1,12 +1,12 @@
 Expect-fail: a private profile looks like a missing one to everyone but its owner
 --- a/src/api/users.zig
 +++ b/src/api/users.zig
-@@ -16,7 +16,7 @@
-     const found = try db.one(PublicUser, conn, req.arena, "select id, username, is_private, extract(epoch from created_at)::bigint from users where username_key = lower($1)", .{req.param("username").?});
-     if (found) |user| {
-         const own = if (caller) |identity| identity.user_id == user.id and (identity.kind != .app or identity.scopes.read_private) else false;
--        if (!user.is_private or own) return user;
-+        if (own or user.id > 0) return user;
-     }
-     try api.fail(res, .not_found, "no such user");
-     return null;
+@@ -15,7 +15,7 @@
+     if (!auth.validUsername(username)) return null;
+     const user = try db.one(PublicUser, conn, arena, "select id, username, is_private, extract(epoch from created_at)::bigint from users where username_key = lower($1)", .{username}) orelse return null;
+     const own = if (caller) |identity| identity.user_id == user.id and (identity.kind != .app or identity.scopes.read_private) else false;
+-    return if (!user.is_private or own) user else null;
++    return if (own or user.id > 0) user else null;
+ }
+ 
+ /// The `:username` of a `/v1/users/...` route. Without one to show, this has already answered 404

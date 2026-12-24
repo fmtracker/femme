@@ -1,4 +1,4 @@
-//! The Last.fm 2.0 subset players use to sign in and scrobble.
+//! The Last.fm 2.0 methods players use to sign in and scrobble. `lastfm_reads.zig` has the reads.
 //!
 //! `api_key` and `api_sig` are accepted unchecked: players ship with Last.fm's own key and secret,
 //! which we cannot know. The secret session key `sk` is what authenticates a user.
@@ -8,6 +8,7 @@ const api = @import("common.zig");
 const auth = @import("../auth.zig");
 const db = @import("../db/db.zig");
 const catalog = @import("../catalog.zig");
+const reads = @import("lastfm_reads.zig");
 const scrobbles = @import("../scrobbles.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
@@ -42,24 +43,97 @@ const Failure = enum(u8) {
     }
 };
 
-const Call = struct {
+pub const Call = struct {
     context: *RequestContext,
     req: *httpz.Request,
     res: *httpz.Response,
     format: Format,
 
     /// A parameter from the POST body, or else the query string.
-    fn param(call: Call, name: []const u8) !?[]const u8 {
+    pub fn param(call: Call, name: []const u8) !?[]const u8 {
         if (call.req.method == .POST) {
             if ((try call.req.formData()).get(name)) |value| return value;
         }
         return (try call.req.query()).get(name);
     }
 
-    fn fail(call: Call, failure: Failure, message: []const u8) !void {
+    pub fn fail(call: Call, failure: Failure, message: []const u8) !void {
         try writeFailure(call.res, call.format, failure, message);
     }
+
+    /// Answers with the fields of `value`: the JSON body, or the elements inside `<lfm>`.
+    pub fn ok(call: Call, value: anytype) !void {
+        switch (call.format) {
+            .json => try call.res.json(value, .{ .emit_null_optional_fields = false }),
+            .xml => {
+                call.res.content_type = .XML;
+                const out = call.res.writer();
+                try out.writeAll(xml_declaration ++ "<lfm status=\"ok\">\n");
+                try writeFields(out, value, 1);
+                try out.writeAll("</lfm>\n");
+            },
+        }
+    }
 };
+
+/// Last.fm's JSON is its XML with attributes under `@attr`, or beside `#text` in an element that
+/// has text, so a value shaped for JSON says everything the XML needs.
+fn writeFields(out: *std.Io.Writer, value: anytype, depth: usize) !void {
+    inline for (@typeInfo(@TypeOf(value)).@"struct".field_names) |name| {
+        if (comptime !std.mem.eql(u8, name, "@attr")) try writeElement(out, name, @field(value, name), depth);
+    }
+}
+
+fn writeElement(out: *std.Io.Writer, comptime name: []const u8, value: anytype, depth: usize) !void {
+    const T = @TypeOf(value);
+    switch (@typeInfo(T)) {
+        .optional => if (value) |present| try writeElement(out, name, present, depth),
+        .@"struct" => {
+            try out.splatByteAll(' ', 2 * depth);
+            try out.writeAll("<" ++ name);
+            if (@hasField(T, "#text")) {
+                try writeAttributes(out, value);
+                try out.writeByte('>');
+                try escape(out, value.@"#text");
+            } else {
+                if (@hasField(T, "@attr")) try writeAttributes(out, value.@"@attr");
+                try out.writeAll(">\n");
+                try writeFields(out, value, depth + 1);
+                try out.splatByteAll(' ', 2 * depth);
+            }
+            try out.writeAll("</" ++ name ++ ">\n");
+        },
+        .int, .comptime_int => {
+            try out.splatByteAll(' ', 2 * depth);
+            try out.print("<" ++ name ++ ">{d}</" ++ name ++ ">\n", .{value});
+        },
+        else => if (comptime isText(T)) {
+            try out.splatByteAll(' ', 2 * depth);
+            try out.writeAll("<" ++ name ++ ">");
+            try escape(out, value);
+            try out.writeAll("</" ++ name ++ ">\n");
+        } else for (value) |item| try writeElement(out, name, item, depth),
+    }
+}
+
+fn isText(comptime T: type) bool {
+    const pointer = @typeInfo(T).pointer;
+    return pointer.child == u8 or pointer.size == .one;
+}
+
+fn writeAttributes(out: *std.Io.Writer, value: anytype) !void {
+    if (@typeInfo(@TypeOf(value)) == .optional) {
+        if (value) |present| try writeAttributes(out, present);
+        return;
+    }
+    inline for (@typeInfo(@TypeOf(value)).@"struct".field_names) |name| {
+        if (comptime std.mem.eql(u8, name, "#text")) continue;
+        const field = @field(value, name);
+        try out.writeAll(" " ++ name ++ "=\"");
+        if (@typeInfo(@TypeOf(field)) == .int) try out.print("{d}", .{field}) else try escape(out, field);
+        try out.writeByte('"');
+    }
+}
 
 fn writeFailure(res: *httpz.Response, format: Format, failure: Failure, message: []const u8) !void {
     res.status = failure.status();
@@ -91,6 +165,7 @@ const Method = enum {
     @"auth.getsession",
     @"auth.getmobilesession",
     @"track.updatenowplaying",
+    @"track.removenowplaying",
     @"track.scrobble",
 };
 
@@ -100,11 +175,14 @@ fn handle(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
         if (std.ascii.eqlIgnoreCase(name, "json")) call.format = .json;
     }
     const name = try call.param("method") orelse return call.fail(.missing_parameter, "method is required");
-    var lower: [32]u8 = undefined;
-    const method = (if (name.len <= lower.len) std.meta.stringToEnum(Method, std.ascii.lowerString(&lower, name)) else null) orelse
-        return call.fail(.unknown_method, "no method with that name");
+    var buffer: [32]u8 = undefined;
+    const lower = if (name.len <= buffer.len) std.ascii.lowerString(&buffer, name) else "";
+    const read = std.meta.stringToEnum(reads.Method, lower);
+    const other = std.meta.stringToEnum(Method, lower);
+    if (read == null and other == null) return call.fail(.unknown_method, "no method with that name");
     const api_key = try call.param("api_key") orelse "";
     if (api_key.len == 0) return call.fail(.missing_api_key, "api_key is required");
+    const method = other orelse return reads.handle(call, read.?);
     if (method != .@"auth.gettoken" and method != .@"auth.getsession" and req.method != .POST)
         return call.fail(.unknown_method, "this method needs POST");
 
@@ -113,6 +191,7 @@ fn handle(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
         .@"auth.getsession" => try getSession(call),
         .@"auth.getmobilesession" => try getMobileSession(call),
         .@"track.updatenowplaying" => try updateNowPlaying(call),
+        .@"track.removenowplaying" => try removeNowPlaying(call),
         .@"track.scrobble" => try scrobble(call),
     }
 }
@@ -144,24 +223,11 @@ fn getToken(call: Call, api_key: []const u8) !void {
     _ = try conn.exec("insert into lastfm_requests (token_hash, api_key, expires_at) values ($1, $2, now() + interval '60 minutes')", .{ &auth.tokenHash(secret), api_key });
 
     const token = std.fmt.bytesToHex(secret, .lower);
-    switch (call.format) {
-        .json => try call.res.json(.{ .token = &token }, .{}),
-        .xml => {
-            call.res.content_type = .XML;
-            try call.res.writer().print(xml_declaration ++ "<lfm status=\"ok\">\n  <token>{s}</token>\n</lfm>\n", .{&token});
-        },
-    }
+    try call.ok(.{ .token = &token });
 }
 
 fn writeSession(call: Call, username: []const u8, key: []const u8) !void {
-    switch (call.format) {
-        .json => try call.res.json(.{ .session = .{ .name = username, .key = key, .subscriber = 0 } }, .{}),
-        .xml => {
-            call.res.content_type = .XML;
-            // Usernames and keys contain nothing XML would read as markup.
-            try call.res.writer().print(xml_declaration ++ "<lfm status=\"ok\">\n  <session>\n    <name>{s}</name>\n    <key>{s}</key>\n    <subscriber>0</subscriber>\n  </session>\n</lfm>\n", .{ username, key });
-        },
-    }
+    try call.ok(.{ .session = .{ .name = username, .key = key, .subscriber = 0 } });
 }
 
 fn getSession(call: Call) !void {
@@ -230,7 +296,7 @@ fn sessionUser(call: Call) !?i64 {
 }
 
 /// Whole seconds. Some players send fractions (`1797925659.4576037`), which are dropped.
-fn parseSeconds(text: []const u8) ?i64 {
+pub fn parseSeconds(text: []const u8) ?i64 {
     const point = std.mem.findScalar(u8, text, '.') orelse text.len;
     for (text[@min(point + 1, text.len)..]) |c| if (!std.ascii.isDigit(c)) return null;
     return std.fmt.parseInt(i64, text[0..point], 10) catch null;
@@ -289,18 +355,6 @@ const Entry = struct {
             } },
         };
     }
-
-    fn writeXml(entry: Entry, out: *std.Io.Writer, element: []const u8, indent: []const u8) !void {
-        try out.print("{s}<{s}>\n", .{ indent, element });
-        inline for (.{ "track", "artist", "album", "albumArtist" }) |name| {
-            const text = @field(entry, name);
-            try out.print("{s}  <{s} corrected=\"{s}\">", .{ indent, name, text.corrected });
-            try escape(out, text.@"#text");
-            try out.print("</{s}>\n", .{name});
-        }
-        if (entry.timestamp) |timestamp| try out.print("{s}  <timestamp>{s}</timestamp>\n", .{ indent, timestamp });
-        try out.print("{s}  <ignoredMessage code=\"{s}\"></ignoredMessage>\n{s}</{s}>\n", .{ indent, entry.ignoredMessage.code, indent, element });
-    }
 };
 
 fn updateNowPlaying(call: Call) !void {
@@ -312,17 +366,13 @@ fn updateNowPlaying(call: Call) !void {
         error.BadTrack => outcome = .bad_track,
         else => return err,
     };
-    const entry = try Entry.init(call.req.arena, item, outcome, false);
-    switch (call.format) {
-        .json => try call.res.json(.{ .nowplaying = entry }, .{ .emit_null_optional_fields = false }),
-        .xml => {
-            call.res.content_type = .XML;
-            const out = call.res.writer();
-            try out.writeAll(xml_declaration ++ "<lfm status=\"ok\">\n");
-            try entry.writeXml(out, "nowplaying", "  ");
-            try out.writeAll("</lfm>\n");
-        },
-    }
+    try call.ok(.{ .nowplaying = try Entry.init(call.req.arena, item, outcome, false) });
+}
+
+fn removeNowPlaying(call: Call) !void {
+    const user_id = try sessionUser(call) orelse return;
+    try scrobbles.clearNowPlaying(call.context.app, user_id);
+    try call.ok(@as(struct {}, .{}));
 }
 
 /// Whether the body uses `name[i]` parameters, and whether every index is one we take.
@@ -368,24 +418,13 @@ fn scrobble(call: Call) !void {
     }
     const ignored = items.items.len - accepted;
 
-    switch (call.format) {
-        .json => {
-            // Implementations read the counts from either place; one scrobble is an object, not an array.
-            const counts = .{ .accepted = accepted, .ignored = ignored };
-            const options: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
-            if (entries.len == 1) {
-                try call.res.json(.{ .scrobbles = .{ .scrobble = entries[0], .accepted = accepted, .ignored = ignored, .@"@attr" = counts } }, options);
-            } else {
-                try call.res.json(.{ .scrobbles = .{ .scrobble = entries, .accepted = accepted, .ignored = ignored, .@"@attr" = counts } }, options);
-            }
-        },
-        .xml => {
-            call.res.content_type = .XML;
-            const out = call.res.writer();
-            try out.print(xml_declaration ++ "<lfm status=\"ok\">\n  <scrobbles accepted=\"{d}\" ignored=\"{d}\">\n", .{ accepted, ignored });
-            for (entries) |entry| try entry.writeXml(out, "scrobble", "    ");
-            try out.writeAll("  </scrobbles>\n</lfm>\n");
-        },
+    const counts = .{ .accepted = accepted, .ignored = ignored };
+    if (call.format == .xml) return call.ok(.{ .scrobbles = .{ .scrobble = entries, .@"@attr" = counts } });
+    // Implementations read the counts from either place; one scrobble is an object, not an array.
+    if (entries.len == 1) {
+        try call.ok(.{ .scrobbles = .{ .scrobble = entries[0], .accepted = accepted, .ignored = ignored, .@"@attr" = counts } });
+    } else {
+        try call.ok(.{ .scrobbles = .{ .scrobble = entries, .accepted = accepted, .ignored = ignored, .@"@attr" = counts } });
     }
 }
 

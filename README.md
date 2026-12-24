@@ -24,6 +24,7 @@ one address, so all its users share one limit. More keys from one address do not
 | `FEMME_CORS_ORIGIN` | unset, CORS off |
 | `FEMME_TRUST_PROXY` | `0`; `1` takes the client address from `X-Forwarded-For`. **Set `1` behind a reverse proxy** |
 | `FEMME_WEB_URL` | unset; needed for the Last.fm desktop sign-in |
+| `FEMME_PUBLIC_URL` | unset; this server's address as clients see it, such as `https://api.example.org`. Without it, Last.fm responses have no images or links |
 | `FEMME_MB_MIRROR_URL` | unset |
 | `FEMME_MB_PUBLIC_URL` | `https://musicbrainz.org` |
 | `FEMME_MB_MIN_INTERVAL_MS` | `1100` |
@@ -49,6 +50,25 @@ The website named by `FEMME_WEB_URL` serves the consent pages `/oauth/authorize`
 Players: ListenBrainz-compatible ones take the server's base URL and an API token from
 `POST /v1/me/tokens`. Last.fm-compatible ones take `<base>/2.0/`. Every route is in
 `openapi/openapi.yaml`, served at `/openapi.yaml`.
+
+## Last.fm-compatible reads
+
+Reading is free for everyone and stays free. Apps written for Last.fm can read from `<base>/2.0/`
+when they let you change the server address:
+
+- `user.getInfo`, `user.getRecentTracks`, `user.getTopArtists`, `user.getTopAlbums`,
+  `user.getTopTracks` and `user.getTopTags`
+- `artist.getInfo`, `album.getInfo` and `track.getInfo`, by name or MusicBrainz ID
+
+Any `api_key` works. An app's `client_id` raises the read limit, and a session key `sk` removes it.
+
+| App | Where to set the address |
+|---|---|
+| Pano Scrobbler | Add a GNU FM account with the API address `<base>/2.0/` |
+| pylast | Pass `ws_server=("<host>", "/2.0/")` to `_Network`. Needs HTTPS |
+
+multi-scrobbler reads these answers but cannot sign in yet. It uses the Last.fm web sign-in with a
+callback address (`cb`), and `/api/auth` supports only the desktop sign-in.
 
 ## Setup
 

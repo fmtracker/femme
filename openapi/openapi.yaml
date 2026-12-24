@@ -452,6 +452,8 @@ paths:
           schema:
             type: string
           description: The next value of the previous page
+        - "$ref": "#/components/parameters/From"
+        - "$ref": "#/components/parameters/To"
       responses:
         "200":
           description: Success
@@ -808,13 +810,16 @@ paths:
   /2.0/:
     get:
       operationId: lastfmRead
-      summary: Last.fm auth.getToken and auth.getSession
+      summary: Last.fm sign-in and read methods
+      description: "Reads are free. They share the read limit of /v1; a session key sk lifts it and an app's client_id as api_key raises it. A private user looks like a missing one unless sk is theirs. Loves, biographies and similar items are not in the answers. In JSON, numbers are strings and lists are always arrays."
       parameters:
         - name: method
           in: query
           required: true
           schema:
             type: string
+            enum: ["auth.getToken", "auth.getSession", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "artist.getInfo", "album.getInfo", "track.getInfo"]
+          description: Not case-sensitive
         - name: api_key
           in: query
           required: true
@@ -825,6 +830,86 @@ paths:
           required: false
           schema:
             type: string
+        - name: sk
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Session key
+        - name: user
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "For user methods; default the owner of sk"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+          description: "At most 200 recent tracks, or 1000 of a top list"
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "For user.getRecentTracks: Unix seconds, inclusive"
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "For user.getRecentTracks: Unix seconds, exclusive"
+        - name: extended
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["0", "1"]
+          description: "For user.getRecentTracks: 1 gives each artist a name and url"
+        - name: period
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["overall", "7day", "1month", "3month", "6month", "12month"]
+            default: overall
+          description: For top artists, albums and tracks
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: string
+          description: For artist, album and track methods
+        - name: album
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: track
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mbid
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "MusicBrainz artist, release group or recording id, tried before the names"
+        - name: username
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "Adds this user's plays to artist, album and track details"
         - name: format
           in: query
           required: false
@@ -845,7 +930,7 @@ paths:
           description: Last.fm error 16
     post:
       operationId: lastfmCall
-      summary: "Last.fm 2.0 methods; api_sig is not verified"
+      summary: "Last.fm 2.0 methods, the reads of GET included; api_sig is not verified"
       responses:
         "200":
           description: Success
@@ -1723,7 +1808,8 @@ components:
       properties:
         method:
           type: string
-          enum: ["auth.getToken", "auth.getSession", "auth.getMobileSession", "track.updateNowPlaying", "track.scrobble"]
+          enum: ["auth.getToken", "auth.getSession", "auth.getMobileSession", "track.updateNowPlaying", "track.removeNowPlaying", "track.scrobble", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "artist.getInfo", "album.getInfo", "track.getInfo"]
+          description: Reads take the parameters of GET
         api_key:
           type: string
         api_sig:

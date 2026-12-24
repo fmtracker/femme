@@ -36,7 +36,7 @@ pub fn validDuration(value: ?i64) ?i32 {
     return @intCast(ms); // in range: max_duration_ms fits i32
 }
 
-fn validMbid(value: ?[]const u8) ?[]const u8 {
+pub fn validMbid(value: ?[]const u8) ?[]const u8 {
     const text = value orelse return null;
     if (text.len != 36) return null;
     for (text, 0..) |c, i| switch (i) {

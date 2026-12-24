@@ -1,0 +1,12 @@
+Expect-fail: a session key names its user, opens a private profile and has no read limit
+--- a/src/api/lastfm_reads.zig
++++ b/src/api/lastfm_reads.zig
+@@ -39,7 +39,7 @@
+         defer pool.release(conn);
+         caller = try auth.authenticate(conn, call.req.arena, text);
+     }
+-    if (caller == null) {
++    if (caller == null and key != null) {
+         const read = try call.context.countRead(call.req, try call.param("api_key"));
+         if (!read.allowed) {
+             call.res.header("Retry-After", "60");
