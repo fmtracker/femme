@@ -3,7 +3,7 @@ Expect-fail: yams signs in and its requests are accepted
 +++ b/src/api/lastfm.zig
 @@ -219,6 +219,7 @@
  /// Whole seconds. Some players send fractions (`1797925659.4576037`), which are dropped.
- fn parseSeconds(text: []const u8) ?i64 {
+ pub fn parseSeconds(text: []const u8) ?i64 {
      const point = std.mem.findScalar(u8, text, '.') orelse text.len;
 +    if (point != text.len) return null;
      for (text[@min(point + 1, text.len)..]) |c| if (!std.ascii.isDigit(c)) return null;

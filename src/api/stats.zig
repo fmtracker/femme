@@ -15,22 +15,15 @@ pub fn routes(router: anytype) void {
     router.get("/v1/users/:username/top/:kind", top, .{});
 }
 
-fn timestamp(text: ?[]const u8) error{InvalidRequest}!?i64 {
-    // Well inside what a timestamp column can hold.
-    const max = api.max_unix_seconds;
-    if (text == null) return null;
-    return try api.intParam(i64, text, 0, -max, max);
-}
-
 /// The `from`, `to` and `tz` parameters; answers 400 itself and returns null when they are wrong.
 fn range(req: *httpz.Request, res: *httpz.Response, conn: *pg.Conn) !?stats.Range {
     const query = try req.query();
     var out: stats.Range = .{};
-    out.from = timestamp(query.get("from")) catch {
+    out.from = api.timeParam(query.get("from")) catch {
         try api.fail(res, .invalid_request, "from is a Unix time in seconds");
         return null;
     };
-    out.to = timestamp(query.get("to")) catch {
+    out.to = api.timeParam(query.get("to")) catch {
         try api.fail(res, .invalid_request, "to is a Unix time in seconds");
         return null;
     };

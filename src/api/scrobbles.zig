@@ -4,6 +4,7 @@ const httpz = @import("httpz");
 const api = @import("common.zig");
 const db = @import("../db/db.zig");
 const scrobbles = @import("../scrobbles.zig");
+const stats = @import("../stats.zig");
 const users = @import("users.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
@@ -131,6 +132,8 @@ fn history(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
     const user = try users.loadVisibleUser(context, req, res) orelse return;
     const query = try req.query();
     const limit = api.intParam(u32, query.get("limit"), 50, 1, 200) catch return api.fail(res, .invalid_request, "limit is 1 to 200");
+    const from = api.timeParam(query.get("from")) catch return api.fail(res, .invalid_request, "from is a Unix time in seconds");
+    const to = api.timeParam(query.get("to")) catch return api.fail(res, .invalid_request, "to is a Unix time in seconds");
     const before: ?Cursor = if (query.get("before")) |text| Cursor.parse(text) catch return api.fail(res, .invalid_request, "invalid cursor") else null;
 
     const Row = struct {
@@ -154,10 +157,12 @@ fn history(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         \\join tracks t on t.id = s.track_id
         \\join artists a on a.id = t.artist_id
         \\left join albums al on al.id = s.album_id
-        \\where s.user_id = $1 and ($2::timestamptz is null or (s.listened_at, s.id) < ($2::timestamptz, $3::bigint))
+        \\where
+    ++ stats.in_range ++
+        \\ and ($4::timestamptz is null or (s.listened_at, s.id) < ($4::timestamptz, $5::bigint))
         \\order by s.listened_at desc, s.id desc
-        \\limit $4
-    , .{ user.id, if (before) |c| c.listened_at else null, if (before) |c| c.id else null, limit + 1 });
+        \\limit $6
+    , .{ user.id, from, to, if (before) |c| c.listened_at else null, if (before) |c| c.id else null, limit + 1 });
 
     var next: ?[]const u8 = null;
     if (rows.len > limit) {

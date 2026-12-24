@@ -8,6 +8,8 @@ pub const Config = struct {
     cors_origin: ?[]const u8 = null,
     trust_proxy: bool = false,
     web_url: ?[]const u8 = null,
+    /// Where clients reach this server; Last.fm responses carry absolute links and images.
+    public_url: ?[]const u8 = null,
     mb_mirror_url: ?[]const u8 = null,
     mb_public_url: []const u8 = "https://musicbrainz.org",
     mb_min_interval_ms: u32 = 1100,
@@ -35,6 +37,7 @@ pub const Config = struct {
         if (get(map, "FEMME_KEY_RATE")) |v| config.key_rate = std.fmt.parseInt(u32, v, 10) catch return error.InvalidValue;
         config.cors_origin = get(map, "FEMME_CORS_ORIGIN");
         config.web_url = get(map, "FEMME_WEB_URL");
+        config.public_url = get(map, "FEMME_PUBLIC_URL");
         config.mb_mirror_url = get(map, "FEMME_MB_MIRROR_URL");
         if (get(map, "FEMME_MB_PUBLIC_URL")) |v| config.mb_public_url = v;
         if (get(map, "FEMME_LIEBE_URL")) |v| config.liebe_url = v;

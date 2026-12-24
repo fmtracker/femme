@@ -12,7 +12,7 @@ pub const Range = struct { from: ?i64 = null, to: ?i64 = null, tz: []const u8 = 
 const played = "coalesce(s.played_ms, s.duration_ms, t.duration_ms)";
 
 /// `$1` user, `$2` from, `$3` to.
-const in_range =
+pub const in_range =
     \\ s.user_id = $1
     \\ and s.listened_at >= coalesce(to_timestamp($2::bigint), '-infinity')
     \\ and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity')

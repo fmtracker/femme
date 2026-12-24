@@ -88,6 +88,7 @@ pub const TestApp = struct {
         cors_origin: ?[]const u8 = null,
         trust_proxy: bool = false,
         web_url: ?[]const u8 = null,
+        public_url: ?[]const u8 = null,
         mb_mirror_url: ?[]const u8 = null,
         mb_public_url: []const u8 = "http://127.0.0.1:1",
         liebe_url: []const u8 = "http://127.0.0.1:1",
