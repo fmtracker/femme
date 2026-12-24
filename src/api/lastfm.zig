@@ -1,6 +1,6 @@
 //! The Last.fm 2.0 methods players use to sign in and scrobble. `lastfm_reads.zig` has the reads.
 //!
-//! `api_key` and `api_sig` are accepted unchecked: players ship with Last.fm's own key and secret,
+//! Any `api_key` and `api_sig` are accepted: players ship with Last.fm's own key and secret,
 //! which we cannot know. The secret session key `sk` is what authenticates a user.
 const std = @import("std");
 const httpz = @import("httpz");
@@ -190,7 +190,7 @@ fn handle(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
 
     switch (method) {
         .@"auth.gettoken" => try getToken(call, api_key),
-        .@"auth.getsession" => try getSession(call),
+        .@"auth.getsession" => try getSession(call, api_key),
         .@"auth.getmobilesession" => try getMobileSession(call),
         .@"track.updatenowplaying" => try updateNowPlaying(call),
         .@"track.removenowplaying" => try removeNowPlaying(call),
@@ -213,10 +213,14 @@ fn escape(out: *std.Io.Writer, text: []const u8) !void {
     };
 }
 
+/// Whether the database can keep it with a request token.
+fn validApiKey(api_key: []const u8) bool {
+    return api_key.len > 0 and api_key.len <= 200 and std.unicode.utf8ValidateSlice(api_key) and std.mem.findScalar(u8, api_key, 0) == null;
+}
+
 fn getToken(call: Call, api_key: []const u8) !void {
     const app = call.context.app;
-    if (!std.unicode.utf8ValidateSlice(api_key) or api_key.len > 200 or std.mem.findScalar(u8, api_key, 0) != null)
-        return call.fail(.missing_api_key, "invalid api_key");
+    if (!validApiKey(api_key)) return call.fail(.missing_api_key, "invalid api_key");
     const secret = try auth.newSecret(app.io);
     const bucket = try std.fmt.allocPrint(call.req.arena, "gettoken:{s}", .{try call.context.clientIp(call.req)});
     const conn = try app.pool.acquire();
@@ -234,7 +238,7 @@ fn writeSession(call: Call, username: []const u8, key: []const u8) !void {
     try call.ok(.{ .session = .{ .name = username, .key = key, .subscriber = 0 } });
 }
 
-fn getSession(call: Call) !void {
+fn getSession(call: Call, api_key: []const u8) !void {
     const app = call.context.app;
     const text = try call.param("token") orelse return call.fail(.missing_parameter, "token is required");
     const secret = auth.parseSecret(text) orelse return call.fail(.bad_credentials, "unknown token");
@@ -244,12 +248,12 @@ fn getSession(call: Call) !void {
     defer app.pool.release(conn);
     try conn.begin();
     errdefer db.rollback(conn);
-    const Owner = struct { id: i64, username: []const u8 };
+    const Owner = struct { id: i64, username: []const u8, api_key: []const u8 };
     // Deleting first makes the exchange single use.
     const owner = try db.one(Owner, conn, call.req.arena,
         \\delete from lastfm_requests r using users u
         \\where r.token_hash = $1 and u.id = r.user_id and r.expires_at > now()
-        \\returning u.id, u.username
+        \\returning u.id, u.username, r.api_key
     , .{&hash}) orelse {
         try conn.rollback();
         const Request = struct { expired: bool };
@@ -258,6 +262,11 @@ fn getSession(call: Call) !void {
         if (pending.expired) return call.fail(.token_expired, "this token has expired");
         return call.fail(.not_approved, "this token has not been approved");
     };
+    // A callback address can leak its token, but it does not carry the key. A wrong key uses the token up.
+    if (!std.mem.eql(u8, owner.api_key, api_key)) {
+        try conn.commit();
+        return call.fail(.bad_credentials, "this token belongs to another api_key");
+    }
     const token = try auth.createToken(app, conn, owner.id, .lastfm, null);
     try conn.commit();
     try writeSession(call, owner.username, &token.text);
@@ -438,16 +447,20 @@ fn redirectToWebsite(context: *RequestContext, req: *httpz.Request, res: *httpz.
     const web = context.app.config.web_url orelse return api.fail(res, .not_found, "no website is configured");
     const query = try req.query();
     const token = query.get("token");
-    const callback = query.get("cb");
-    if (token) |text| {
+    const page = try std.mem.concat(res.arena, u8, &.{ web, "/connect/lastfm" });
+    const location = if (token) |text| location: {
         // Only hex reaches the header.
         if (auth.parseSecret(text) == null) return api.fail(res, .invalid_request, "invalid token");
-    } else if (!validCallback(callback orelse return api.fail(res, .invalid_request, "token or cb is required"))) {
-        return api.fail(res, .invalid_request, invalid_callback);
-    }
-    const page = try std.mem.concat(res.arena, u8, &.{ web, "/connect/lastfm" });
+        break :location try oauth.withParams(res.arena, page, &.{.{ "token", text }});
+    } else location: {
+        const callback = query.get("cb") orelse return api.fail(res, .invalid_request, "token or cb is required");
+        if (!validCallback(callback)) return api.fail(res, .invalid_request, invalid_callback);
+        const api_key = query.get("api_key") orelse "";
+        if (!validApiKey(api_key)) return api.fail(res, .invalid_request, "invalid api_key");
+        break :location try oauth.withParams(res.arena, page, &.{ .{ "cb", callback }, .{ "api_key", api_key } });
+    };
     res.status = 302;
-    res.header("Location", try oauth.withParams(res.arena, page, &.{if (token != null) .{ "token", token } else .{ "cb", callback }}));
+    res.header("Location", location);
 }
 
 const invalid_callback = "cb is an http or https address without a user name or fragment";
@@ -467,11 +480,12 @@ fn validCallback(uri: []const u8) bool {
 /// The signed-in user approves a web app: answers where to send the browser next.
 fn authorizeCallback(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
-    const body = api.parseBody(struct { callback: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected callback");
+    const body = api.parseBody(struct { callback: []const u8, api_key: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected callback and api_key");
     if (!validCallback(body.callback)) return api.fail(res, .invalid_request, invalid_callback);
+    if (!validApiKey(body.api_key)) return api.fail(res, .invalid_request, "invalid api_key");
     const secret = try auth.newSecret(context.app.io);
-    // Approved from the start. The api_key is not checked anywhere, so there is none to keep.
-    _ = try context.app.pool.exec("insert into lastfm_requests (token_hash, api_key, user_id, expires_at) values ($1, '', $2, now() + interval '10 minutes')", .{ &auth.tokenHash(secret), caller.user_id });
+    // Approved from the start. The app exchanges it as soon as the browser arrives, so it is short-lived.
+    _ = try context.app.pool.exec("insert into lastfm_requests (token_hash, api_key, user_id, expires_at) values ($1, $2, $3, now() + interval '2 minutes')", .{ &auth.tokenHash(secret), body.api_key, caller.user_id });
     const token = std.fmt.bytesToHex(secret, .lower);
     try res.json(.{ .redirect_to = try oauth.withParams(req.arena, body.callback, &.{.{ "token", &token }}) }, .{});
 }

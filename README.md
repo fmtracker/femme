@@ -69,8 +69,12 @@ Any `api_key` works. An app's `client_id` raises the read limit, and a session k
 | pylast | Pass `ws_server=("<host>", "/2.0/")` to `_Network`. Needs HTTPS |
 
 Desktop and web sign-in need the page `/connect/lastfm` at `FEMME_WEB_URL`. It gets either `token`,
-to send to `POST /v1/me/lastfm/approve`, or `cb`, to send to `POST /v1/me/lastfm/authorize`. Any site
-can ask with `cb`, so the page must show the host of that address before the user approves.
+to send to `POST /v1/me/lastfm/approve`, or `cb` and `api_key`, to send to
+`POST /v1/me/lastfm/authorize`. Any site can ask with `cb`, so the page must show the host of that
+address before the user approves, and warn when the address is plain `http`.
+
+A sign-in token works only with the `api_key` that asked for it. In a web app that lets you choose the
+key, such as multi-scrobbler, use a long random one.
 
 ## Setup
 

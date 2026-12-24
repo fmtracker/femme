@@ -89,14 +89,14 @@ test "the web flow: a callback address gets a token that is exchanged once" {
 
     const redirect = try t.request(.GET, "/api/auth?api_key=any&cb=http%3A%2F%2F192.168.1.10%3A9078%2Flibrefm%2Fcallback%3Fstate%3Da%252Bb", &.{}, null);
     try expectEqual(302, redirect.status);
-    try expectString("https://web.example/connect/lastfm?cb=http%3A%2F%2F192.168.1.10%3A9078%2Flibrefm%2Fcallback%3Fstate%3Da%252Bb", redirect.header("location").?);
+    try expectString("https://web.example/connect/lastfm?cb=http%3A%2F%2F192.168.1.10%3A9078%2Flibrefm%2Fcallback%3Fstate%3Da%252Bb&api_key=any", redirect.header("location").?);
 
-    try expectEqual(401, (try t.json(.POST, "/v1/me/lastfm/authorize", null, .{ .callback = callback })).status);
+    try expectEqual(401, (try t.json(.POST, "/v1/me/lastfm/authorize", null, .{ .callback = callback, .api_key = "any" })).status);
     // An app's own session key cannot approve more apps.
-    try expectEqual(403, (try t.json(.POST, "/v1/me/lastfm/authorize", try sessionKey(t, user), .{ .callback = callback })).status);
+    try expectEqual(403, (try t.json(.POST, "/v1/me/lastfm/authorize", try sessionKey(t, user), .{ .callback = callback, .api_key = "any" })).status);
 
     const Approved = struct { redirect_to: []const u8 };
-    const approved = try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = callback });
+    const approved = try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = callback, .api_key = "any" });
     try expectEqual(200, approved.status);
     const back = (try t.parse(Approved, approved)).redirect_to;
     try expect(std.mem.startsWith(u8, back, callback ++ "&token="));
@@ -108,7 +108,7 @@ test "the web flow: a callback address gets a token that is exchanged once" {
     const again = try post(t, &.{ .{ "method", "auth.getSession" }, .{ "api_key", "any" }, .{ "token", token } });
     try expect(std.mem.find(u8, again.body, "<error code=\"4\">") != null);
 
-    const plain = try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = "https://app.example/done" });
+    const plain = try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = "https://app.example/done", .api_key = "any" });
     const late = (try t.parse(Approved, plain)).redirect_to;
     const start = "https://app.example/done?token=";
     try expect(std.mem.startsWith(u8, late, start));
@@ -117,7 +117,27 @@ test "the web flow: a callback address gets a token that is exchanged once" {
     try expect(std.mem.find(u8, expired.body, "<error code=\"15\">") != null);
 
     try expectEqual(400, (try t.request(.GET, "/api/auth?api_key=any", &.{}, null)).status);
+    try expectEqual(400, (try t.request(.GET, "/api/auth?cb=https%3A%2F%2Fapp.example", &.{}, null)).status);
+    try expectEqual(400, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = callback, .api_key = "" })).status);
     try expectString(try std.fmt.allocPrint(arena, "https://web.example/connect/lastfm?token={s}", .{token}), (try t.request(.GET, try std.fmt.allocPrint(arena, "/api/auth?token={s}&cb=https%3A%2F%2Fapp.example", .{token}), &.{}, null)).header("location").?);
+}
+
+test "a token seen in a callback address is useless without the app's key" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("tess");
+    const start = "http://nas:9078/callback?token=";
+    const approved = try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = "http://nas:9078/callback", .api_key = "a long random key" });
+    const token = (try t.parse(struct { redirect_to: []const u8 }, approved)).redirect_to[start.len..];
+    try expectEqual(1, try t.count("select count(*) from lastfm_requests where expires_at <= now() + interval '2 minutes'"));
+
+    const stolen = try post(t, &.{ .{ "method", "auth.getSession" }, .{ "api_key", "guess" }, .{ "token", token } });
+    try expectEqual(403, stolen.status);
+    try expect(std.mem.find(u8, stolen.body, "<error code=\"4\">") != null);
+    // One guess is all there is.
+    const second = try post(t, &.{ .{ "method", "auth.getSession" }, .{ "api_key", "a long random key" }, .{ "token", token } });
+    try expectEqual(403, second.status);
+    try expectEqual(0, try t.count("select count(*) from tokens where kind = 'lastfm'"));
 }
 
 test "a callback cannot pass for another host" {
@@ -133,13 +153,13 @@ test "a callback cannot pass for another host" {
         "https://app.example/\r\nX: y",
         "https://bänk.example/",
     }) |callback| {
-        try expectEqual(400, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = callback })).status);
-        const url = try std.fmt.allocPrint(t.arena.allocator(), "/api/auth?{s}", .{try encode(t, &.{.{ "cb", callback }})});
+        try expectEqual(400, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = callback, .api_key = "any" })).status);
+        const url = try std.fmt.allocPrint(t.arena.allocator(), "/api/auth?{s}", .{try encode(t, &.{ .{ "api_key", "any" }, .{ "cb", callback } })});
         try expectEqual(400, (try t.request(.GET, url, &.{}, null)).status);
     }
     try expectEqual(0, try t.count("select count(*) from lastfm_requests"));
     // An @ after the host names nobody.
-    try expectEqual(200, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = "https://app.example/@me" })).status);
+    try expectEqual(200, (try t.json(.POST, "/v1/me/lastfm/authorize", user.token, .{ .callback = "https://app.example/@me", .api_key = "any" })).status);
 }
 
 test "an expired request token cannot be approved or exchanged" {

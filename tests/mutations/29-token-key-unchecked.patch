@@ -1,0 +1,12 @@
+Expect-fail: a token seen in a callback address is useless without the app's key
+--- a/src/api/lastfm.zig
++++ b/src/api/lastfm.zig
+@@ -261,7 +261,7 @@ fn getSession(call: Call, api_key: []const u8) !void {
+         return call.fail(.not_approved, "this token has not been approved");
+     };
+     // A callback address can leak its token, but it does not carry the key. A wrong key uses the token up.
+-    if (!std.mem.eql(u8, owner.api_key, api_key)) {
++    if (owner.api_key.len == 0 or api_key.len == 0) {
+         try conn.commit();
+         return call.fail(.bad_credentials, "this token belongs to another api_key");
+     }
