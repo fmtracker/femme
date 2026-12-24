@@ -275,6 +275,44 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "404":
           "$ref": "#/components/responses/NotFound"
+  /v1/me/lastfm/authorize:
+    post:
+      operationId: authorizeLastfmCallback
+      summary: Approve a Last.fm web app
+      description: "Needs a session token. Anyone can ask for any callback, so show its host to the user first, with a warning when it is plain http. The token in redirect_to works once, for 2 minutes, in auth.getSession with the same api_key."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["callback", "api_key"]
+              properties:
+                callback:
+                  type: string
+                  description: The cb that /api/auth/ passed to the website
+                api_key:
+                  type: string
+                  description: The api_key that /api/auth/ passed to the website
+      responses:
+        "200":
+          description: Where to send the browser
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["redirect_to"]
+                properties:
+                  redirect_to:
+                    type: string
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
   /v1/me/neighbours:
     get:
       operationId: neighbours
@@ -952,7 +990,8 @@ paths:
   /api/auth/:
     get:
       operationId: lastfmApprovalPage
-      summary: Where a desktop player sends the browser
+      summary: Where an app sends the browser to sign in
+      description: "Redirects to /connect/lastfm on the website with the token, or with cb and api_key. One of token and cb is required, and token wins."
       parameters:
         - name: api_key
           in: query
@@ -961,9 +1000,16 @@ paths:
             type: string
         - name: token
           in: query
-          required: true
+          required: false
           schema:
             type: string
+          description: A desktop player's token from auth.getToken
+        - name: cb
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "A web app's callback: an http or https address without a user name or fragment"
       responses:
         "302":
           description: Redirect to the website

@@ -123,7 +123,7 @@ fn registered(client: Client, uri: []const u8) bool {
 }
 
 /// `uri` with the non-null parameters appended to its query.
-fn withParams(arena: Allocator, uri: []const u8, params: []const struct { []const u8, ?[]const u8 }) ![]const u8 {
+pub fn withParams(arena: Allocator, uri: []const u8, params: []const struct { []const u8, ?[]const u8 }) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(arena, uri);
     var separator: u8 = if (std.mem.findScalar(u8, uri, '?') == null) '?' else '&';

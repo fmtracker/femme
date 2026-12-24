@@ -65,10 +65,18 @@ Any `api_key` works. An app's `client_id` raises the read limit, and a session k
 | App | Where to set the address |
 |---|---|
 | Pano Scrobbler | Add a GNU FM account with the API address `<base>/2.0/` |
+| multi-scrobbler | Libre.fm client or source with `urlBase` set to `<base>/2.0/`. Needs HTTPS |
 | pylast | Pass `ws_server=("<host>", "/2.0/")` to `_Network`. Needs HTTPS |
 
-multi-scrobbler reads these answers but cannot sign in yet. It uses the Last.fm web sign-in with a
-callback address (`cb`), and `/api/auth` supports only the desktop sign-in.
+Desktop and web sign-in need the page `/connect/lastfm` at `FEMME_WEB_URL`. It gets either `token`,
+to send to `POST /v1/me/lastfm/approve`, or `cb` and `api_key`, to send to
+`POST /v1/me/lastfm/authorize`. Any site can ask with `cb`, so the page must show the host of that
+address before the user approves, and warn when the address is plain `http`.
+
+A sign-in token works only with the `api_key` that asked for it. In a web app that lets you choose the
+key, such as multi-scrobbler, use a long random one. This protects a token seen in the callback address
+alone. If you open the app itself over plain `http`, someone watching the network can see the key too.
+To prevent that, open the app over HTTPS, or at `localhost` on the same computer.
 
 ## Setup
 
