@@ -997,6 +997,72 @@ paths:
           "$ref": "#/components/responses/BadRequest"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/art/covers/{key}":
+    get:
+      operationId: coverArt
+      summary: An image a user supplied for their own plays
+      description: "The cover of a play or of now_playing is this address. Anyone who has it can open it, also after the user turns private. It stops working when the cover is replaced or removed."
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/me/covers/{track}":
+    parameters:
+      - name: track
+        in: path
+        required: true
+        schema:
+          type: integer
+        description: A track id
+    put:
+      operationId: setCover
+      summary: Set the image of a track for your own plays
+      description: "Any token that may scrobble. The body is a JPEG, PNG or WebP image of at most 1 MB. One user's covers hold at most 100 MB together."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {}
+          image/png: {}
+          image/webp: {}
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: removeCover
+      summary: Go back to the usual art for a track
+      description: "Any token that may scrobble. Fine when there was no cover."
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   /1/submit-listens:
     post:
       operationId: submitListens
@@ -1704,6 +1770,9 @@ components:
           type: ["integer", "null"]
         client:
           type: ["string", "null"]
+        cover:
+          type: ["string", "null"]
+          description: "A base64 JPEG, PNG or WebP image of at most 1 MB, shown on the user's own plays of this track. A request holds at most 2 MB."
     NowPlayingSubmission:
       type: object
       required: ["artist", "title"]
@@ -1722,9 +1791,12 @@ components:
           type: ["integer", "null"]
         client:
           type: ["string", "null"]
+        cover:
+          type: ["string", "null"]
+          description: "A base64 JPEG, PNG or WebP image of at most 1 MB, shown on the user's own plays of this track. A request holds at most 2 MB. One that cannot be used is ignored."
     BatchResult:
       type: object
-      required: ["accepted", "duplicates", "ignored", "results"]
+      required: ["accepted", "duplicates", "ignored", "results", "covers_refused"]
       properties:
         accepted:
           type: integer
@@ -1737,6 +1809,9 @@ components:
           items:
             type: string
             enum: ["accepted", "duplicate", "too_short", "bad_artist", "bad_track", "too_old", "too_new"]
+        covers_refused:
+          type: integer
+          description: "Covers that were no usable image, or did not fit. Their plays are stored all the same."
     Named:
       type: object
       required: ["id", "name"]
@@ -1755,7 +1830,7 @@ components:
           type: string
     Scrobble:
       type: object
-      required: ["id", "listened_at", "artist", "track", "album", "client", "source"]
+      required: ["id", "listened_at", "artist", "track", "album", "client", "source", "cover"]
       properties:
         id:
           type: integer
@@ -1774,6 +1849,9 @@ components:
         source:
           type: string
           enum: ["native", "listenbrainz", "lastfm"]
+        cover:
+          type: ["string", "null"]
+          description: "Path of the image this user supplied for the track"
     History:
       type: object
       required: ["scrobbles", "next"]
@@ -1787,7 +1865,7 @@ components:
           description: Pass as before for the next page
     NowPlaying:
       type: object
-      required: ["artist", "track", "album", "client", "started_at"]
+      required: ["artist", "track", "album", "client", "started_at", "cover"]
       properties:
         artist:
           "$ref": "#/components/schemas/Named"
@@ -1801,6 +1879,9 @@ components:
           type: ["string", "null"]
         started_at:
           type: integer
+        cover:
+          type: ["string", "null"]
+          description: "Path of the image this user supplied for the track"
     Totals:
       type: object
       required: ["plays", "listening_ms", "unknown_duration_plays"]

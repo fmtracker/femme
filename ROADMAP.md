@@ -61,6 +61,7 @@ Done when: a new user with 20 plays gets recommendations, and private users neve
 
 - [ ] Album and artist images from liebe
 - [x] Cover Art Archive as second source, then a placeholder
+- [x] Covers a user supplies for their own plays
 
 Done when: every known album and artist returns an image, even with all sources offline.
 

@@ -14,6 +14,7 @@ pub const enrich = @import("enrich.zig");
 pub const worker = @import("worker.zig");
 pub const taste = @import("taste.zig");
 pub const art = @import("art.zig");
+pub const covers = @import("covers.zig");
 
 pub const Command = enum { serve, migrate, worker };
 

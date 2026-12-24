@@ -51,6 +51,15 @@ Players: ListenBrainz-compatible ones take the server's base URL and an API toke
 `POST /v1/me/tokens`. Last.fm-compatible ones take `<base>/2.0/`. Every route is in
 `openapi/openapi.yaml`, served at `/openapi.yaml`.
 
+## Your own covers
+
+A player can send an image for music no art source knows. Add `cover`, a base64 JPEG, PNG or WebP
+image, to a play in `POST /v1/scrobbles` or to `PUT /v1/now-playing`. `PUT /v1/me/covers/{track}`
+takes the image itself as the body.
+
+The cover shows on that user's plays of the track, in our API and in `user.getRecentTracks`. Other
+users keep the usual art. An image is at most 1 MB, a request 2 MB and one user's covers 100 MB.
+
 ## Last.fm-compatible reads
 
 Reading is free for everyone and stays free. Apps written for Last.fm can read from `<base>/2.0/`

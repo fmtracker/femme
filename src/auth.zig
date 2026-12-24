@@ -37,7 +37,7 @@ pub const Scopes = struct {
 
 /// What a route asks of its caller.
 pub const Access = enum {
-    /// Submitting plays, now playing and loves.
+    /// Submitting plays, now playing, loves and covers.
     scrobble,
     /// Public data computed for the caller, such as similarity.
     read,
