@@ -11,6 +11,7 @@ const catalog = @import("../catalog.zig");
 const db = @import("../db/db.zig");
 const lastfm = @import("lastfm.zig");
 const scrobbles = @import("../scrobbles.zig");
+const searching = @import("../search.zig");
 const stats = @import("../stats.zig");
 const users = @import("users.zig");
 
@@ -28,6 +29,9 @@ pub const Method = enum {
     @"artist.getinfo",
     @"album.getinfo",
     @"track.getinfo",
+    @"artist.search",
+    @"album.search",
+    @"track.search",
 };
 
 pub fn handle(call: Call, method: Method) !void {
@@ -55,6 +59,9 @@ pub fn handle(call: Call, method: Method) !void {
         .@"artist.getinfo" => return artistInfo(call, conn, caller),
         .@"album.getinfo" => return albumInfo(call, conn, caller),
         .@"track.getinfo" => return trackInfo(call, conn, caller),
+        .@"artist.search" => return search(call, conn, .artist),
+        .@"album.search" => return search(call, conn, .album),
+        .@"track.search" => return search(call, conn, .track),
         else => {},
     }
     const name = try call.param("user") orelse if (caller) |identity| identity.username else return call.fail(.missing_parameter, "user is required");
@@ -70,7 +77,7 @@ pub fn handle(call: Call, method: Method) !void {
         .@"user.gettoptracks" => try topItems(call, conn, user, .track),
         .@"user.gettoptags" => try topTags(call, conn, user),
         .@"user.getlovedtracks" => try lovedTracks(call, conn, user),
-        .@"artist.getinfo", .@"album.getinfo", .@"track.getinfo" => unreachable, // answered above
+        .@"artist.getinfo", .@"album.getinfo", .@"track.getinfo", .@"artist.search", .@"album.search", .@"track.search" => unreachable, // answered above
     }
 }
 
@@ -371,6 +378,49 @@ fn lookup(call: Call, conn: *pg.Conn, comptime kind: Kind) !?i64 {
     }
     try call.fail(.missing_parameter, "The " ++ @tagName(kind) ++ " you supplied could not be found");
     return null;
+}
+
+fn search(call: Call, conn: *pg.Conn, comptime kind: Kind) !void {
+    const arena = call.req.arena;
+    const page = try Page.parse(call, 200);
+    const text = catalog.cleanText(try call.param(@tagName(kind)) orelse "") orelse return call.fail(.missing_parameter, @tagName(kind) ++ " is required");
+    // Clients send an empty artist when they have none.
+    const by = if (kind == .track) catalog.cleanText(try call.param("artist") orelse "") else null;
+    const hits = try searching.search(conn, arena, kind.table(), text, by, page.limit, page.offset());
+
+    const Match = struct { name: []const u8, artist: ?[]const u8, mbid: []const u8, url: []const u8, image: []const Image };
+    const matches = try arena.alloc(Match, hits.len);
+    for (hits, matches) |hit, *match| match.* = .{
+        .name = hit.name,
+        .artist = if (kind == .artist) null else hit.artist,
+        .mbid = if (kind == .album) "" else hit.mbid orelse "",
+        .url = try link(call, @tagName(kind) ++ "s", hit.id),
+        .image = try images(call, if (kind == .album) hit.id else null, hit.artist_id),
+    };
+    const Query = struct { @"#text": []const u8 = "", role: []const u8 = "request", searchTerms: []const u8, startPage: []const u8 };
+    const Results = struct {
+        // XML readers refuse a prefix that is not declared.
+        @"@attr": struct { @"xmlns:opensearch": []const u8 = "http://a9.com/-/spec/opensearch/1.1/" } = .{},
+        @"opensearch:Query": Query,
+        @"opensearch:totalResults": []const u8,
+        @"opensearch:startIndex": []const u8,
+        @"opensearch:itemsPerPage": []const u8,
+        artistmatches: ?struct { artist: []const Match } = null,
+        albummatches: ?struct { album: []const Match } = null,
+        trackmatches: ?struct { track: []const Match } = null,
+    };
+    var results: Results = .{
+        .@"opensearch:Query" = .{ .searchTerms = text, .startPage = try decimal(arena, page.number) },
+        .@"opensearch:totalResults" = try decimal(arena, if (hits.len > 0) hits[0].total else 0),
+        .@"opensearch:startIndex" = try decimal(arena, page.offset()),
+        .@"opensearch:itemsPerPage" = try decimal(arena, page.limit),
+    };
+    switch (kind) {
+        .artist => results.artistmatches = .{ .artist = matches },
+        .album => results.albummatches = .{ .album = matches },
+        .track => results.trackmatches = .{ .track = matches },
+    }
+    try call.ok(.{ .results = results });
 }
 
 const Counts = struct { playcount: []const u8, listeners: []const u8, userplaycount: ?[]const u8 };

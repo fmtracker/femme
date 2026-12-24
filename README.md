@@ -59,6 +59,7 @@ when they let you change the server address:
 - `user.getInfo`, `user.getRecentTracks`, `user.getTopArtists`, `user.getTopAlbums`,
   `user.getTopTracks`, `user.getTopTags` and `user.getLovedTracks`
 - `artist.getInfo`, `album.getInfo` and `track.getInfo`, by name or MusicBrainz ID
+- `artist.search`, `album.search` and `track.search`
 
 Any `api_key` works. An app's `client_id` raises the read limit, and a session key `sk` removes it.
 
@@ -98,6 +99,8 @@ zig fetch --save <url>       # add a dependency; creates build.zig.zon on first 
 
 - `src/root.zig`: the library module. Logic lives here and is tested here.
 - `src/main.zig`: thin entry point.
+- `src/db/migrations/`: applied by `migrate`. Search needs PostgreSQL's `pg_trgm` extension, which
+  `migrate` creates; the database user needs `CREATE` on the database for that.
 - `src/scrobbles.zig`: the only writer of scrobbles; all three protocols go through it.
 - `src/api/`: one file per group of routes.
 - `tests/`: integration tests over a real database and real HTTP.

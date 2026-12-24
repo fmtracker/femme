@@ -705,10 +705,157 @@ paths:
           "$ref": "#/components/responses/BadRequest"
         "404":
           "$ref": "#/components/responses/NotFound"
+  /v1/search:
+    get:
+      operationId: search
+      summary: Find artists, albums and tracks by part of their name
+      description: "The exact name comes first, then names that start with q, then names that contain it, each group by plays."
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["artists", "albums", "tracks"]
+          description: "Default all three"
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "Only albums and tracks of artists whose name contains this"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+          description: "Per kind"
+      responses:
+        "200":
+          description: "Success. An unknown mbid is left out, as are the kinds not asked for."
+          content:
+            application/json:
+              schema: {"type":"object","properties":{"artists":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"albums":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"tracks":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}}}}
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+  /v1/artists:
+    get:
+      operationId: findArtist
+      summary: The same as by id, found by name or MusicBrainz id
+      description: "Needs name or mbid. Capitals and extra spaces do not matter."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: name
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mbid
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "A MusicBrainz artist id, tried before the names"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Artist"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/albums:
+    get:
+      operationId: findAlbum
+      summary: The same as by id, found by name or MusicBrainz id
+      description: "Needs artist and title, or mbid. Capitals and extra spaces do not matter."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: title
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mbid
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "A MusicBrainz release group id, tried before the names"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Album"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/tracks:
+    get:
+      operationId: findTrack
+      summary: The same as by id, found by name or MusicBrainz id
+      description: "Needs artist and title, or mbid. Capitals and extra spaces do not matter."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: title
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mbid
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "A MusicBrainz recording id, tried before the names"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Track"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/artists/{id}":
     get:
       operationId: getArtist
       summary: Artist metadata and totals
+      security:
+        - {}
+        - bearer: []
       parameters:
         - "$ref": "#/components/parameters/Id"
       responses:
@@ -724,6 +871,9 @@ paths:
     get:
       operationId: getAlbum
       summary: Album metadata and totals
+      security:
+        - {}
+        - bearer: []
       parameters:
         - "$ref": "#/components/parameters/Id"
       responses:
@@ -739,6 +889,9 @@ paths:
     get:
       operationId: getTrack
       summary: Track metadata and totals
+      security:
+        - {}
+        - bearer: []
       parameters:
         - "$ref": "#/components/parameters/Id"
       responses:
@@ -934,7 +1087,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: ["auth.getToken", "auth.getSession", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "user.getLovedTracks", "artist.getInfo", "album.getInfo", "track.getInfo"]
+            enum: ["auth.getToken", "auth.getSession", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "user.getLovedTracks", "artist.getInfo", "album.getInfo", "track.getInfo", "artist.search", "album.search", "track.search"]
           description: Not case-sensitive
         - name: api_key
           in: query
@@ -1741,9 +1894,10 @@ components:
           type: string
         votes:
           type: integer
+    You: {"type":["object","null"],"description":"The caller's own history with the item. Null without a token that may read it.","required":["plays","first_at","last_at","loved"],"properties":{"plays":{"type":"integer"},"first_at":{"type":["integer","null"]},"last_at":{"type":["integer","null"]},"loved":{"type":"boolean"}}}
     Artist:
       type: object
-      required: ["id", "name", "mbid", "country", "genres", "plays", "listeners"]
+      required: ["id", "name", "mbid", "country", "genres", "plays", "listeners", "you"]
       properties:
         id:
           type: integer
@@ -1761,9 +1915,11 @@ components:
           type: integer
         listeners:
           type: integer
+        you:
+          "$ref": "#/components/schemas/You"
     Album:
       type: object
-      required: ["id", "title", "artist", "mbid", "release_year", "genres", "plays", "listeners"]
+      required: ["id", "title", "artist", "mbid", "release_year", "genres", "plays", "listeners", "you"]
       properties:
         id:
           type: integer
@@ -1783,9 +1939,11 @@ components:
           type: integer
         listeners:
           type: integer
+        you:
+          "$ref": "#/components/schemas/You"
     Track:
       type: object
-      required: ["id", "title", "artist", "mbid", "duration_ms", "release_year", "genres", "plays", "listeners"]
+      required: ["id", "title", "artist", "mbid", "duration_ms", "release_year", "genres", "plays", "listeners", "you"]
       properties:
         id:
           type: integer
@@ -1807,6 +1965,8 @@ components:
           type: integer
         listeners:
           type: integer
+        you:
+          "$ref": "#/components/schemas/You"
     Neighbour:
       type: object
       required: ["username", "shared_taste", "shared_artists", "shared_genres"]
@@ -1932,7 +2092,7 @@ components:
       properties:
         method:
           type: string
-          enum: ["auth.getToken", "auth.getSession", "auth.getMobileSession", "track.updateNowPlaying", "track.removeNowPlaying", "track.scrobble", "track.love", "track.unlove", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "user.getLovedTracks", "artist.getInfo", "album.getInfo", "track.getInfo"]
+          enum: ["auth.getToken", "auth.getSession", "auth.getMobileSession", "track.updateNowPlaying", "track.removeNowPlaying", "track.scrobble", "track.love", "track.unlove", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "user.getLovedTracks", "artist.getInfo", "album.getInfo", "track.getInfo", "artist.search", "album.search", "track.search"]
           description: Reads take the parameters of GET
         api_key:
           type: string

@@ -1,0 +1,12 @@
+Expect-fail: items are found by name or MusicBrainz id and show the caller's own history
+--- a/src/api/catalog.zig
++++ b/src/api/catalog.zig
+@@ -56,7 +56,7 @@ const You = struct { plays: i64, first_at: ?i64, last_at: ?i64, loved: bool };
+ /// Null unless the caller's token may read their listening.
+ fn personal(context: *RequestContext, conn: *pg.Conn, req: *httpz.Request, comptime kind: Kind, id: i64) !?You {
+     const caller = try context.identify(req, "Bearer") orelse return null;
+-    if (!caller.allows(.read)) return null;
++    if (!caller.allows(.identity)) return null;
+     return db.one(You, conn, req.arena, "select count(*), floor(extract(epoch from min(s.listened_at)))::bigint, floor(extract(epoch from max(s.listened_at)))::bigint," ++
+         " exists(select 1 from loves where user_id = $1 and kind = '" ++ @tagName(kind) ++ "' and item_id = $2) from scrobbles s " ++ switch (kind) {
+         .artists => "join tracks t on t.id = s.track_id where t.artist_id = $2",
