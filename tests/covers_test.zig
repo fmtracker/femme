@@ -118,6 +118,11 @@ test "a user's covers have a total size, and go with the account" {
     // Replacing the big one frees its space.
     try expectEqual(204, (try put(t, "/v1/me/covers/1", user.token, png)).status);
     try expectEqual(204, (try put(t, "/v1/me/covers/2", user.token, png)).status);
+    // New images are counted by the hour; the one already there is not new.
+    _ = try t.pool.exec("update rate_limits set count = 500 where bucket = 'cover:' || $1::bigint", .{user.id});
+    try expectEqual(429, (try put(t, "/v1/me/covers/1", user.token, jpeg)).status);
+    try expectEqual(204, (try put(t, "/v1/me/covers/1", user.token, png)).status);
+    try expectEqual(204, (try put(t, "/v1/me/covers/1", other.token, jpeg)).status);
     _ = try t.pool.exec("delete from users where username = 'vic'", .{});
-    try expectEqual(1, try t.count("select count(*) from covers"));
+    try expectEqual(2, try t.count("select count(*) from covers"));
 }

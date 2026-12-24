@@ -1028,7 +1028,7 @@ paths:
     put:
       operationId: setCover
       summary: Set the image of a track for your own plays
-      description: "Any token that may scrobble. The body is a JPEG, PNG or WebP image of at most 1 MB. One user's covers hold at most 100 MB together."
+      description: "Any token that may scrobble. The body is a JPEG, PNG or WebP image of at most 1 MB. One user's covers hold at most 100 MB together, and 500 images an hour can be new."
       security:
         - bearer: []
       requestBody:
@@ -1048,6 +1048,8 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "404":
           "$ref": "#/components/responses/NotFound"
+        "429":
+          description: Too many new covers this hour
     delete:
       operationId: removeCover
       summary: Go back to the usual art for a track

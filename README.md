@@ -58,7 +58,11 @@ image, to a play in `POST /v1/scrobbles` or to `PUT /v1/now-playing`. `PUT /v1/m
 takes the image itself as the body.
 
 The cover shows on that user's plays of the track, in our API and in `user.getRecentTracks`. Other
-users keep the usual art. An image is at most 1 MB, a request 2 MB and one user's covers 100 MB.
+users keep the usual art.
+
+An image is at most 1 MB, one user's covers 100 MB, and a user can send 500 new images an hour. A
+cover past these limits is refused and its play is stored. A request over 2 MB is refused whole, so
+send plays with covers a few at a time.
 
 ## Last.fm-compatible reads
 

@@ -11,8 +11,10 @@ const Allocator = std.mem.Allocator;
 
 pub const max_image = 1024 * 1024;
 const max_per_user = 100 * 1024 * 1024;
+/// A replaced image keeps its space until the database cleans up, so the total alone does not bound it.
+const max_per_hour = 500;
 
-pub const Outcome = enum { stored, no_track, not_image, too_large, full };
+pub const Outcome = enum { stored, no_track, not_image, too_large, full, too_many };
 
 /// Sets the user's cover for a track. The same image again keeps its address.
 pub fn set(app: *App, arena: Allocator, user_id: i64, track_id: i64, image: []const u8) !Outcome {
@@ -20,8 +22,15 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, track_id: i64, image: []co
     if (art.imageType(image) == null) return .not_image;
     const key = std.fmt.bytesToHex(try auth.newSecret(app.io), .lower);
 
+    // No connection is held while waiting for a slot.
+    try app.cover_slots.wait(app.io);
+    defer app.cover_slots.post(app.io);
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
+    // Players send the same image with every play.
+    const Known = struct { same: bool };
+    if ((try db.one(Known, conn, arena, "select exists(select 1 from covers where user_id = $1 and track_id = $2 and image = $3)", .{ user_id, track_id, image })).?.same) return .stored;
+
     try conn.begin();
     errdefer db.rollback(conn);
     // One writer per user at a time, so two uploads cannot both fit in the last free space.
@@ -31,7 +40,14 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, track_id: i64, image: []co
         \\select exists(select 1 from tracks where id = $2),
         \\  (select coalesce(sum(octet_length(image)), 0)::bigint from covers where user_id = $1 and track_id <> $2)
     , .{ user_id, track_id })).?;
-    const refused: ?Outcome = if (!state.track) .no_track else if (state.used + @as(i64, @intCast(image.len)) > max_per_user) .full else null; // at most 1 MB
+    const refused: ?Outcome = if (!state.track)
+        .no_track
+    else if (state.used + @as(i64, @intCast(image.len)) > max_per_user) // at most 1 MB
+        .full
+    else if (try auth.hit(conn, try std.fmt.allocPrint(arena, "cover:{d}", .{user_id}), 60 * 60) > max_per_hour)
+        .too_many
+    else
+        null;
     if (refused) |outcome| {
         try conn.rollback();
         return outcome;
@@ -39,7 +55,6 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, track_id: i64, image: []co
     _ = try conn.exec(
         \\insert into covers (user_id, track_id, key, image) values ($1, $2, $3, $4)
         \\on conflict (user_id, track_id) do update set key = excluded.key, image = excluded.image
-        \\where covers.image <> excluded.image
     , .{ user_id, track_id, &key, image });
     try conn.commit();
     return .stored;

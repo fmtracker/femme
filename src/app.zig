@@ -25,6 +25,8 @@ pub const App = struct {
     config: Config,
     http_client: std.http.Client,
     password_slots: std.Io.Semaphore = .{ .permits = 4 },
+    /// Cover uploads being stored, so that slow writes leave database connections for everything else.
+    cover_slots: std.Io.Semaphore = .{ .permits = 4 },
     /// Upstream art fetches under way, and how long each may take.
     art_fetches: std.atomic.Value(u32) = .init(0),
     art_timeout: std.Io.Duration = .fromSeconds(5),

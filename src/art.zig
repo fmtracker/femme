@@ -150,6 +150,7 @@ fn setCover(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
         .not_image => try api.fail(res, .invalid_request, "send a JPEG, PNG or WebP image"),
         .too_large => try api.fail(res, .invalid_request, "a cover is at most 1 MB"),
         .full => try api.fail(res, .invalid_request, "your covers use all of their 100 MB, remove some first"),
+        .too_many => try api.fail(res, .rate_limited, "at most 500 new covers an hour, try again later"),
     }
 }
 
