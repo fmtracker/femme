@@ -627,6 +627,84 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/me/loves/{kind}/{id}":
+    parameters:
+      - name: kind
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: ["artists", "albums", "tracks"]
+      - "$ref": "#/components/parameters/Id"
+    put:
+      operationId: love
+      summary: Love an artist, album or track
+      description: "Any token that may scrobble. Repeating it keeps the first date. A love counts as ten plays in shared taste and recommendations."
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: unlove
+      summary: Stop loving an artist, album or track
+      description: "Any token that may scrobble. Fine when it was not loved."
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/loves":
+    get:
+      operationId: listLoves
+      summary: "What a user loves, latest first"
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+        - name: kind
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums", "tracks"]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: string
+          description: The next value of the previous page
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object","required":["items","next"],"properties":{"items":{"type":"array","items":{"type":"object","required":["id","name","artist","loved_at"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"type":["string","null"],"description":"Null for an artist"},"loved_at":{"type":"integer"}}}},"next":{"type":["string","null"],"description":"Pass as before for the next page"}}}
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/artists/{id}":
     get:
       operationId: getArtist
@@ -849,14 +927,14 @@ paths:
     get:
       operationId: lastfmRead
       summary: Last.fm sign-in and read methods
-      description: "Reads are free. They share the read limit of /v1; a session key sk lifts it and an app's client_id as api_key raises it. A private user looks like a missing one unless sk is theirs. Loves, biographies and similar items are not in the answers. In JSON, numbers are strings and lists are always arrays."
+      description: "Reads are free. They share the read limit of /v1; a session key sk lifts it and an app's client_id as api_key raises it. A private user looks like a missing one unless sk is theirs. Biographies and similar items are not in the answers. In JSON, numbers are strings and lists are always arrays."
       parameters:
         - name: method
           in: query
           required: true
           schema:
             type: string
-            enum: ["auth.getToken", "auth.getSession", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "artist.getInfo", "album.getInfo", "track.getInfo"]
+            enum: ["auth.getToken", "auth.getSession", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "user.getLovedTracks", "artist.getInfo", "album.getInfo", "track.getInfo"]
           description: Not case-sensitive
         - name: api_key
           in: query
@@ -886,7 +964,7 @@ paths:
           schema:
             type: integer
             default: 50
-          description: "At most 200 recent tracks, or 1000 of a top list"
+          description: "At most 200 recent tracks, or 1000 of any other list"
         - name: page
           in: query
           required: false
@@ -911,7 +989,7 @@ paths:
           schema:
             type: string
             enum: ["0", "1"]
-          description: "For user.getRecentTracks: 1 gives each artist a name and url"
+          description: "For user.getRecentTracks: 1 gives each artist a name and url, and each track loved"
         - name: period
           in: query
           required: false
@@ -1533,7 +1611,7 @@ components:
         artist:
           "$ref": "#/components/schemas/Named"
         track:
-          "$ref": "#/components/schemas/Titled"
+          {"type":"object","required":["id","title","loved"],"properties":{"id":{"type":"integer"},"title":{"type":"string"},"loved":{"type":"boolean","description":"Whether this user loves the track"}}}
         album:
           oneOf:
             - "$ref": "#/components/schemas/Titled"
@@ -1854,7 +1932,7 @@ components:
       properties:
         method:
           type: string
-          enum: ["auth.getToken", "auth.getSession", "auth.getMobileSession", "track.updateNowPlaying", "track.removeNowPlaying", "track.scrobble", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "artist.getInfo", "album.getInfo", "track.getInfo"]
+          enum: ["auth.getToken", "auth.getSession", "auth.getMobileSession", "track.updateNowPlaying", "track.removeNowPlaying", "track.scrobble", "track.love", "track.unlove", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "user.getLovedTracks", "artist.getInfo", "album.getInfo", "track.getInfo"]
           description: Reads take the parameters of GET
         api_key:
           type: string

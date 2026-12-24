@@ -67,15 +67,17 @@ fn recommendations(context: *RequestContext, req: *httpz.Request, res: *httpz.Re
 
     const Row = struct { id: i64, name: []const u8, artist: ?[]const u8, score: f64, because_genres: [][]const u8 };
     const because = "array(select g.name from unnest(r.genre_ids) with ordinality w(id, n) join genres g on g.id = w.id order by w.n)";
-    // Heard items are filtered again here: plays since the last refresh count.
+    // Heard and loved items are filtered again here: what changed since the last refresh counts.
     const sql: []const u8 = switch (kind) {
         .artists => "select a.id, a.name, null::text, round(r.score::numeric, 4)::float8, " ++ because ++
             " from recommendations r join artists a on a.id = r.item_id where r.user_id = $1 and r.kind = 'artists'" ++
             " and not exists (select 1 from scrobbles s join tracks t on t.id = s.track_id where s.user_id = $1 and t.artist_id = a.id)" ++
+            " and not exists (select 1 from loves l where l.user_id = $1 and l.kind = 'artists' and l.item_id = a.id)" ++
             " order by r.score desc, a.id limit $2",
         .tracks => "select t.id, t.title, a.name, round(r.score::numeric, 4)::float8, " ++ because ++
             " from recommendations r join tracks t on t.id = r.item_id join artists a on a.id = t.artist_id where r.user_id = $1 and r.kind = 'tracks'" ++
             " and not exists (select 1 from scrobbles s where s.user_id = $1 and s.track_id = t.id)" ++
+            " and not exists (select 1 from loves l where l.user_id = $1 and l.kind = 'tracks' and l.item_id = t.id)" ++
             " order by r.score desc, t.id limit $2",
     };
     const rows: []const Row = if (ready) try db.all(Row, conn, req.arena, sql, .{ caller.user_id, limit }) else &.{};

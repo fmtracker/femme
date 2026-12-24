@@ -11,6 +11,7 @@ const lastfm = @import("api/lastfm.zig");
 const stats_api = @import("api/stats.zig");
 const catalog_api = @import("api/catalog.zig");
 const discovery = @import("api/discovery.zig");
+const loves_api = @import("api/loves.zig");
 const art = @import("art.zig");
 const oauth = @import("api/oauth.zig");
 const auth = @import("auth.zig");
@@ -187,6 +188,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     stats_api.routes(router);
     catalog_api.routes(router);
     discovery.routes(router);
+    loves_api.routes(router);
     art.routes(router);
     oauth.routes(router);
 }

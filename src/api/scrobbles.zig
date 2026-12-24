@@ -115,12 +115,12 @@ fn delete(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
     res.status = 204;
 }
 
-/// Where a history page ends: `<listened_at in microseconds>_<id>`.
-const Cursor = struct {
+/// Where a page of history or loves ends: `<time in microseconds>_<id>`.
+pub const Cursor = struct {
     listened_at: i64,
     id: i64,
 
-    fn parse(text: []const u8) !Cursor {
+    pub fn parse(text: []const u8) !Cursor {
         const split = std.mem.findScalar(u8, text, '_') orelse return error.InvalidRequest;
         const listened_at = try std.fmt.parseInt(i64, text[0..split], 10);
         if (@abs(listened_at) > api.max_unix_seconds * std.time.us_per_s) return error.InvalidRequest;
@@ -147,12 +147,14 @@ fn history(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         album: ?[]const u8,
         client: ?[]const u8,
         source: []const u8,
+        loved: bool,
     };
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
     // One extra row tells whether another page exists.
     var rows = try db.all(Row, conn, req.arena,
-        \\select s.id, s.listened_at, a.id, a.name, t.id, t.title, al.id, al.title, s.client, s.source
+        \\select s.id, s.listened_at, a.id, a.name, t.id, t.title, al.id, al.title, s.client, s.source,
+        \\  exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id)
         \\from scrobbles s
         \\join tracks t on t.id = s.track_id
         \\join artists a on a.id = t.artist_id
@@ -175,7 +177,7 @@ fn history(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         id: i64,
         listened_at: i64,
         artist: struct { id: i64, name: []const u8 },
-        track: struct { id: i64, title: []const u8 },
+        track: struct { id: i64, title: []const u8, loved: bool },
         album: ?struct { id: i64, title: []const u8 },
         client: ?[]const u8,
         source: []const u8,
@@ -185,7 +187,7 @@ fn history(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         .id = row.id,
         .listened_at = @divFloor(row.micros, std.time.us_per_s),
         .artist = .{ .id = row.artist_id, .name = row.artist },
-        .track = .{ .id = row.track_id, .title = row.title },
+        .track = .{ .id = row.track_id, .title = row.title, .loved = row.loved },
         .album = if (row.album_id) |id| .{ .id = id, .title = row.album.? } else null,
         .client = row.client,
         .source = row.source,

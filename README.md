@@ -40,7 +40,7 @@ API key. There is no secret, so nothing has to be hidden in a program or typed i
 
 - Web and desktop apps: OAuth 2.0 authorization code with PKCE (S256), starting at `/oauth/authorize`.
 - Bots, TVs and terminal players: the device flow, starting at `/oauth/device_authorization`.
-- Scopes: `scrobble` and `read:private`. No scope reaches account management.
+- Scopes: `scrobble`, which covers loves too, and `read:private`. No scope reaches account management.
 - Tokens come from `/oauth/token` and last until the user or the app revokes them.
 
 The website named by `FEMME_WEB_URL` serves the consent pages `/oauth/authorize` and
@@ -57,7 +57,7 @@ Reading is free for everyone and stays free. Apps written for Last.fm can read f
 when they let you change the server address:
 
 - `user.getInfo`, `user.getRecentTracks`, `user.getTopArtists`, `user.getTopAlbums`,
-  `user.getTopTracks` and `user.getTopTags`
+  `user.getTopTracks`, `user.getTopTags` and `user.getLovedTracks`
 - `artist.getInfo`, `album.getInfo` and `track.getInfo`, by name or MusicBrainz ID
 
 Any `api_key` works. An app's `client_id` raises the read limit, and a session key `sk` removes it.

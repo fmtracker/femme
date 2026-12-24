@@ -3,6 +3,9 @@ const std = @import("std");
 const pg = @import("pg");
 const Submission = @import("scrobbles.zig").Submission;
 
+/// The names are the tables.
+pub const Kind = enum { artists, albums, tracks };
+
 const max_text = 800;
 
 /// The trimmed name, or null unless it is 1 to 800 bytes of UTF-8 without control characters.
@@ -44,6 +47,17 @@ pub fn resolve(conn: *pg.Conn, item: Submission) !Resolved {
         , .{ track_id, item.duration_ms, item.recording_mbid });
     }
     return .{ .track_id = track_id, .album_id = album_id };
+}
+
+/// The item with this MusicBrainz id.
+pub fn findByMbid(conn: *pg.Conn, comptime kind: Kind, mbid: []const u8) !?i64 {
+    return queryId(conn, "select id from " ++ @tagName(kind) ++ " where mbid = $1 order by id limit 1", .{mbid});
+}
+
+/// The item with these names, which passed `cleanText`. An artist has no `title`.
+pub fn findByName(conn: *pg.Conn, comptime kind: Kind, artist: []const u8, title: []const u8) !?i64 {
+    if (kind == .artists) return queryId(conn, "select id from artists where name_key = text_key($1)", .{artist});
+    return queryId(conn, "select x.id from " ++ @tagName(kind) ++ " x join artists a on a.id = x.artist_id where a.name_key = text_key($1) and x.title_key = text_key($2)", .{ artist, title });
 }
 
 fn resolveArtist(conn: *pg.Conn, name: []const u8) !i64 {

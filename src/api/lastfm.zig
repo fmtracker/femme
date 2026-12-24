@@ -11,6 +11,7 @@ const catalog = @import("../catalog.zig");
 const reads = @import("lastfm_reads.zig");
 const oauth = @import("oauth.zig");
 const scrobbles = @import("../scrobbles.zig");
+const loves = @import("../loves.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
 const max_batch = 50;
@@ -169,6 +170,8 @@ const Method = enum {
     @"track.updatenowplaying",
     @"track.removenowplaying",
     @"track.scrobble",
+    @"track.love",
+    @"track.unlove",
 };
 
 fn handle(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
@@ -195,6 +198,8 @@ fn handle(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
         .@"track.updatenowplaying" => try updateNowPlaying(call),
         .@"track.removenowplaying" => try removeNowPlaying(call),
         .@"track.scrobble" => try scrobble(call),
+        .@"track.love" => try love(call, true),
+        .@"track.unlove" => try love(call, false),
     }
 }
 
@@ -385,6 +390,23 @@ fn updateNowPlaying(call: Call) !void {
 fn removeNowPlaying(call: Call) !void {
     const user_id = try sessionUser(call) orelse return;
     try scrobbles.clearNowPlaying(call.context.app, user_id);
+    try call.ok(@as(struct {}, .{}));
+}
+
+fn love(call: Call, loved: bool) !void {
+    const user_id = try sessionUser(call) orelse return;
+    const artist = catalog.cleanText(try call.param("artist") orelse "");
+    const title = catalog.cleanText(try call.param("track") orelse "");
+    if (artist == null or title == null) return call.fail(.missing_parameter, "artist and track are required");
+    const app = call.context.app;
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    // A track can be loved before anyone played it; one nobody knows cannot be loved already.
+    const track_id: ?i64 = if (loved)
+        (try catalog.resolve(conn, .{ .artist = artist.?, .title = title.?, .listened_at = 0 })).track_id
+    else
+        try catalog.findByName(conn, .tracks, artist.?, title.?);
+    if (track_id) |id| _ = try loves.set(conn, user_id, .tracks, id, loved);
     try call.ok(@as(struct {}, .{}));
 }
 
