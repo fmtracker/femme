@@ -5,6 +5,8 @@
 //! replaces. What is stored for the user is always what that pass gives, for old plays and new ones.
 const std = @import("std");
 const pg = @import("pg");
+
+const log = std.log.scoped(.corrections);
 const App = @import("app.zig").App;
 const catalog = @import("catalog.zig");
 const db = @import("db/db.zig");
@@ -39,6 +41,39 @@ pub fn load(conn: *pg.Conn, arena: Allocator, user_id: i64) !State {
 /// against other writes and the taste refresh. False when the rules changed since `load`.
 pub fn lock(conn: *pg.Conn, user_id: i64, state: State) !bool {
     return try conn.exec("update users set taste_dirty = true where id = $1 and corrections_version = $2", .{ user_id, state.version }) == 1;
+}
+
+/// Makes this user's corrections and a write that keeps losing to them take turns. Two numbers, so
+/// it never meets the locks of the worker.
+const turn = "(72180, hashint8($1::bigint))";
+
+/// Runs `attempt`, which gives null when the rules changed under it. New rules then wait for a second
+/// run, or a steady stream of them could hold up a large batch forever.
+pub fn retry(comptime T: type, conn: *pg.Conn, user_id: i64, comptime attempt: anytype, args: anytype) !T {
+    if (try @call(.auto, attempt, args)) |result| return result;
+    _ = try conn.exec("select pg_advisory_lock_shared" ++ turn, .{user_id});
+    // The pool keeps the session open, so the lock must be given back explicitly.
+    defer _ = conn.exec("select pg_advisory_unlock_shared" ++ turn, .{user_id}) catch |err| log.warn("unlock failed: {t}", .{err});
+    return try @call(.auto, attempt, args) orelse error.UserDeleted;
+}
+
+/// The item that `id` stands for under the user's rules, or null when there is none. Rules cannot
+/// change while the caller's transaction has the user's row, which it must take first.
+pub fn current(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, id: i64) !?i64 {
+    const name = switch (kind) {
+        .artists => try db.one(Name, conn, arena, "select name, '' from artists where id = $1", .{id}),
+        inline .albums, .tracks => |known| try db.one(Name, conn, arena, "select a.name, x.title from " ++ @tagName(known) ++ " x join artists a on a.id = x.artist_id where x.id = $1", .{id}),
+    } orelse return null;
+    const rules = try load(conn, arena, user_id);
+    if (!rules.any) return id;
+    const album = kind == .albums;
+    const out = try apply(conn, arena, user_id, rules, .{
+        .artist = name.artist,
+        .title = if (album) "" else name.title,
+        .album = if (album) name.title else null,
+        .listened_at = 0,
+    });
+    return try catalog.resolveItem(conn, kind, if (album) out.album_artist.? else out.artist, if (album) out.album.? else out.title);
 }
 
 /// The play under the names its user wants. An album keeps its artist when only the track changes.
@@ -85,6 +120,8 @@ pub fn add(app: *App, arena: Allocator, user_id: i64, kind: Kind, from: Name, to
 fn store(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, from: Name, to: Name) !Outcome {
     try conn.begin();
     errdefer db.rollback(conn);
+    // Before the user's row, which a write holding its turn still needs.
+    _ = try conn.exec("select pg_advisory_xact_lock" ++ turn, .{user_id});
     _ = try conn.exec("update users set corrections_version = corrections_version + 1 where id = $1", .{user_id});
     const Artists = struct { from: []const u8, to: []const u8, same: bool };
     const artists = if (kind == .artists)
@@ -178,7 +215,8 @@ fn fixPast(conn: *pg.Conn, arena: Allocator, user_id: i64) !void {
 
 fn moveLoves(conn: *pg.Conn, comptime kind: []const u8, args: anytype) !void {
     _ = try conn.exec("with gone as (delete from loves l using " ++ moves ++ " where l.user_id = $1 and l.kind = '" ++ kind ++ "' and l.item_id = m.old returning m.new, l.loved_at)" ++
-        " insert into loves (user_id, kind, item_id, loved_at) select $1, '" ++ kind ++ "', new, min(loved_at) from gone group by new on conflict do nothing", args);
+        " insert into loves (user_id, kind, item_id, loved_at) select $1, '" ++ kind ++ "', new, min(loved_at) from gone group by new" ++
+        " on conflict (user_id, kind, item_id) do update set loved_at = least(loves.loved_at, excluded.loved_at)", args);
 }
 
 fn findMoves(conn: *pg.Conn, arena: Allocator, user_id: i64, sql: []const u8) !Moves {

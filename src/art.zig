@@ -5,6 +5,7 @@ const std = @import("std");
 const httpz = @import("httpz");
 const api = @import("api/common.zig");
 const auth = @import("auth.zig");
+const corrections = @import("corrections.zig");
 const covers = @import("covers.zig");
 const db = @import("db/db.zig");
 const upstream = @import("upstream.zig");
@@ -157,7 +158,10 @@ fn setCover(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
 fn removeCover(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .scrobble) orelse return;
     const track_id = std.fmt.parseInt(i64, req.param("track").?, 10) catch return api.fail(res, .not_found, "no such track");
-    _ = try context.app.pool.exec("delete from covers where user_id = $1 and track_id = $2", .{ caller.user_id, track_id });
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    const current = try corrections.current(conn, req.arena, caller.user_id, .tracks, track_id) orelse track_id;
+    _ = try conn.exec("delete from covers where user_id = $1 and track_id = $2", .{ caller.user_id, current });
     res.status = 204;
 }
 

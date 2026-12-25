@@ -93,7 +93,7 @@ pub fn rejection(app: *App, item: Submission) ?Outcome {
 pub fn submit(app: *App, arena: Allocator, user_id: i64, source: Source, items: []const Submission) ![]Outcome {
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
-    while (true) if (try submitOnce(app, conn, arena, user_id, source, items)) |outcomes| return outcomes;
+    return corrections.retry([]Outcome, conn, user_id, submitOnce, .{ app, conn, arena, user_id, source, items });
 }
 
 /// Null when the user's corrections changed meanwhile and nothing was stored.
@@ -153,7 +153,7 @@ pub const EditOutcome = enum { edited, no_play, bad_name, duplicate };
 pub fn edit(app: *App, arena: Allocator, user_id: i64, id: i64, changes: Changes) !EditOutcome {
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
-    while (true) if (try editOnce(conn, arena, user_id, id, changes)) |outcome| return outcome;
+    return corrections.retry(EditOutcome, conn, user_id, editOnce, .{ conn, arena, user_id, id, changes });
 }
 
 /// Null when the user's corrections changed meanwhile and nothing was stored.
@@ -236,20 +236,22 @@ pub fn setNowPlaying(app: *App, arena: Allocator, user_id: i64, item: Submission
     };
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
-    const lifetime_ms: i32 = @min(cleaned.duration_ms orelse 10 * 60_000, 6 * 3_600_000);
-    // Again when the user's corrections changed meanwhile.
-    var stored: ?i64 = 0;
-    while (stored != 1) {
-        const rules = try corrections.load(conn, arena, user_id);
-        const ids = try catalog.resolve(conn, try corrections.apply(conn, arena, user_id, rules, cleaned));
-        stored = try conn.exec(
-            \\insert into now_playing (user_id, track_id, album_id, client, started_at, expires_at)
-            \\select id, $2, $3, $4, now(), now() + $5::int * interval '1 millisecond'
-            \\from (select id from users where id = $1 and corrections_version = $6 for share) u
-            \\on conflict (user_id) do update set track_id = excluded.track_id, album_id = excluded.album_id,
-            \\  client = excluded.client, started_at = excluded.started_at, expires_at = excluded.expires_at
-        , .{ user_id, ids.track_id, ids.album_id, cleaned.client, lifetime_ms, rules.version });
-    }
+    return corrections.retry(void, conn, user_id, playOnce, .{ conn, arena, user_id, cleaned });
+}
+
+/// Null when the user's corrections changed meanwhile and nothing was stored.
+fn playOnce(conn: *pg.Conn, arena: Allocator, user_id: i64, item: Submission) !?void {
+    const lifetime_ms: i32 = @min(item.duration_ms orelse 10 * 60_000, 6 * 3_600_000);
+    const rules = try corrections.load(conn, arena, user_id);
+    const ids = try catalog.resolve(conn, try corrections.apply(conn, arena, user_id, rules, item));
+    const stored = try conn.exec(
+        \\insert into now_playing (user_id, track_id, album_id, client, started_at, expires_at)
+        \\select id, $2, $3, $4, now(), now() + $5::int * interval '1 millisecond'
+        \\from (select id from users where id = $1 and corrections_version = $6 for share) u
+        \\on conflict (user_id) do update set track_id = excluded.track_id, album_id = excluded.album_id,
+        \\  client = excluded.client, started_at = excluded.started_at, expires_at = excluded.expires_at
+    , .{ user_id, ids.track_id, ids.album_id, item.client, lifetime_ms, rules.version });
+    return if (stored == 1) {} else null;
 }
 
 pub fn clearNowPlaying(app: *App, user_id: i64) !void {

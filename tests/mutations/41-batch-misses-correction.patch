@@ -1,7 +1,7 @@
 Expect-fail: a play sent while a correction is made does not escape it
 --- a/src/corrections.zig
 +++ b/src/corrections.zig
-@@ -38,7 +38,7 @@
+@@ -40,7 +40,7 @@
  /// Takes the user's row for a write to their history, first in its transaction: this orders it
  /// against other writes and the taste refresh. False when the rules changed since `load`.
  pub fn lock(conn: *pg.Conn, user_id: i64, state: State) !bool {
@@ -9,4 +9,4 @@ Expect-fail: a play sent while a correction is made does not escape it
 +    return try conn.exec("update users set taste_dirty = true where id = $1 and corrections_version >= $2", .{ user_id, state.version }) == 1;
  }
  
- /// The play under the names its user wants. An album keeps its artist when only the track changes.
+ /// Makes this user's corrections and a write that keeps losing to them take turns. Two numbers, so

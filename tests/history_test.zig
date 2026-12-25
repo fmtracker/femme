@@ -91,7 +91,7 @@ test "plays are deleted by every filter given, and never by a mistyped one" {
     try play(t, other, plays);
     const many = "?from=0" ++ "&from=0&from=0&from=0&from=0&from=0&from=0&from=0&from=0" ++ "&from=0&from=0&from=0&from=0&from=0&from=0&from=0&from=0" ++
         "&from=0&from=0&from=0&from=0&from=0&from=0&from=0&from=0" ++ "&from=0&from=0&from=0&from=0&from=0&from=0&from=0&from=0&artist=99";
-    for ([_][]const u8{ "", "?", "?artist=1&form=0", "?artist=x", "?artist=", "?ids=1,x", "?source=spotify", "?to=1&to=1800000000", many }) |query| {
+    for ([_][]const u8{ "", "?", "?artist=1&form=0", "?artist=x", "?artist=", "?ids=1,x", "?ids=1_0", "?source=spotify", "?to=1&to=1800000000", many }) |query| {
         const path = try std.mem.concat(t.arena.allocator(), u8, &.{ "/v1/scrobbles", query });
         try expectEqual(400, (try t.json(.DELETE, path, user.token, null)).status);
     }
@@ -304,6 +304,74 @@ test "a play sent while a correction is made does not escape it" {
     try holder.commit();
     try expectEqual(femme.scrobbles.Outcome.accepted, (try sending.await(io))[0]);
     try expectString("New", (try history(t, user))[0].artist.name);
+}
+
+test "loves and covers follow corrections made before them, by name and by an old id" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("sol");
+    const arena = t.arena.allocator();
+    try play(t, user, .{.{ .artist = "Old", .title = "T", .album = "LP", .listened_at = 1_700_000_000 }});
+    try correct(t, user, "artists", .{ .artist = "Old" }, .{ .artist = "New" });
+    const names = "select count(*) from loves l left join tracks t on l.kind = 'tracks' and t.id = l.item_id left join albums al on l.kind = 'albums' and al.id = l.item_id" ++
+        " join artists a on a.id = coalesce(t.artist_id, al.artist_id, l.item_id) where a.name = 'New'";
+
+    const result = try import(t, user,
+        \\{"type":"love","kind":"tracks","artist":"Old","title":"T"}
+        \\{"type":"love","kind":"albums","artist":"Old","title":"LP"}
+        \\{"type":"love","kind":"artists","artist":"Old"}
+    );
+    try expectEqual(3, result.accepted);
+    try expectEqual(3, try t.count(names));
+
+    _ = try t.pool.exec("delete from loves", .{});
+
+    // Id 1 is the old name of each. A client may have kept it.
+    for ([_][]const u8{ "tracks", "albums", "artists" }) |kind| {
+        const path = try std.fmt.allocPrint(arena, "/v1/me/loves/{s}/1", .{kind});
+        try expectEqual(204, (try t.json(.DELETE, path, user.token, null)).status);
+        try expectEqual(0, try t.count("select count(*) from loves"));
+        try expectEqual(204, (try t.json(.PUT, path, user.token, null)).status);
+        try expectEqual(1, try t.count(names));
+        try expectEqual(204, (try t.json(.DELETE, path, user.token, null)).status);
+    }
+    const bearer = [_]std.http.Header{.{ .name = "authorization", .value = try std.fmt.allocPrint(arena, "Bearer {s}", .{user.token}) }};
+    try expectEqual(204, (try t.request(.PUT, "/v1/me/covers/1", &bearer, "\x89PNG\r\n\x1a\n")).status);
+    try expect((try history(t, user))[0].cover != null);
+    try expectEqual(204, (try t.request(.DELETE, "/v1/me/covers/1", &bearer, null)).status);
+    try expect((try history(t, user))[0].cover == null);
+}
+
+test "a batch gets its turn while corrections keep coming" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("tao");
+    const Correcting = struct {
+        done: std.atomic.Value(bool) = .init(false),
+        made: std.atomic.Value(u32) = .init(0),
+
+        fn run(self: *@This(), app: *femme.app.App, user_id: i64) !void {
+            var arena: std.heap.ArenaAllocator = .init(allocator);
+            defer arena.deinit();
+            while (!self.done.load(.monotonic) and self.made.load(.monotonic) < 2000) {
+                _ = arena.reset(.retain_capacity);
+                _ = try femme.corrections.add(app, arena.allocator(), user_id, .artists, .{ .artist = "Old" }, .{ .artist = "New" });
+                _ = self.made.fetchAdd(1, .monotonic);
+            }
+        }
+    };
+    const items = try t.arena.allocator().alloc(femme.scrobbles.Submission, 500);
+    for (items, 0..) |*item, i| item.* = .{ .artist = "Old", .title = "T", .listened_at = 1_700_000_000 + @as(i64, @intCast(i)) };
+    var correcting: Correcting = .{};
+    var corrector = try std.testing.io.concurrent(Correcting.run, .{ &correcting, &t.app, user.id });
+    while (correcting.made.load(.monotonic) == 0) try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    const outcomes = femme.scrobbles.submit(&t.app, t.arena.allocator(), user.id, .native, items);
+    const made = correcting.made.load(.monotonic);
+    correcting.done.store(true, .monotonic);
+    try corrector.await(std.testing.io);
+    for (try outcomes) |outcome| try expectEqual(femme.scrobbles.Outcome.accepted, outcome);
+    try expect(made < 2000);
+    try expectEqual(500, try t.count("select count(*) from scrobbles s join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id where a.name = 'New'"));
 }
 
 test "an export brings everything to another account" {

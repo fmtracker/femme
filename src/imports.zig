@@ -322,7 +322,7 @@ fn storeEntries(app: *App, arena: Allocator, user_id: i64, data: []const u8) !Co
     for (entries) |entry| {
         const stored = switch (entry) {
             .play => continue,
-            .love => |love| try storeLove(app, user_id, love.kind, love.name, love.loved_at),
+            .love => |love| try storeLove(app, arena, user_id, love.kind, love.name, love.loved_at),
             .correction => |c| stored: {
                 const from = c.from.clean(c.kind) orelse break :stored false;
                 const to = c.to.clean(c.kind) orelse break :stored false;
@@ -335,13 +335,13 @@ fn storeEntries(app: *App, arena: Allocator, user_id: i64, data: []const u8) !Co
     return counts;
 }
 
-fn storeLove(app: *App, user_id: i64, kind: catalog.Kind, raw: corrections.Name, loved_at: ?i64) !bool {
+fn storeLove(app: *App, arena: Allocator, user_id: i64, kind: catalog.Kind, raw: corrections.Name, loved_at: ?i64) !bool {
     const name = raw.clean(kind) orelse return false;
     const now = std.Io.Clock.real.now(app.io).toSeconds();
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
     const id = try catalog.resolveItem(conn, kind, name.artist, name.title);
-    return loves.set(conn, user_id, kind, id, true, if (loved_at) |at| if (at > 0 and at <= now) at else null else null);
+    return loves.set(conn, arena, user_id, kind, id, true, if (loved_at) |at| if (at > 0 and at <= now) at else null else null);
 }
 
 test "a value of the wrong type is skipped, not built" {

@@ -29,7 +29,7 @@ fn set(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, love
     const id = std.fmt.parseInt(i64, req.param("id").?, 10) catch return api.fail(res, .not_found, "no such item");
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
-    if (!try loves.set(conn, caller.user_id, kind, id, loved, null)) return api.fail(res, .not_found, "no such item");
+    if (!try loves.set(conn, req.arena, caller.user_id, kind, id, loved, null)) return api.fail(res, .not_found, "no such item");
     res.status = 204;
 }
 

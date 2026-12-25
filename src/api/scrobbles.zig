@@ -143,6 +143,8 @@ fn deleteMany(context: *RequestContext, req: *httpz.Request, res: *httpz.Respons
 }
 
 fn setFilter(filter: *scrobbles.Filter, arena: std.mem.Allocator, name: std.meta.FieldEnum(scrobbles.Filter), value: []const u8) !void {
+    // `parseInt` would read 2_26 as 226.
+    if (std.mem.findScalar(u8, value, '_') != null) return error.InvalidRequest;
     switch (name) {
         .ids => {
             var ids: std.ArrayList(i64) = .empty;

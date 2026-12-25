@@ -409,7 +409,7 @@ fn love(call: Call, loved: bool) !void {
         try catalog.resolveItem(conn, .tracks, item.artist, item.title)
     else
         try catalog.findByName(conn, .tracks, item.artist, item.title);
-    if (track_id) |id| _ = try loves.set(conn, user_id, .tracks, id, loved, null);
+    if (track_id) |id| _ = try loves.set(conn, call.req.arena, user_id, .tracks, id, loved, null);
     try call.ok(@as(struct {}, .{}));
 }
 
