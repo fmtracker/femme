@@ -517,7 +517,8 @@ fn revoke(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
     if (auth.parseSecret(text)) |secret| {
         _ = try context.app.pool.exec("delete from tokens where token_hash = $1 and kind = 'app'", .{&auth.tokenHash(secret)});
     }
-    try res.json(.{}, .{});
+    // `.{}` is a tuple, which JSON writes as [].
+    try res.json(struct {}{}, .{});
 }
 
 // Users.

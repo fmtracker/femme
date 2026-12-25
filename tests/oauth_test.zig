@@ -229,6 +229,8 @@ test "revoking ends access at once, by the user, the app or its deletion" {
     try expectString("{\"tokens\":[]}", (try t.json(.GET, "/v1/me/tokens", user.token, null)).body);
 
     try expectEqual(200, (try form(t, "/oauth/revoke", "token={s}", .{first})).status);
+    // A token that is already gone gets the same answer.
+    try expectString("{}", (try form(t, "/oauth/revoke", "token={s}", .{first})).body);
     try expectEqual(401, try status(t, .GET, "/v1/me", first));
     try expectEqual(200, try status(t, .GET, "/v1/me", second));
 
