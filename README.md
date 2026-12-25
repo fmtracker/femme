@@ -17,6 +17,18 @@ femme serve      # HTTP on 127.0.0.1:5882, TLS belongs to a reverse proxy
 femme worker     # MusicBrainz metadata, taste and recommendations
 ```
 
+Or build an image, which holds only the program and the certificates for HTTPS:
+
+```sh
+docker build -t femme .
+docker run --rm --env-file .env femme migrate
+docker run -d --restart unless-stopped --env-file .env -p 127.0.0.1:5882:5882 femme
+docker run -d --restart unless-stopped --env-file .env femme worker
+```
+
+`.env` holds the variables below as `NAME=value`, without quotes. Inside a container, `127.0.0.1` is the
+container itself, so `FEMME_DATABASE_URL` needs an address that reaches PostgreSQL from there.
+
 Rate limits count by client address. Behind a reverse proxy without `FEMME_TRUST_PROXY=1`, every
 visitor has the proxy's address and shares one limit. A bot or server-rendered website calls from
 one address, so all its users share one limit. More keys from one address do not raise it.
