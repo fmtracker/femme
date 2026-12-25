@@ -34,6 +34,7 @@ pub fn get(io: std.Io, http: *std.http.Client, arena: Allocator, url: []const u8
 
 fn fetch(http: *std.http.Client, arena: Allocator, url: []const u8, max_body: usize) Error!Response {
     const uri = std.Uri.parse(url) catch return error.BadResponse;
+    try keepTime(http);
     var request = http.request(.GET, uri, .{
         .headers = .{ .user_agent = .{ .override = user_agent }, .accept_encoding = .omit },
     }) catch |err| return transport(err);
@@ -55,6 +56,16 @@ fn fetch(http: *std.http.Client, arena: Allocator, url: []const u8, max_body: us
         error.ReadFailed => return error.Unavailable,
     };
     return .{ .content_type = content_type, .body = body };
+}
+
+/// The client reads the clock only once, and would refuse every certificate issued after that.
+fn keepTime(http: *std.http.Client) std.Io.Cancelable!void {
+    try http.ca_bundle_lock.lock(http.io);
+    defer http.ca_bundle_lock.unlock(http.io);
+    const known = http.now orelse return;
+    const now: std.Io.Timestamp = .now(http.io, .real);
+    // Rarely, because connections being opened read it without the lock.
+    if (known.durationTo(now).toMilliseconds() > std.time.ms_per_hour) http.now = now;
 }
 
 fn transport(err: anyerror) Error {

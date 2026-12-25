@@ -330,3 +330,18 @@ test "an interrupted genre import resumes where it stopped" {
     try expectEqual(1, try t.count("select count(*) from sync_state"));
     try expectEqual(1, try upstream.count("offset=0&"));
 }
+
+test "a certificate renewed while the server runs is accepted" {
+    const upstream = try Fake.start(allocator, &.{.{ .match = "/" }});
+    defer upstream.deinit();
+    var http: std.http.Client = .{ .io = io, .allocator = allocator };
+    defer http.deinit();
+    // The time the client compares certificates with, as it was at the first call two hours ago.
+    const start: std.Io.Timestamp = .now(io, .real);
+    http.now = start.subDuration(.fromSeconds(2 * 60 * 60));
+    var client: femme.musicbrainz.Client = .{ .io = io, .http = &http, .mirror_url = null, .public_url = upstream.url, .min_interval = .zero };
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    _ = try client.get(arena.allocator(), "/");
+    try expect(http.now.?.nanoseconds >= start.nanoseconds);
+}
