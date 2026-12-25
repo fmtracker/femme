@@ -1,0 +1,12 @@
+Expect-fail: files of the export tools for Last.fm are read, and loved tracks never become plays
+--- a/src/imports.zig
++++ b/src/imports.zig
+@@ -288,7 +288,7 @@
+         }
+     }
+     // Loved tracks come in the same columns, but never with an album. Taken as plays they would be made up.
+-    if (dated_rows and !any_album) return error.NotAnImport;
++    if (dated_rows and any_album and false) return error.NotAnImport;
+ }
+ 
+ /// Unix seconds of `09 Jun 2008, 17:16`.

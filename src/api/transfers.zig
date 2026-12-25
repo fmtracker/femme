@@ -159,7 +159,7 @@ fn startImport(context: *RequestContext, req: *httpz.Request, res: *httpz.Respon
         else => return api.fail(res, .invalid_request, "the upload was cut off or too slow"),
     };
     switch (try imports.queue(app, req.arena, caller.user_id, file)) {
-        .not_an_import => return api.fail(res, .invalid_request, "nothing to import: expected a femme or ListenBrainz export, or Spotify's extended streaming history"),
+        .not_an_import => return api.fail(res, .invalid_request, "nothing to import: expected an export from femme, ListenBrainz or Last.fm, or Spotify's extended streaming history. Loved tracks from Last.fm must be JSON"),
         .too_many => return api.fail(res, .rate_limited, "5 imports are waiting already, try again when one is done"),
         .queued => |id| {
             res.status = 202;

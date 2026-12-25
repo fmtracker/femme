@@ -75,6 +75,7 @@ plays, loves, corrections and covers. `POST /v1/me/imports` takes a file of at m
 | femme | The export |
 | ListenBrainz | The files in `listens/` of the ZIP archive, joined: `cat listens/*/*.jsonl > history.jsonl` |
 | Spotify | Each `Streaming_History_Audio_*.json` of the extended streaming history |
+| Last.fm | The CSV file of an export tool, see below |
 | Anything else | One JSON object per line with `artist`, `title` and `listened_at` in Unix seconds, and optionally `album`, `album_artist`, `duration_ms` and `played_ms` |
 
 ```sh
@@ -82,10 +83,23 @@ split -C 30M history.jsonl part-      # a larger file with one object per line
 curl -H "Authorization: Bearer $TOKEN" --data-binary @part-aa <base>/v1/me/imports
 ```
 
+Last.fm has no export button. Its help page lists free tools, run by other people, that save your
+history as a file. We read what these write:
+
+- [lastfm.ghan.nl/export](https://lastfm.ghan.nl/export/) and
+  [mainstream.ghan.nl](https://mainstream.ghan.nl/export.html), which keep the exact time. Pick
+  **Scrobbles** and **CSV**. For loved tracks pick **JSON**, because their CSV looks like plays and is
+  refused.
+- [lastfm-to-csv](https://benjaminbenben.com/lastfm-to-csv/), which keeps only the minute.
+
+Use the file of one tool, not of both. A large CSV file can be split like the one above. femme never
+reads your history from Last.fm itself: the terms of its API do not allow keeping a copy.
+
 The answer has an `id`. `GET /v1/me/imports/{id}` shows how far the worker is, so `femme worker` must
-run. Sending a file again adds nothing. A play from ListenBrainz or Spotify within 30 seconds of another
-play of the same track counts as the same play. From Spotify, plays under 30 seconds, podcasts and
-private sessions are left out. Covers in an export count against the limits under "Your own covers".
+run. Sending a file again adds nothing. A play from another service within 30 seconds of another play of
+the same track counts as the same play, or within a minute when only the minute is known. From Spotify,
+plays under 30 seconds, podcasts and private sessions are left out. Covers in an export count against
+the limits under "Your own covers".
 
 Three ways to fix history, all with a session token:
 

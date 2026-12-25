@@ -1,12 +1,12 @@
 Expect-fail: ListenBrainz and Spotify files are read, without counting a play twice
 --- a/src/imports.zig
 +++ b/src/imports.zig
-@@ -23,7 +23,7 @@
+@@ -25,7 +25,7 @@
  
  /// Two services rarely agree on the second a play started. The same track cannot count twice within
  /// 30 seconds, so a play this close to another of the same track is the same one.
 -const slack = 29;
 +const slack = 0;
  
- const Entry = union(enum) {
-     play: scrobbles.Submission,
+ /// Last.fm gives plays without a known date this time, each repeat of a track one second later.
+ /// They are different plays, so no slack for that day.

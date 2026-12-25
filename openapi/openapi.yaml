@@ -802,7 +802,7 @@ paths:
     post:
       operationId: startImport
       summary: "Import listening history from a file"
-      description: "Needs a session token. Takes a file of at most 32 MB, sent with a Content-Length: a femme export, the lines of a ListenBrainz export, Spotify's extended streaming history, or one JSON object per line with artist, title and listened_at. The worker stores it in the background. Sending a file again adds nothing. At most 5 imports wait at a time."
+      description: "Needs a session token. Takes a file of at most 32 MB, sent with a Content-Length: a femme export, the lines of a ListenBrainz export, Spotify's extended streaming history, a CSV or JSON file from an export tool for Last.fm, or one JSON object per line with artist, title and listened_at. The worker stores it in the background. Sending a file again adds nothing. At most 5 imports wait at a time."
       security:
         - bearer: []
       requestBody:
