@@ -20,14 +20,12 @@ COPY src src
 # musl makes a static program, which needs no other files. The baseline CPU lets it run on any server.
 RUN /zig/zig build -Doptimize=ReleaseSafe -Dtarget="$(uname -m)-linux-musl" -Dcpu=baseline
 
-FROM scratch
-# For HTTPS to MusicBrainz and the Cover Art Archive.
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+FROM alpine:3
 COPY --from=build /femme/zig-out/bin/femme /femme
 USER 65534:65534
 ENV FEMME_LISTEN=0.0.0.0:5882
 EXPOSE 5882
 # femme has no handler for SIGTERM, and Linux ignores that signal for the first process of a container.
 STOPSIGNAL SIGKILL
-ENTRYPOINT ["/femme"]
-CMD ["serve"]
+# FEMME_COMMAND picks the part to run where a host cannot pass arguments. An argument wins over it.
+ENTRYPOINT ["/bin/sh", "-c", "exec /femme \"${1:-${FEMME_COMMAND:-serve}}\"", "femme"]
