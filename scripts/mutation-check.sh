@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Applies each deliberate bug in tests/mutations to a copy of HEAD and requires the
-# named test to fail. Line 1 of a patch is "Expect-fail: <test name>".
+# named test to fail. Line 1 of a patch is "Expect-fail: <test name>". Only that test runs.
 # Arguments select patches; the default is all of them.
 set -euo pipefail
 
@@ -31,10 +31,11 @@ for patch in "${patches[@]}"; do
   if ! git -C "$tmp/wt" apply "$root/$patch"; then
     echo "FAIL $patch: does not apply"
     bad=1
-  elif (cd "$tmp/wt" && scripts/with-postgres.sh zig build test --cache-dir "$tmp/cache" --summary all) >"$tmp/log" 2>&1; then
-    echo "FAIL $patch: the suite passed"
+  elif (cd "$tmp/wt" && scripts/with-postgres.sh zig build test --cache-dir "$tmp/cache" --summary all "-Dtest-filter=$expect") >"$tmp/log" 2>&1; then
+    echo "FAIL $patch: '$expect' passed, or no test has this name"
     bad=1
-  elif ! grep -F -- "$expect" "$tmp/log" | grep -Eq 'error:|panic|leaked|logged'; then
+  # A command line that failed to compile names the test too, but did not run it.
+  elif ! grep -F -- "$expect" "$tmp/log" | grep -v -- '-filter' | grep -Eq 'error:|panic|leaked|logged'; then
     echo "FAIL $patch: '$expect' did not fail"
     tail -n 40 "$tmp/log"
     bad=1
