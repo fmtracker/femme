@@ -154,18 +154,24 @@ pub fn login(app: *App, arena: Allocator, username: []const u8, password: []cons
 
 /// Adds one to the bucket, starting over once its window has passed, and returns the count.
 pub fn hit(conn: *pg.Conn, bucket: []const u8, window_seconds: i32) !i32 {
+    return (try hitWindow(conn, bucket, window_seconds)).count;
+}
+
+/// The same, with the whole seconds until the bucket starts over.
+pub fn hitWindow(conn: *pg.Conn, bucket: []const u8, window_seconds: i32) !struct { count: i32, reset_in: i32 } {
     var row = (try conn.row(
         \\insert into rate_limits as r (bucket, window_start, count) values ($1, now(), 1)
         \\on conflict (bucket) do update set
         \\  window_start = case when r.window_start < now() - make_interval(secs => $2::int) then now() else r.window_start end,
         \\  count = case when r.window_start < now() - make_interval(secs => $2::int) then 1 else r.count + 1 end
-        \\returning count
+        \\returning count, greatest(1, ceil($2::int - extract(epoch from now() - window_start)))::int
     , .{ bucket, window_seconds })).?;
     const count = try row.get(i32, 0);
+    const reset_in = try row.get(i32, 1);
     try row.deinit();
     // A new bucket is when the table grows, so that is when old ones go.
     if (count == 1) _ = try conn.exec("delete from rate_limits where window_start < now() - interval '1 day'", .{});
-    return count;
+    return .{ .count = count, .reset_in = reset_in };
 }
 
 /// Sessions expire after 30 days; other tokens last until revoked.

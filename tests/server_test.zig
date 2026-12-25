@@ -99,6 +99,64 @@ test "CORS headers appear only for the configured origin" {
     try std.testing.expectEqual(null, other.header("access-control-allow-origin"));
 }
 
+test "counted reads say what is left of the limit" {
+    const t = try TestApp.start(allocator, .{ .anon_rate = 2, .cors_origin = "*" });
+    defer t.deinit();
+    const user = try t.user("gil");
+
+    for ([_][]const u8{ "/v1/users/gil", "/2.0/?method=user.getinfo&user=gil&api_key=x&format=json", "/v1/users/gil" }, [_][]const u8{ "1", "0", "0" }, 0..) |path, left, i| {
+        const read = try t.request(.GET, path, &.{}, null);
+        try std.testing.expectEqual(@as(u16, if (i == 2) 429 else 200), read.status);
+        try std.testing.expectEqualStrings("2", read.header("x-ratelimit-limit").?);
+        try std.testing.expectEqualStrings(left, read.header("x-ratelimit-remaining").?);
+        const seconds = try std.fmt.parseInt(u8, read.header("x-ratelimit-reset-in").?, 10);
+        try std.testing.expect(seconds > 50 and seconds <= 60);
+        try std.testing.expectEqual(i == 2, read.header("retry-after") != null);
+        try std.testing.expect(std.mem.find(u8, read.header("access-control-expose-headers").?, "X-RateLimit-Remaining") != null);
+    }
+    // The wait is what is left of the minute, not always a whole one.
+    _ = try t.pool.exec("update rate_limits set window_start = now() - interval '40 seconds'", .{});
+    const late = try t.request(.GET, "/v1/users/gil", &.{}, null);
+    const wait = try std.fmt.parseInt(u8, late.header("retry-after").?, 10);
+    try std.testing.expect(wait > 10 and wait <= 20);
+
+    const own = try t.json(.GET, "/v1/users/gil", user.token, null);
+    try std.testing.expectEqual(200, own.status);
+    try std.testing.expectEqual(null, own.header("x-ratelimit-limit"));
+}
+
+test "a read that did not change is answered without its body" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("hal");
+    for ([_][]const u8{ "/v1/users/hal", "/2.0/?method=user.getrecenttracks&user=hal&api_key=x&format=json", "/2.0/?method=user.getrecenttracks&user=hal&api_key=x" }) |path| {
+        _ = try t.pool.exec("delete from now_playing", .{});
+        const first = try t.request(.GET, path, &.{}, null);
+        try std.testing.expectEqual(200, first.status);
+        try std.testing.expectEqualStrings("private, no-cache", first.header("cache-control").?);
+        const tag = first.header("etag").?;
+        const listed = try std.fmt.allocPrint(t.arena.allocator(), "\"other\", {s}", .{tag});
+        for ([_][]const u8{ tag, tag[2..], listed, "*" }) |known| {
+            const again = try t.request(.GET, path, &.{.{ .name = "if-none-match", .value = known }}, null);
+            try std.testing.expectEqual(304, again.status);
+            try std.testing.expectEqualStrings(tag, again.header("etag").?);
+            // It would have to be the length of the body that was left out.
+            try std.testing.expectEqual(null, again.header("content-length"));
+        }
+        try std.testing.expectEqual(204, (try t.json(.PUT, "/v1/now-playing", user.token, .{ .artist = "A", .title = "B" })).status);
+        const changed = try t.request(.GET, path, &.{.{ .name = "if-none-match", .value = tag }}, null);
+        try std.testing.expectEqual(200, changed.status);
+        try std.testing.expect(changed.body.len > 0);
+    }
+
+    // An error and a token are nothing to keep.
+    for ([_][]const u8{ "/v1/users/nobody", "/2.0/?method=auth.gettoken&api_key=x&format=json" }) |path| {
+        const other = try t.request(.GET, path, &.{.{ .name = "if-none-match", .value = "*" }}, null);
+        try std.testing.expect(other.status != 304);
+        try std.testing.expectEqual(null, other.header("etag"));
+    }
+}
+
 test "the served OpenAPI document covers every route" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();

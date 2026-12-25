@@ -52,6 +52,23 @@ Players: ListenBrainz-compatible ones take the server's base URL and an API toke
 `POST /v1/me/tokens`. Last.fm-compatible ones take `<base>/2.0/`. Every route is in
 `openapi/openapi.yaml`, served at `/openapi.yaml`.
 
+## Reading often
+
+Reads without a token are counted per address and minute. Each one says where you stand:
+
+| Header | Meaning |
+|---|---|
+| `X-RateLimit-Limit` | reads allowed per minute |
+| `X-RateLimit-Remaining` | reads left in this minute |
+| `X-RateLimit-Reset-In` | seconds until the count starts over |
+| `Retry-After` | on a refused read, seconds to wait |
+
+Reads with a user's token have no limit and no such headers. Cover art is not counted.
+
+A read of `/v1` or `/2.0/` also has an `ETag`. Send its value back as `If-None-Match`, and the answer is
+an empty `304` while nothing has changed. That saves the download, but it still counts as a read.
+Browsers do this by themselves.
+
 ## Live now playing
 
 `GET /v1/users/{username}/now-playing` is a stream of server-sent events, so a widget needs no polling:

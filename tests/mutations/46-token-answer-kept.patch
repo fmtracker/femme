@@ -1,0 +1,12 @@
+Expect-fail: a read that did not change is answered without its body
+--- a/src/app.zig
++++ b/src/app.zig
+@@ -61,7 +61,7 @@
+             if (!try context.admitRead(req, res)) return;
+         }
+         try action(&context, req, res);
+-        if (context.is_read and req.method == .GET) try answerUnchanged(req, res);
++        if (req.method == .GET) try answerUnchanged(req, res);
+     }
+ 
+     /// Names the body with a hash, and leaves it out when the client already has that one.

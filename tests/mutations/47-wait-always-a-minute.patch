@@ -1,0 +1,12 @@
+Expect-fail: counted reads say what is left of the limit
+--- a/src/auth.zig
++++ b/src/auth.zig
+@@ -164,7 +164,7 @@
+         \\on conflict (bucket) do update set
+         \\  window_start = case when r.window_start < now() - make_interval(secs => $2::int) then now() else r.window_start end,
+         \\  count = case when r.window_start < now() - make_interval(secs => $2::int) then 1 else r.count + 1 end
+-        \\returning count, greatest(1, ceil($2::int - extract(epoch from now() - window_start)))::int
++        \\returning count, greatest(1, $2::int)::int
+     , .{ bucket, window_seconds })).?;
+     const count = try row.get(i32, 0);
+     const reset_in = try row.get(i32, 1);
