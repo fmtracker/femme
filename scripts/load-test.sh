@@ -13,11 +13,11 @@ seconds=${LOAD_SECONDS:-60}
 
 zig build -Doptimize=ReleaseSafe --prefix zig-out/load
 femme=zig-out/load/bin/femme
-export DATABASE_URL=$TEST_DATABASE_URL FEMME_LISTEN=127.0.0.1:${BENCH_PORT:-5884}
+export FEMME_DATABASE_URL=$TEST_DATABASE_URL FEMME_LISTEN=127.0.0.1:${BENCH_PORT:-5884}
 "$femme" migrate
 
 # Client i signs in with the token md5(i).
-psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 <<SQL
+psql "$TEST_DATABASE_URL" -q -v ON_ERROR_STOP=1 <<SQL
 insert into users (username, username_key, password_hash)
 select 'load' || i, 'load' || i, 'unused' from generate_series(1, $clients) i;
 insert into tokens (user_id, kind, token_hash)
@@ -56,7 +56,7 @@ wait "${pids[@]}"
 total=$(cat "$tmp"/client* | wc -l)
 failed=$(cat "$tmp"/client* | grep -vc ' 200$' || true)
 accepted=$(cat "$tmp"/client* | grep -c '"accepted":1,.* 200$' || true)
-rows=$(psql "$DATABASE_URL" -tAc 'select count(*) from scrobbles')
+rows=$(psql "$TEST_DATABASE_URL" -tAc 'select count(*) from scrobbles')
 echo "requests $total, not 200: $failed, accepted $accepted, rows $rows"
 if [ "$failed" -ne 0 ] || [ "$accepted" -ne "$rows" ] || [ "$rows" -eq 0 ]; then
   cat "$tmp"/client* | grep -v ' 200$' | sort | uniq -c | head

@@ -19,11 +19,12 @@ pub const Config = struct {
     anon_rate: u32 = 120,
     key_rate: u32 = 600,
 
-    pub const Error = error{ MissingDatabaseUrl, InvalidValue };
+    pub const Error = error{ MissingFemmeDatabaseUrl, InvalidValue };
 
     /// The returned slices borrow from `map`. An empty variable counts as unset.
     pub fn fromEnv(map: *const Environ.Map) Error!Config {
-        var config: Config = .{ .database_url = get(map, "DATABASE_URL") orelse return error.MissingDatabaseUrl };
+        // Not DATABASE_URL: a shell often has that set for another project, and migrate would change its database.
+        var config: Config = .{ .database_url = get(map, "FEMME_DATABASE_URL") orelse return error.MissingFemmeDatabaseUrl };
         if (get(map, "FEMME_LISTEN")) |v| config.listen = std.Io.net.IpAddress.parseLiteral(v) catch return error.InvalidValue;
         if (get(map, "FEMME_DB_POOL")) |v| {
             config.db_pool = std.fmt.parseInt(u16, v, 10) catch return error.InvalidValue;
@@ -51,13 +52,15 @@ pub const Config = struct {
     }
 };
 
-test "only DATABASE_URL is required and the rest has defaults" {
+test "only FEMME_DATABASE_URL is required and the rest has defaults" {
     var map = Environ.Map.init(std.testing.allocator);
     defer map.deinit();
-    try std.testing.expectError(error.MissingDatabaseUrl, Config.fromEnv(&map));
+    try map.put("DATABASE_URL", "postgresql://other@127.0.0.1:5432/other");
+    try std.testing.expectError(error.MissingFemmeDatabaseUrl, Config.fromEnv(&map));
 
-    try map.put("DATABASE_URL", "postgresql://femme@127.0.0.1:5432/femme");
+    try map.put("FEMME_DATABASE_URL", "postgresql://femme@127.0.0.1:5432/femme");
     const config = try Config.fromEnv(&map);
+    try std.testing.expectEqualStrings("postgresql://femme@127.0.0.1:5432/femme", config.database_url);
     try std.testing.expectEqual(5882, config.listen.ip4.port);
     try std.testing.expectEqual([4]u8{ 127, 0, 0, 1 }, config.listen.ip4.bytes);
     try std.testing.expectEqual(16, config.db_pool);
@@ -72,7 +75,7 @@ test "only DATABASE_URL is required and the rest has defaults" {
 test "variables override the defaults and bad values are rejected" {
     var map = Environ.Map.init(std.testing.allocator);
     defer map.deinit();
-    try map.put("DATABASE_URL", "postgresql://x");
+    try map.put("FEMME_DATABASE_URL", "postgresql://x");
     try map.put("FEMME_LISTEN", "0.0.0.0:80");
     try map.put("FEMME_TRUST_PROXY", "1");
     const config = try Config.fromEnv(&map);
