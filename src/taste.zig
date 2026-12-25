@@ -104,6 +104,8 @@ pub fn refreshDue(app: *App, arena: Allocator) !bool {
         , .{}) orelse return false;
     };
     refresh(app, arena, due.id) catch |err| {
+        // First: a failure below would take its place, and the worker would never stop.
+        if (err == error.Canceled) return err;
         // Back to the end of the line, so one failing user cannot hold up the rest.
         _ = try app.pool.exec("update users set taste_refreshed_at = now() where id = $1", .{due.id});
         return err;
