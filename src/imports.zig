@@ -1,4 +1,5 @@
-//! Importing listening history from a file: our own export, ListenBrainz's or Spotify's.
+//! Importing listening history from a file: our own export, ListenBrainz's, Spotify's, or what the
+//! export tools for Last.fm write.
 //!
 //! An upload is read at once and stored as parts in one shape. The worker takes the parts one by
 //! one, so a large file neither holds a request open nor starts over after a restart.
@@ -18,11 +19,17 @@ pub const max_file = 32 * 1024 * 1024;
 /// Unfinished imports one user may have.
 pub const max_waiting = 5;
 const part_entries = 500;
+/// Per file. Millions of rows of a few bytes would fill the memory.
+const max_entries = 500_000;
 const max_attempts = 5;
 
 /// Two services rarely agree on the second a play started. The same track cannot count twice within
 /// 30 seconds, so a play this close to another of the same track is the same one.
 const slack = 29;
+
+/// Last.fm gives plays without a known date this time, each repeat of a track one second later.
+/// They are different plays, so no slack for that day.
+const undated = 1_108_290_000;
 
 const Entry = union(enum) {
     play: scrobbles.Submission,
@@ -171,6 +178,145 @@ const Raw = struct {
     }
 };
 
+/// A track in the JSON that lastfm.ghan.nl and mainstream.ghan.nl write.
+const LastfmTrack = struct {
+    const Artist = struct { @"#text": Loose([]const u8) = .{}, name: Loose([]const u8) = .{} };
+    const Album = struct { @"#text": Loose([]const u8) = .{} };
+    const Date = struct { uts: Loose([]const u8) = .{} };
+
+    name: Loose([]const u8) = .{},
+    artist: Loose(Artist) = .{},
+    album: Loose(Album) = .{},
+    date: Loose(Date) = .{},
+
+    fn entry(track: LastfmTrack) error{Unusable}!?Entry {
+        const by: Artist = track.artist.value orelse return error.Unusable;
+        const artist = by.@"#text".value orelse by.name.value orelse return error.Unusable;
+        const title = track.name.value orelse return error.Unusable;
+        const date: Date = track.date.value orelse .{};
+        const at = if (date.uts.value) |uts| std.fmt.parseInt(i64, uts, 10) catch return error.Unusable else null;
+        // Only loved tracks come without the field.
+        const album: Album = track.album.value orelse
+            return .{ .love = .{ .kind = .tracks, .name = .{ .artist = artist, .title = title }, .loved_at = at } };
+        // Without a time it is playing right now.
+        return lastfmPlay(artist, title, album.@"#text".value, at orelse return null, slack);
+    }
+};
+
+fn lastfmPlay(artist: []const u8, title: []const u8, album: ?[]const u8, at: i64, slack_s: i32) Entry {
+    return .{ .play = .{
+        .artist = artist,
+        .title = title,
+        .album = album,
+        .listened_at = at,
+        .rule = .client,
+        .slack_s = if (at >= undated and at < undated + std.time.s_per_day) 0 else slack_s,
+    } };
+}
+
+/// Rows as RFC 4180 has them. A name may hold line breaks.
+const Csv = struct {
+    text: []const u8,
+    pos: usize = 0,
+
+    /// Fills `fields` and returns how many the row has, which may be more. Null at the end.
+    fn next(csv: *Csv, arena: Allocator, fields: *[8][]const u8) !?usize {
+        if (csv.pos >= csv.text.len) return null;
+        var count: usize = 0;
+        while (true) {
+            const value = try csv.field(arena);
+            if (count < fields.len) fields[count] = value;
+            count += 1;
+            if (!csv.skip(',')) break;
+        }
+        _ = csv.skip('\r');
+        _ = csv.skip('\n');
+        return count;
+    }
+
+    fn skip(csv: *Csv, char: u8) bool {
+        if (csv.pos >= csv.text.len or csv.text[csv.pos] != char) return false;
+        csv.pos += 1;
+        return true;
+    }
+
+    fn field(csv: *Csv, arena: Allocator) ![]const u8 {
+        const quoted = csv.skip('"');
+        const start = csv.pos;
+        if (!quoted) {
+            csv.pos = std.mem.findAnyPos(u8, csv.text, start, ",\r\n") orelse csv.text.len;
+            return csv.text[start..csv.pos];
+        }
+        var escaped = false;
+        while (std.mem.findScalarPos(u8, csv.text, csv.pos, '"')) |quote| {
+            csv.pos = quote + 1;
+            if (csv.skip('"')) {
+                escaped = true;
+                continue;
+            }
+            csv.pos = std.mem.findAnyPos(u8, csv.text, csv.pos, ",\r\n") orelse csv.text.len;
+            const value = csv.text[start..quote];
+            return if (escaped) try std.mem.replaceOwned(u8, arena, value, "\"\"", "\"") else value;
+        }
+        csv.pos = csv.text.len;
+        return csv.text[start..];
+    }
+};
+
+/// Reads the CSV of the export tools for Last.fm. A part of a split file has no header, so the
+/// number of columns tells the tools apart.
+fn parseCsv(arena: Allocator, text: []const u8, parsed: *Parsed) !void {
+    var csv: Csv = .{ .text = text };
+    var fields: [8][]const u8 = undefined;
+    var dated_rows = false;
+    var any_album = false;
+    var repeats: std.StringHashMapUnmanaged(i64) = .empty;
+    while (try csv.next(arena, &fields)) |count| {
+        switch (count) {
+            // The ghan.nl tools: uts, utc_time, artist, artist_mbid, album, album_mbid, track, track_mbid
+            8 => {
+                if (std.mem.eql(u8, fields[0], "uts")) continue;
+                dated_rows = true;
+                any_album = any_album or fields[4].len > 0;
+                try collect(arena, if (std.fmt.parseInt(i64, fields[0], 10)) |at| lastfmPlay(fields[2], fields[6], fields[4], at, slack) else |_| error.Unusable, parsed);
+            },
+            // lastfm-to-csv: artist, album, track, time. It drops the seconds.
+            4 => {
+                if (fields[3].len == 0) continue; // playing right now
+                var at = minuteSeconds(fields[3]) orelse {
+                    parsed.ignored += 1;
+                    continue;
+                };
+                // Repeats of an undated track are a second apart, which this tool dropped.
+                if (at >= undated and at < undated + std.time.s_per_day) {
+                    const seen = try repeats.getOrPutValue(arena, try std.mem.join(arena, "\x00", &.{ fields[0], fields[2], fields[3] }), 0);
+                    at += seen.value_ptr.*;
+                    seen.value_ptr.* += 1;
+                }
+                try collect(arena, lastfmPlay(fields[0], fields[2], fields[1], at, 59), parsed);
+            },
+            else => try collect(arena, error.Unusable, parsed),
+        }
+    }
+    // Loved tracks come in the same columns, but never with an album. Taken as plays they would be made up.
+    if (dated_rows and !any_album) return error.NotAnImport;
+}
+
+/// Unix seconds of `09 Jun 2008, 17:16`.
+fn minuteSeconds(text: []const u8) ?i64 {
+    var words = std.mem.tokenizeAny(u8, text, " ,:");
+    const day = std.fmt.parseInt(u16, words.next() orelse return null, 10) catch return null;
+    const name = words.next() orelse return null;
+    const month = for ([_][]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }, 1..) |known, number| {
+        if (std.mem.eql(u8, name, known)) break number;
+    } else return null;
+    const year = std.fmt.parseInt(u16, words.next() orelse return null, 10) catch return null;
+    const hour = std.fmt.parseInt(u16, words.next() orelse return null, 10) catch return null;
+    const minute = std.fmt.parseInt(u16, words.next() orelse return null, 10) catch return null;
+    if (words.next() != null) return null;
+    return dateSeconds(year, @intCast(month), day, @as(i64, hour) * 3600 + @as(i64, minute) * 60); // a month is at most 12
+}
+
 /// Unix seconds of `2024-10-03T06:12:48Z`.
 fn utcSeconds(text: []const u8) ?i64 {
     if (text.len != 20 or text[4] != '-' or text[7] != '-' or text[10] != 'T' or text[13] != ':' or text[16] != ':' or text[19] != 'Z') return null;
@@ -183,6 +329,10 @@ fn utcSeconds(text: []const u8) ?i64 {
     const month = number(text[5..7]) orelse return null;
     const day = number(text[8..10]) orelse return null;
     const seconds = (number(text[11..13]) orelse return null) * 3600 + (number(text[14..16]) orelse return null) * 60 + (number(text[17..19]) orelse return null);
+    return dateSeconds(year, month, day, seconds);
+}
+
+fn dateSeconds(year: i64, month: i64, day: i64, seconds: i64) ?i64 {
     if (year < 1970 or month < 1 or month > 12 or day < 1 or day > 31 or seconds > std.time.s_per_day) return null;
     // Counting years from March puts the leap day last.
     const y = if (month <= 2) year - 1 else year;
@@ -195,13 +345,17 @@ const Parsed = struct { entries: std.ArrayList(Entry) = .empty, ignored: i32 = 0
 
 const parse_options: std.json.ParseOptions = .{ .ignore_unknown_fields = true, .allocate = .alloc_if_needed, .max_value_len = max_file };
 
-/// Reads a JSON array of objects, or one object per line. Strings point into `file`.
-fn parse(arena: Allocator, file: []const u8) error{ OutOfMemory, NotAnImport }!Parsed {
+/// Reads a JSON array, one JSON object per line, or CSV. Strings point into `file`.
+fn parse(arena: Allocator, file: []const u8) error{ OutOfMemory, NotAnImport, TooManyEntries }!Parsed {
     var parsed: Parsed = .{};
     const text = std.mem.trim(u8, if (std.mem.startsWith(u8, file, "\xef\xbb\xbf")) file[3..] else file, " \t\r\n");
     if (std.mem.startsWith(u8, text, "[")) {
-        parseArray(arena, text, &parsed) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.NotAnImport;
-    } else {
+        parseArray(arena, text, &parsed) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            if (err == error.TooManyEntries) return error.TooManyEntries;
+            parsed = .{};
+        };
+    } else if (std.mem.startsWith(u8, text, "{")) {
         var lines = std.mem.tokenizeAny(u8, text, "\r\n");
         while (lines.next()) |line| {
             const raw = std.json.parseFromSliceLeaky(Raw, arena, line, parse_options) catch |err| {
@@ -209,35 +363,92 @@ fn parse(arena: Allocator, file: []const u8) error{ OutOfMemory, NotAnImport }!P
                 parsed.ignored += 1;
                 continue;
             };
-            try collect(arena, raw, &parsed);
+            try collect(arena, raw.entry(), &parsed);
         }
+    }
+    // An artist's name can start with a bracket too, so this comes last.
+    if (parsed.entries.items.len == 0) {
+        parsed = .{};
+        try parseCsv(arena, text, &parsed);
     }
     if (parsed.entries.items.len == 0) return error.NotAnImport;
     return parsed;
 }
 
 fn parseArray(arena: Allocator, text: []const u8, parsed: *Parsed) !void {
+    const pages = try hasPages(arena, text);
     var scanner: std.json.Scanner = .initCompleteInput(arena, text);
     _ = try scanner.next(); // the opening bracket
     while (try scanner.peekNextTokenType() != .array_end) {
-        try collect(arena, try std.json.innerParse(Raw, arena, &scanner, parse_options), parsed);
+        if (pages) try parsePage(arena, text, &scanner, parsed) else try collect(arena, (try std.json.innerParse(Raw, arena, &scanner, parse_options)).entry(), parsed);
     }
 }
 
-fn collect(arena: Allocator, raw: Raw, parsed: *Parsed) !void {
-    const entry = raw.entry() catch {
+/// Whether the array holds pages from Last.fm: lists of tracks, objects around such a list, or the
+/// track itself when a page has only one.
+fn hasPages(arena: Allocator, text: []const u8) !bool {
+    var scanner: std.json.Scanner = .initCompleteInput(arena, text);
+    _ = try scanner.next(); // the opening bracket
+    switch (try scanner.next()) {
+        .array_begin => return true,
+        .object_begin => {},
+        else => return false,
+    }
+    while (true) switch (try scanner.nextAlloc(arena, .alloc_if_needed)) {
+        .string, .allocated_string => |key| {
+            const value = try scanner.peekNextTokenType();
+            if (std.mem.eql(u8, key, "track") and (value == .array_begin or value == .object_begin)) return true;
+            if (std.mem.eql(u8, key, "artist")) return value == .object_begin;
+            try scanner.skipValue();
+        },
+        else => return false,
+    };
+}
+
+fn parsePage(arena: Allocator, text: []const u8, scanner: *std.json.Scanner, parsed: *Parsed) !void {
+    if (try scanner.peekNextTokenType() == .array_begin) return parseTracks(arena, scanner, parsed);
+    const start = scanner.cursor;
+    if (try scanner.next() != .object_begin) return error.SyntaxError;
+    var is_page = false;
+    while (true) switch (try scanner.nextAlloc(arena, .alloc_if_needed)) {
+        .string, .allocated_string => |key| if (std.mem.eql(u8, key, "track")) {
+            is_page = true;
+            try parseTracks(arena, scanner, parsed);
+        } else try scanner.skipValue(),
+        .object_end => break,
+        else => return error.SyntaxError,
+    };
+    if (!is_page) try collect(arena, (try std.json.parseFromSliceLeaky(LastfmTrack, arena, text[start..scanner.cursor], parse_options)).entry(), parsed);
+}
+
+/// Last.fm writes a list of one as the track itself.
+fn parseTracks(arena: Allocator, scanner: *std.json.Scanner, parsed: *Parsed) !void {
+    const list = try scanner.peekNextTokenType() == .array_begin;
+    if (list) _ = try scanner.next();
+    while (!list or try scanner.peekNextTokenType() != .array_end) {
+        try collect(arena, (try std.json.innerParse(LastfmTrack, arena, scanner, parse_options)).entry(), parsed);
+        if (!list) return;
+    }
+    _ = try scanner.next();
+}
+
+fn collect(arena: Allocator, read: error{Unusable}!?Entry, parsed: *Parsed) error{ OutOfMemory, TooManyEntries }!void {
+    const entry = read catch {
         parsed.ignored += 1;
         return;
     };
-    if (entry) |found| try parsed.entries.append(arena, found);
+    const found = entry orelse return;
+    if (parsed.entries.items.len == max_entries) return error.TooManyEntries;
+    try parsed.entries.append(arena, found);
 }
 
-pub const Outcome = union(enum) { queued: i64, not_an_import, too_many };
+pub const Outcome = union(enum) { queued: i64, not_an_import, too_many_entries, too_many };
 
 /// Queues a file for the worker.
 pub fn queue(app: *App, arena: Allocator, user_id: i64, file: []const u8) !Outcome {
     const parsed = parse(arena, file) catch |err| switch (err) {
         error.NotAnImport => return .not_an_import,
+        error.TooManyEntries => return .too_many_entries,
         error.OutOfMemory => return error.OutOfMemory,
     };
     const entries = parsed.entries.items;
@@ -355,6 +566,13 @@ test "a value of the wrong type is skipped, not built" {
         defer std.testing.allocator.free(file);
         try std.testing.expectError(error.NotAnImport, parse(fixed.allocator(), file));
     }
+}
+
+test "lastfm-to-csv's times are read as UTC" {
+    try std.testing.expectEqual(1_213_031_760, minuteSeconds("09 Jun 2008, 17:16"));
+    try std.testing.expectEqual(1_213_031_760, minuteSeconds("9 Jun 2008, 17:16"));
+    try std.testing.expectEqual(undated, minuteSeconds("13 Feb 2005, 10:20"));
+    for ([_][]const u8{ "", "9 Jun 2008", "9 Foo 2008, 17:16", "9 Jun 2008, 17:16:10", "99999 Jun 2008, 17:16" }) |bad| try std.testing.expectEqual(null, minuteSeconds(bad));
 }
 
 test "Spotify's times are read as UTC" {

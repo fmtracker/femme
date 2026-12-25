@@ -456,6 +456,88 @@ test "ListenBrainz and Spotify files are read, without counting a play twice" {
     try expectEqual(1, try t.count("select count(*) from tracks where mbid = '0f1bd5d1-8c5f-4c5b-9d5b-6d0e3f3f5a11' and duration_ms = 234000"));
 }
 
+test "files of the export tools for Last.fm are read, and loved tracks never become plays" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("quinn");
+    // Stored by a player already, two seconds off.
+    try play(t, user, .{.{ .artist = "Björk", .title = "Jóga", .listened_at = 1_213_031_762 }});
+    const header = "uts,utc_time,artist,artist_mbid,album,album_mbid,track,track_mbid\r\n";
+    const undated =
+        "\"1108290000\",\"13 Feb 2005, 10:20\",\"Old\",\"\",\"\",\"\",\"Song\",\"\"\r\n" ++
+        "\"1108290001\",\"13 Feb 2005, 10:20\",\"Old\",\"\",\"\",\"\",\"Song\",\"\"\r\n";
+    const rows = "\"1213031760\",\"09 Jun 2008, 17:16\",\"Björk\",\"87c5dedd-371d-4a53-9f7f-80522fb7f3cb\",\"Homogenic\",\"\",\"Jóga\",\"\"\r\n" ++
+        "\"1213032000\",\"09 Jun 2008, 17:20\",\"Godspeed, You\",\"\",\"The \"\"Best\"\"\nOf\",\"\",\"Say \"\"Hi\"\"\",\"\"\r\n" ++ undated;
+    const csv = try import(t, user, header ++ rows ++ "\"soon\",\"\",\"A\",\"\",\"\",\"\",\"B\",\"\"\r\n");
+    try expectEqual(3, csv.accepted);
+    try expectEqual(1, csv.duplicates);
+    try expectEqual(1, csv.ignored);
+    const quoted = (try history(t, user))[0];
+    try expectString("Godspeed, You", quoted.artist.name);
+    try expectString("Say \"Hi\"", quoted.track.title);
+    try expectEqual(1_213_032_000, quoted.listened_at);
+    try expectString("import", quoted.source);
+
+    // The rest of a split file has no header, and the same history can come as JSON.
+    try expectEqual(4, (try import(t, user, rows)).duplicates);
+    const track = "{\"artist\":{\"mbid\":\"\",\"#text\":\"Godspeed, You\"},\"streamable\":\"0\",\"image\":[{\"size\":\"small\",\"#text\":\"\"}],\"mbid\":\"\",\"album\":{\"mbid\":\"\",\"#text\":\"\"},\"name\":\"Say \\\"Hi\\\"\",\"url\":\"\",\"date\":{\"uts\":\"1213032000\",\"#text\":\"09 Jun 2008, 17:20\"}}";
+    const playing = "{\"artist\":{\"#text\":\"X\"},\"album\":{\"#text\":\"\"},\"name\":\"Y\",\"@attr\":{\"nowplaying\":\"true\"}}";
+    for ([_][]const u8{
+        "[{\"track\":[" ++ playing ++ "," ++ track ++ "],\"@attr\":{\"user\":\"q\",\"totalPages\":\"1\"}}]",
+        "[{\"@attr\":{\"user\":\"q\"},\"track\":" ++ track ++ "}]",
+        "[[" ++ playing ++ "," ++ track ++ "],[]]",
+        // mainstream.ghan.nl writes a page of one track as the track.
+        "[[" ++ playing ++ "]," ++ track ++ "]",
+        "[" ++ track ++ "]",
+    }) |json| {
+        const again = try import(t, user, json);
+        try expectEqual(1, again.total);
+        try expectEqual(1, again.duplicates);
+    }
+
+    // Only the minute is known, so the first is the play at 17:20:00 and the second is new.
+    const minutes = try import(t, user, "[Unknown],,Now,\n\"Godspeed, You\",,\"Say \"\"Hi\"\"\",\"09 Jun 2008, 17:20\"\n[Unknown],,Then,\"10 Jun 2008, 08:00\"\n");
+    try expectEqual(1, minutes.accepted);
+    try expectEqual(1, minutes.duplicates);
+
+    // It drops the second that keeps repeats of an undated track apart. The first two are stored already.
+    const repeat = "Old,,Song,\"13 Feb 2005, 10:20\"\n";
+    const repeats = repeat ++ repeat ++ repeat;
+    const undated_minutes = try import(t, user, repeats);
+    try expectEqual(1, undated_minutes.accepted);
+    try expectEqual(2, undated_minutes.duplicates);
+    try expectEqual(3, (try import(t, user, repeats)).duplicates);
+    // Names that look like the start of JSON.
+    for ([_][]const u8{ "{proof}", "[] " }) |artist| try expectEqual(1, (try import(t, user, try std.fmt.allocPrint(t.arena.allocator(), "{s},,Song,\"10 Jun 2008, 08:00\"\n", .{artist}))).accepted);
+
+    const plays = try t.count("select count(*) from scrobbles");
+    try expectEqual(400, (try upload(t, user.token, header ++ "\"1213031760\",\"09 Jun 2008, 17:16\",\"Björk\",\"\",\"\",\"\",\"Hunter\",\"\"\r\n")).status);
+    const loved = try import(t, user, "[{\"track\":[{\"artist\":{\"url\":\"\",\"name\":\"Björk\",\"mbid\":\"\"},\"date\":{\"uts\":\"1213031760\",\"#text\":\"\"},\"mbid\":\"\",\"url\":\"\",\"name\":\"Hunter\"}],\"@attr\":{\"user\":\"q\"}}]");
+    try expectEqual(1, loved.accepted);
+    try expectEqual(plays, try t.count("select count(*) from scrobbles"));
+    try expectEqual(1, try t.count("select count(*) from loves l join tracks x on x.id = l.item_id where l.kind = 'tracks' and x.title = 'Hunter' and l.loved_at = to_timestamp(1213031760)"));
+}
+
+test "a file with too many entries is refused as such, in every format" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("rae");
+    const arena = t.arena.allocator();
+    for ([_][3][]const u8{
+        .{ "", "1700000000,,a,,b,,c,\n", "" },
+        .{ "", "a,b,c,\"10 Jun 2008, 08:00\"\n", "" },
+        .{ "", "{\"artist\":\"a\",\"title\":\"b\",\"listened_at\":1700000000}\n", "" },
+        .{ "[", "{\"artist\":\"a\",\"title\":\"b\",\"listened_at\":1700000000},", "{}]" },
+    }) |format| {
+        const rows = try arena.alloc(u8, format[1].len * 500_001);
+        for (0..500_001) |i| @memcpy(rows[i * format[1].len ..][0..format[1].len], format[1]);
+        const refused = try upload(t, user.token, try std.mem.concat(arena, u8, &.{ format[0], rows, format[2] }));
+        try expectEqual(413, refused.status);
+        try expect(std.mem.find(u8, refused.body, "500,000 entries") != null);
+    }
+    try expectEqual(0, try t.count("select count(*) from imports"));
+}
+
 test "a cover may come before its play" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
