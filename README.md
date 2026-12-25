@@ -40,7 +40,8 @@ API key. There is no secret, so nothing has to be hidden in a program or typed i
 
 - Web and desktop apps: OAuth 2.0 authorization code with PKCE (S256), starting at `/oauth/authorize`.
 - Bots, TVs and terminal players: the device flow, starting at `/oauth/device_authorization`.
-- Scopes: `scrobble`, which covers loves too, and `read:private`. No scope reaches account management.
+- Scopes: `scrobble`, which also allows loving music and setting your own covers, and `read:private`.
+  No scope reaches account management.
 - Tokens come from `/oauth/token` and last until the user or the app revokes them.
 
 The website named by `FEMME_WEB_URL` serves the consent pages `/oauth/authorize` and
