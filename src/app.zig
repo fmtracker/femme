@@ -237,7 +237,8 @@ pub fn initServer(server: *Server, app: *App) !void {
     server.* = try Server.init(app.io, app.allocator, .{
         .address = .{ .ip = app.config.listen },
         .request = .{ .max_body_size = max_body, .lazy_read_size = max_body + 1, .max_form_count = 640, .buffer_size = 8192 },
-        .workers = .{ .max_conn = 512 },
+        // 16 of the large buffers exist from the start. A larger body gets its own.
+        .workers = .{ .max_conn = 512, .large_buffer_size = 64 * 1024 },
         .thread_pool = .{ .count = 32 },
         .timeout = .{ .request = 10, .keepalive = 60 },
     }, app);

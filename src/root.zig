@@ -3,6 +3,7 @@ const std = @import("std");
 pub const httpz = @import("httpz");
 pub const pg = @import("pg");
 pub const Config = @import("config.zig").Config;
+pub const process = @import("process.zig");
 pub const db = @import("db/db.zig");
 pub const app = @import("app.zig");
 pub const auth = @import("auth.zig");
