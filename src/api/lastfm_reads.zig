@@ -2,7 +2,7 @@
 //!
 //! The shapes follow what Pano Scrobbler, multi-scrobbler and pylast parse: numbers are strings,
 //! missing text is empty and a list is an array even with one item. Values we cannot fill
-//! (loves, biographies, similar items) are left out rather than faked.
+//! (biographies, similar items) are left out rather than faked.
 const std = @import("std");
 const pg = @import("pg");
 const api = @import("common.zig");
@@ -11,6 +11,7 @@ const catalog = @import("../catalog.zig");
 const db = @import("../db/db.zig");
 const lastfm = @import("lastfm.zig");
 const scrobbles = @import("../scrobbles.zig");
+const searching = @import("../search.zig");
 const stats = @import("../stats.zig");
 const users = @import("users.zig");
 
@@ -24,9 +25,13 @@ pub const Method = enum {
     @"user.gettopalbums",
     @"user.gettoptracks",
     @"user.gettoptags",
+    @"user.getlovedtracks",
     @"artist.getinfo",
     @"album.getinfo",
     @"track.getinfo",
+    @"artist.search",
+    @"album.search",
+    @"track.search",
 };
 
 pub fn handle(call: Call, method: Method) !void {
@@ -54,6 +59,9 @@ pub fn handle(call: Call, method: Method) !void {
         .@"artist.getinfo" => return artistInfo(call, conn, caller),
         .@"album.getinfo" => return albumInfo(call, conn, caller),
         .@"track.getinfo" => return trackInfo(call, conn, caller),
+        .@"artist.search" => return search(call, conn, .artist),
+        .@"album.search" => return search(call, conn, .album),
+        .@"track.search" => return search(call, conn, .track),
         else => {},
     }
     const name = try call.param("user") orelse if (caller) |identity| identity.username else return call.fail(.missing_parameter, "user is required");
@@ -68,7 +76,8 @@ pub fn handle(call: Call, method: Method) !void {
         .@"user.gettopalbums" => try topItems(call, conn, user, .album),
         .@"user.gettoptracks" => try topItems(call, conn, user, .track),
         .@"user.gettoptags" => try topTags(call, conn, user),
-        .@"artist.getinfo", .@"album.getinfo", .@"track.getinfo" => unreachable, // answered above
+        .@"user.getlovedtracks" => try lovedTracks(call, conn, user),
+        .@"artist.getinfo", .@"album.getinfo", .@"track.getinfo", .@"artist.search", .@"album.search", .@"track.search" => unreachable, // answered above
     }
 }
 
@@ -79,10 +88,23 @@ fn visibleUser(call: Call, conn: *pg.Conn, caller: ?auth.Identity, name: []const
     };
 }
 
-const Kind = enum { artist, album, track };
+const Kind = enum {
+    artist,
+    album,
+    track,
+
+    fn table(kind: Kind) catalog.Kind {
+        return switch (kind) {
+            .artist => .artists,
+            .album => .albums,
+            .track => .tracks,
+        };
+    }
+};
 const Text = struct { mbid: []const u8, @"#text": []const u8 };
 const Artist = struct { name: []const u8, mbid: []const u8, url: []const u8 };
 const Image = struct { size: []const u8, @"#text": []const u8 };
+const Date = struct { uts: []const u8, @"#text": []const u8 };
 const Tag = struct { name: []const u8, count: ?[]const u8 = null, url: []const u8 };
 
 /// The page of our own API about an item; empty while the server does not know its public address.
@@ -191,10 +213,12 @@ fn recentTracks(call: Call, conn: *pg.Conn, user: users.PublicUser, comptime ext
         track_mbid: []const u8,
         album_id: ?i64,
         album: []const u8,
+        loved: []const u8,
         uts: ?[]const u8,
         date: ?[]const u8,
     };
-    const columns = "select a.id, a.name, coalesce(a.mbid::text, ''), t.id, t.title, coalesce(t.mbid::text, ''), al.id, coalesce(al.title, ''), ";
+    const columns = "select a.id, a.name, coalesce(a.mbid::text, ''), t.id, t.title, coalesce(t.mbid::text, ''), al.id, coalesce(al.title, '')," ++
+        " exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id)::int::text, ";
     const joins = " join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id left join albums al on al.id = s.album_id";
     // Only on the first page and outside `limit`, where Last.fm has it too.
     const playing: []const Row = if (page.number > 1) &.{} else try db.all(Row, conn, arena, columns ++ "null::text, null::text from now_playing s" ++ joins ++
@@ -214,7 +238,8 @@ fn recentTracks(call: Call, conn: *pg.Conn, user: users.PublicUser, comptime ext
         mbid: []const u8,
         url: []const u8,
         image: []const Image,
-        date: ?struct { uts: []const u8, @"#text": []const u8 },
+        loved: ?[]const u8,
+        date: ?Date,
         @"@attr": ?struct { nowplaying: []const u8 },
     };
     const tracks = try arena.alloc(Track, playing.len + played.len);
@@ -231,11 +256,36 @@ fn recentTracks(call: Call, conn: *pg.Conn, user: users.PublicUser, comptime ext
             .mbid = row.track_mbid,
             .url = try link(call, "tracks", row.track_id),
             .image = try images(call, row.album_id, row.artist_id),
+            .loved = if (extended) row.loved else null,
             .date = if (row.uts) |uts| .{ .uts = uts, .@"#text" = row.date.? } else null,
             .@"@attr" = if (row.uts == null) .{ .nowplaying = "true" } else null,
         };
     }
     try call.ok(.{ .recenttracks = .{ .track = tracks, .@"@attr" = try page.attributes(arena, user, total) } });
+}
+
+fn lovedTracks(call: Call, conn: *pg.Conn, user: users.PublicUser) !void {
+    const arena = call.req.arena;
+    const page = try Page.parse(call, 1000);
+    const total = (try db.one(Count, conn, arena, "select count(*) from loves where user_id = $1 and kind = 'tracks'", .{user.id})).?.total;
+    const Row = struct { id: i64, title: []const u8, mbid: []const u8, artist_id: i64, artist: []const u8, artist_mbid: []const u8, uts: []const u8, date: []const u8 };
+    const rows = try db.all(Row, conn, arena,
+        \\select t.id, t.title, coalesce(t.mbid::text, ''), a.id, a.name, coalesce(a.mbid::text, ''),
+        \\  floor(extract(epoch from l.loved_at))::bigint::text, to_char(l.loved_at at time zone 'UTC', 'DD Mon YYYY, HH24:MI')
+        \\from loves l join tracks t on t.id = l.item_id join artists a on a.id = t.artist_id
+        \\where l.user_id = $1 and l.kind = 'tracks' order by l.loved_at desc, l.item_id desc limit $2 offset $3
+    , .{ user.id, page.limit, page.offset() });
+    const Track = struct { name: []const u8, artist: Artist, mbid: []const u8, url: []const u8, image: []const Image, date: Date };
+    const tracks = try arena.alloc(Track, rows.len);
+    for (rows, tracks) |row, *track| track.* = .{
+        .name = row.title,
+        .artist = .{ .name = row.artist, .mbid = row.artist_mbid, .url = try link(call, "artists", row.artist_id) },
+        .mbid = row.mbid,
+        .url = try link(call, "tracks", row.id),
+        .image = try images(call, null, row.artist_id),
+        .date = .{ .uts = row.uts, .@"#text" = row.date },
+    };
+    try call.ok(.{ .lovedtracks = .{ .track = tracks, .@"@attr" = try page.attributes(arena, user, total) } });
 }
 
 const Period = enum {
@@ -316,27 +366,63 @@ fn topTags(call: Call, conn: *pg.Conn, user: users.PublicUser) !void {
 
 /// The item named by `mbid`, or else by name; answers the request itself when there is none.
 fn lookup(call: Call, conn: *pg.Conn, comptime kind: Kind) !?i64 {
-    const arena = call.req.arena;
-    const table = @tagName(kind) ++ "s";
-    const Id = struct { id: i64 };
     const mbid = scrobbles.validMbid(try call.param("mbid"));
-    if (mbid) |text| {
-        if (try db.one(Id, conn, arena, "select id from " ++ table ++ " where mbid = $1 order by id limit 1", .{text})) |row| return row.id;
-    }
+    if (mbid) |text| if (try catalog.findByMbid(conn, comptime kind.table(), text)) |id| return id;
     const artist = catalog.cleanText(try call.param("artist") orelse "");
     const title: ?[]const u8 = if (kind == .artist) "" else catalog.cleanText(try call.param(@tagName(kind)) orelse "");
     if (artist != null and title != null) {
-        const found = if (kind == .artist)
-            try db.one(Id, conn, arena, "select id from artists where name_key = text_key($1)", .{artist.?})
-        else
-            try db.one(Id, conn, arena, "select x.id from " ++ table ++ " x join artists a on a.id = x.artist_id where a.name_key = text_key($1) and x.title_key = text_key($2)", .{ artist.?, title.? });
-        if (found) |row| return row.id;
+        if (try catalog.findByName(conn, comptime kind.table(), artist.?, title.?)) |id| return id;
     } else if (mbid == null) {
         try call.fail(.missing_parameter, if (kind == .artist) "artist or mbid is required" else "artist and " ++ @tagName(kind) ++ ", or mbid, are required");
         return null;
     }
     try call.fail(.missing_parameter, "The " ++ @tagName(kind) ++ " you supplied could not be found");
     return null;
+}
+
+fn search(call: Call, conn: *pg.Conn, comptime kind: Kind) !void {
+    const arena = call.req.arena;
+    const page = try Page.parse(call, 200);
+    const text = catalog.cleanText(try call.param(@tagName(kind)) orelse "") orelse return call.fail(.missing_parameter, @tagName(kind) ++ " is required");
+    // Clients send an empty artist when they have none.
+    const by = if (kind == .track) catalog.cleanText(try call.param("artist") orelse "") else null;
+    const hits = try searching.search(conn, arena, kind.table(), text, by, page.limit, page.offset());
+
+    // A page past the end has no row to carry the total.
+    const counted = if (hits.len == 0 and page.number > 1) try searching.search(conn, arena, kind.table(), text, by, 1, 0) else hits;
+    const Match = struct { name: []const u8, artist: ?[]const u8, mbid: []const u8, url: []const u8, image: []const Image };
+    const matches = try arena.alloc(Match, hits.len);
+    for (hits, matches) |hit, *match| match.* = .{
+        .name = hit.name,
+        .artist = if (kind == .artist) null else hit.artist,
+        .mbid = if (kind == .album) "" else hit.mbid orelse "",
+        .url = try link(call, @tagName(kind) ++ "s", hit.id),
+        .image = try images(call, if (kind == .album) hit.id else null, hit.artist_id),
+    };
+    const Query = struct { @"#text": []const u8 = "", role: []const u8 = "request", searchTerms: []const u8, startPage: []const u8 };
+    const Results = struct {
+        // XML readers refuse a prefix that is not declared.
+        @"@attr": struct { @"xmlns:opensearch": []const u8 = "http://a9.com/-/spec/opensearch/1.1/" } = .{},
+        @"opensearch:Query": Query,
+        @"opensearch:totalResults": []const u8,
+        @"opensearch:startIndex": []const u8,
+        @"opensearch:itemsPerPage": []const u8,
+        artistmatches: ?struct { artist: []const Match } = null,
+        albummatches: ?struct { album: []const Match } = null,
+        trackmatches: ?struct { track: []const Match } = null,
+    };
+    var results: Results = .{
+        .@"opensearch:Query" = .{ .searchTerms = text, .startPage = try decimal(arena, page.number) },
+        .@"opensearch:totalResults" = try decimal(arena, if (counted.len > 0) counted[0].total else 0),
+        .@"opensearch:startIndex" = try decimal(arena, page.offset()),
+        .@"opensearch:itemsPerPage" = try decimal(arena, page.limit),
+    };
+    switch (kind) {
+        .artist => results.artistmatches = .{ .artist = matches },
+        .album => results.albummatches = .{ .album = matches },
+        .track => results.trackmatches = .{ .track = matches },
+    }
+    try call.ok(.{ .results = results });
 }
 
 const Counts = struct { playcount: []const u8, listeners: []const u8, userplaycount: ?[]const u8 };
@@ -414,6 +500,10 @@ fn trackInfo(call: Call, conn: *pg.Conn, caller: ?auth.Identity) !void {
         \\from (select album_id from scrobbles where track_id = $1 and album_id is not null group by album_id order by count(*) desc, album_id limit 1) s
         \\join albums al on al.id = s.album_id join artists a on a.id = al.artist_id
     , .{id});
+    // `playCounts` has checked that the caller may see this user.
+    const Loved = struct { loved: []const u8 };
+    const loved: ?[]const u8 = if (try call.param("username")) |name| (try db.one(Loved, conn, arena, "select exists(select 1 from loves l join users u on u.id = l.user_id" ++
+        " where u.username_key = lower($1) and l.kind = 'tracks' and l.item_id = $2)::int::text", .{ name, id })).?.loved else null;
     const Album = struct { artist: []const u8, title: []const u8, mbid: []const u8, url: []const u8, image: []const Image };
     const album: ?Album = if (on) |found| .{
         .artist = found.artist,
@@ -430,6 +520,7 @@ fn trackInfo(call: Call, conn: *pg.Conn, caller: ?auth.Identity) !void {
         .listeners = counts.listeners,
         .playcount = counts.playcount,
         .userplaycount = counts.userplaycount,
+        .userloved = loved,
         .artist = Artist{ .name = row.artist, .mbid = row.artist_mbid, .url = try link(call, "artists", row.artist_id) },
         .album = album,
         .toptags = try topGenres(call, conn, .track, id),

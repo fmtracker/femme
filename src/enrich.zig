@@ -427,7 +427,8 @@ pub const Enricher = struct {
             _ = try conn.exec("update tracks set enrich_state = 'no_match', enrich_attempts = 0, enrich_after = now() + interval '90 days' where id = $1", .{track.id});
             _ = try conn.exec("insert into track_genres select $1, genre_id, votes from artist_genres where artist_id = $2 on conflict do nothing", .{ track.id, track.artist_id });
         }
-        _ = try conn.exec("update users set taste_dirty = true where id in (select user_id from scrobbles where track_id = $1)", .{track.id});
+        _ = try conn.exec("update users set taste_dirty = true where id in (select user_id from scrobbles where track_id = $1" ++
+            " union select user_id from loves where kind = 'tracks' and item_id = $1)", .{track.id});
         try conn.commit();
     }
 
@@ -534,7 +535,13 @@ pub const Enricher = struct {
             \\select t.id, ag.genre_id, ag.votes from tracks t join artist_genres ag on ag.artist_id = t.artist_id
             \\where t.artist_id = $1 and not exists (select 1 from track_genres tg where tg.track_id = t.id)
         , .{id});
-        _ = try conn.exec("update users set taste_dirty = true where id in (select s.user_id from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1)", .{id});
+        _ = try conn.exec(
+            \\update users set taste_dirty = true where id in (
+            \\  select s.user_id from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1
+            \\  union select user_id from loves where kind = 'artists' and item_id = $1
+            \\  union select l.user_id from loves l join albums al on al.id = l.item_id where l.kind = 'albums' and al.artist_id = $1
+            \\  union select l.user_id from loves l join tracks t on t.id = l.item_id where l.kind = 'tracks' and t.artist_id = $1)
+        , .{id});
         try conn.commit();
     }
 };

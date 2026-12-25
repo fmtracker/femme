@@ -141,6 +141,25 @@ test "a scrobble gains its year, duration, country and genres" {
     for (genres) |genre| try expectEqual(1, genre.plays);
 }
 
+test "genres that arrive later reach users who only love the music" {
+    const upstream = try Fake.start(allocator, &roads);
+    defer upstream.deinit();
+    const t = try TestApp.start(allocator, .{ .mb_public_url = upstream.url });
+    defer t.deinit();
+    _ = try playRoads(t);
+    for ([_][2][]const u8{ .{ "by-track", "tracks" }, .{ "by-album", "albums" }, .{ "by-artist", "artists" } }) |entry| {
+        const user = try t.user(entry[0]);
+        const path = try std.fmt.allocPrint(t.arena.allocator(), "/v1/me/loves/{s}/1", .{entry[1]});
+        try expectEqual(204, (try t.json(.PUT, path, user.token, null)).status);
+    }
+    _ = try t.user("nobody");
+    _ = try t.pool.exec("update users set taste_dirty = false", .{});
+    var enricher: Enricher = .init(&t.app);
+    try settle(t, &enricher);
+    try expectEqual(3, try t.count("select count(*) from users where taste_dirty and username like 'by-%'"));
+    try expectEqual(0, try t.count("select count(*) from users where taste_dirty and username = 'nobody'"));
+}
+
 test "a busy MusicBrainz is tried again later" {
     const routes = [_]fake.Route{.{ .match = "/ws/2/recording?", .status = 503, .times = 1 }} ++ roads;
     const upstream = try Fake.start(allocator, &routes);

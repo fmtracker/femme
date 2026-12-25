@@ -1,7 +1,8 @@
 //! Who listens alike, and what to hear next.
 //!
 //! A user's taste is two unit vectors over the last 365 days of plays: one over artists and one
-//! over genres. Shared taste is `100 * (0.6 * artist cosine + 0.4 * genre cosine)`.
+//! over genres. Loving something counts as ten more plays of it, whenever that was. Shared taste is
+//! `100 * (0.6 * artist cosine + 0.4 * genre cosine)`.
 const std = @import("std");
 const pg = @import("pg");
 const App = @import("app.zig").App;
@@ -18,20 +19,36 @@ inline fn window(comptime user: []const u8) []const u8 {
     return "s.user_id = " ++ user ++ " and s.listened_at > now() - interval '365 days'";
 }
 
+const love_plays = "10";
+
+/// `(kind, artist_id)` of everything the user loves; an album or track stands for its artist.
+pub inline fn lovedArtists(comptime user: []const u8) []const u8 {
+    return "select l.kind, coalesce(al.artist_id, t.artist_id, l.item_id) as artist_id from loves l" ++
+        " left join albums al on l.kind = 'albums' and al.id = l.item_id" ++
+        " left join tracks t on l.kind = 'tracks' and t.id = l.item_id where l.user_id = " ++ user;
+}
+
 /// `(artist_id, weight)`: `ln(1 + plays)` of the 200 most played artists, scaled to length 1.
 inline fn artistVector(comptime user: []const u8) []const u8 {
     return "select artist_id, (w / sqrt(sum(w * w) over ()))::real as weight from (" ++
-        "select t.artist_id, ln(1 + count(*))::float8 as w from scrobbles s join tracks t on t.id = s.track_id" ++
-        " where " ++ window(user) ++ " group by t.artist_id order by count(*) desc, t.artist_id limit 200) top";
+        "select artist_id, ln(1 + sum(n)::float8) as w from (" ++
+        "select t.artist_id, count(*) as n from scrobbles s join tracks t on t.id = s.track_id where " ++ window(user) ++ " group by t.artist_id" ++
+        " union all select artist_id, " ++ love_plays ++ " from (" ++ lovedArtists(user) ++ ") loved" ++
+        ") counted group by artist_id order by sum(n) desc, artist_id limit 200) top";
 }
 
 /// `(genre_id, weight)`: each play split over its track's genres by their votes, scaled to length 1.
 inline fn genreVector(comptime user: []const u8) []const u8 {
-    return "select genre_id, (w / sqrt(sum(w * w) over ()))::real as weight from (" ++
-        "select tg.genre_id, sum(p.n * tg.votes::float8 / tg.total) as w from" ++
-        " (select s.track_id, count(*) as n from scrobbles s where " ++ window(user) ++ " group by s.track_id) p" ++
+    return "select genre_id, (w / sqrt(sum(w * w) over ()))::real as weight from (select genre_id, sum(part) as w from (" ++
+        "select tg.genre_id, p.n * tg.votes::float8 / tg.total as part from" ++
+        " (select s.track_id, count(*) as n from scrobbles s where " ++ window(user) ++ " group by s.track_id" ++
+        " union all select item_id, " ++ love_plays ++ " from loves where kind = 'tracks' and user_id = " ++ user ++ ") p" ++
         " join (select track_id, genre_id, votes, sum(votes) over (partition by track_id) as total from track_genres) tg" ++
-        " on tg.track_id = p.track_id group by tg.genre_id) sums";
+        " on tg.track_id = p.track_id" ++
+        // Albums have no genres of their own, so a loved one counts for its artist's.
+        " union all select ag.genre_id, " ++ love_plays ++ " * ag.votes::float8 / (select sum(votes) from artist_genres where artist_id = ag.artist_id)" ++
+        " from (" ++ lovedArtists(user) ++ ") loved join artist_genres ag on ag.artist_id = loved.artist_id where loved.kind <> 'tracks'" ++
+        ") parts group by genre_id) sums";
 }
 
 /// `(user_id, weight)`-independent percentage from two cosines and whether both have genres.
@@ -140,20 +157,21 @@ fn storeNeighbours(conn: *pg.Conn, user_id: i64, is_private: bool) !void {
     , .{ user_id, @as(i32, min_plays), @as(i32, kept_neighbours) });
 }
 
-/// The 100 best unheard artists and tracks. `genre` is the cosine between the user's genres and the
-/// item's; `neighbour` is how much similar users play it, relative to their favourite. A score is
-/// their mean, or the genre part alone for a user without neighbours.
+/// The 100 best artists and tracks the user neither played nor loves. `genre` is the cosine between
+/// the user's genres and the item's; `neighbour` is how much similar users play it, relative to their
+/// favourite. A score is their mean, or the genre part alone for a user without neighbours.
 fn storeRecommendations(conn: *pg.Conn, user_id: i64) !void {
     _ = try conn.exec("delete from recommendations where user_id = $1", .{user_id});
     // `storeNeighbours` has just left private users out.
     const neighbours = "n as (select neighbour_id, score from user_neighbours where user_id = $1)";
     _ = try conn.exec("with " ++ neighbours ++
-        ", heard as (select distinct t.artist_id as id from scrobbles s join tracks t on t.id = s.track_id where s.user_id = $1)" ++
+        ", heard as (select t.artist_id as id from scrobbles s join tracks t on t.id = s.track_id where s.user_id = $1" ++
+        " union select artist_id from (" ++ lovedArtists("$1") ++ ") loved)" ++
         ", played as (select n.neighbour_id as user_id, v.artist_id as id, v.weight::float8 as weight from n join user_artist_taste v on v.user_id = n.neighbour_id)" ++
         ", item_genres as (select artist_id as id, genre_id, votes from artist_genres)" ++
         score("artists"), .{ user_id, @as(i32, kept_recommendations) });
     _ = try conn.exec("with " ++ neighbours ++
-        ", heard as (select distinct track_id as id from scrobbles where user_id = $1)" ++
+        ", heard as (select track_id as id from scrobbles where user_id = $1 union select item_id from loves where user_id = $1 and kind = 'tracks')" ++
         ", played as (select n.neighbour_id as user_id, s.track_id as id, ln(1 + count(*))::float8 as weight from n join scrobbles s on s.user_id = n.neighbour_id" ++
         " and s.listened_at > now() - interval '365 days' group by n.neighbour_id, s.track_id)" ++
         ", item_genres as (select track_id as id, genre_id, votes from track_genres)" ++

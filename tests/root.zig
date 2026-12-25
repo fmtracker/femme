@@ -13,4 +13,6 @@ test {
     _ = @import("art_test.zig");
     _ = @import("players_test.zig");
     _ = @import("oauth_test.zig");
+    _ = @import("loves_test.zig");
+    _ = @import("search_test.zig");
 }

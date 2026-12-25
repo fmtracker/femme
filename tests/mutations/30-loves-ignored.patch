@@ -1,0 +1,12 @@
+Expect-fail: a love counts as ten plays of shared taste
+--- a/src/taste.zig
++++ b/src/taste.zig
+@@ -19,7 +19,7 @@ inline fn window(comptime user: []const u8) []const u8 {
+     return "s.user_id = " ++ user ++ " and s.listened_at > now() - interval '365 days'";
+ }
+ 
+-const love_plays = "10";
++const love_plays = "0";
+ 
+ /// `(kind, artist_id)` of everything the user loves; an album or track stands for its artist.
+ pub inline fn lovedArtists(comptime user: []const u8) []const u8 {

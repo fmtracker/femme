@@ -88,6 +88,14 @@ Done when: an app can sign a user in without any secret and can do only what the
 
 Done when: an app made for Last.fm shows a user's history and top lists from this server.
 
+## 10. Loves, search and personal context
+
+- [x] Loving artists, albums and tracks, which shapes recommendations
+- [x] Search, and lookup by name or MusicBrainz ID
+- [x] The caller's own plays, first and last listen and love on every item
+
+Done when: an app can find any known artist, album or track and show the user's own history with it.
+
 ## Not scheduled
 
 - Website and mobile apps (separate projects)
