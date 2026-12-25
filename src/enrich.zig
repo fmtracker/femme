@@ -206,6 +206,9 @@ pub const Enricher = struct {
     genres_after: ?std.Io.Timestamp = null,
     /// Where an interrupted import of the genre list continues.
     genre_offset: usize = 0,
+    /// Lookups that failed because MusicBrainz was busy or unreachable, since the last report.
+    put_off: usize = 0,
+    reported: ?std.Io.Timestamp = null,
 
     pub fn init(app: *App) Enricher {
         return .{ .app = app, .client = .{
@@ -220,6 +223,7 @@ pub const Enricher = struct {
     /// One round: the genre list if stale, then one track, one artist and one genre to seed.
     /// False when there was nothing to do.
     pub fn tick(enricher: *Enricher, arena: Allocator) !bool {
+        enricher.reportOutage();
         var worked = false;
         if (enricher.genresAllowed()) {
             worked = enricher.syncGenres(arena) catch |err| try enricher.delayGenres(err);
@@ -237,9 +241,27 @@ pub const Enricher = struct {
         return after.untilNow(enricher.app.io, .awake).nanoseconds >= 0;
     }
 
+    /// Counts a failure on MusicBrainz's side for the next report. False for any other error.
+    fn isOutage(enricher: *Enricher, err: anyerror) bool {
+        if (err != error.Busy and err != error.Unavailable) return false;
+        enricher.put_off += 1;
+        return true;
+    }
+
+    /// One line per five minutes, however many lookups failed.
+    fn reportOutage(enricher: *Enricher) void {
+        if (enricher.put_off == 0) return;
+        if (enricher.reported) |at| {
+            if (at.untilNow(enricher.app.io, .awake).toMilliseconds() < 5 * 60 * 1000) return;
+        }
+        log.warn("MusicBrainz is busy or unreachable, lookups put off: {d}", .{enricher.put_off});
+        enricher.put_off = 0;
+        enricher.reported = .now(enricher.app.io, .awake);
+    }
+
     fn delayGenres(enricher: *Enricher, err: anyerror) !bool {
         if (err == error.Canceled) return error.Canceled;
-        log.warn("genre work failed: {t}", .{err});
+        if (!enricher.isOutage(err)) log.warn("genre work failed: {t}", .{err});
         enricher.genres_after = std.Io.Timestamp.now(enricher.app.io, .awake).addDuration(.fromSeconds(30));
         return false;
     }
@@ -370,7 +392,7 @@ pub const Enricher = struct {
         };
         enricher.matchTrack(arena, track) catch |err| {
             if (err == error.Canceled) return error.Canceled;
-            log.warn("track {d}: {t}", .{ track.id, err });
+            if (!enricher.isOutage(err)) log.warn("track {d}: {t}", .{ track.id, err });
             _ = try app.pool.exec("update tracks set enrich_after = " ++ backoff ++ ", enrich_attempts = enrich_attempts + 1 where id = $1", .{track.id});
         };
         return true;
@@ -514,7 +536,7 @@ pub const Enricher = struct {
             error.Canceled => return error.Canceled,
             error.NotFound => _ = try app.pool.exec("update artists set enrich_state = 'no_match', enrich_after = now() + interval '90 days' where id = $1", .{artist.id}),
             else => {
-                log.warn("artist {d}: {t}", .{ artist.id, err });
+                if (!enricher.isOutage(err)) log.warn("artist {d}: {t}", .{ artist.id, err });
                 _ = try app.pool.exec("update artists set enrich_after = " ++ backoff ++ ", enrich_attempts = enrich_attempts + 1 where id = $1", .{artist.id});
             },
         };

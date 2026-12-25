@@ -161,7 +161,7 @@ test "genres that arrive later reach users who only love the music" {
 }
 
 test "a busy MusicBrainz is tried again later" {
-    const routes = [_]fake.Route{.{ .match = "/ws/2/recording?", .status = 503, .times = 1 }} ++ roads;
+    const routes = [_]fake.Route{.{ .match = "/ws/2/recording?", .status = 503, .times = 5 }} ++ roads;
     const upstream = try Fake.start(allocator, &routes);
     defer upstream.deinit();
     const t = try TestApp.start(allocator, .{ .mb_public_url = upstream.url });
@@ -263,6 +263,34 @@ test "public calls are spaced out and the mirror is preferred" {
     try expectEqual(5, public.requests().len);
 }
 
+test "a busy public service is asked again, at the same pace, a few times" {
+    const public = try Fake.start(allocator, &.{
+        .{ .match = "/short", .status = 503, .times = 2 },
+        .{ .match = "/limited", .status = 429, .times = 1 },
+        .{ .match = "/long", .status = 503 },
+        .{ .match = "/broken", .status = 500 },
+        .{ .match = "/", .body = "public" },
+    });
+    defer public.deinit();
+    var http: std.http.Client = .{ .io = io, .allocator = allocator };
+    defer http.deinit();
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var client: femme.musicbrainz.Client = .{ .io = io, .http = &http, .mirror_url = null, .public_url = public.url, .min_interval = .fromMilliseconds(150) };
+    try expectString("public", try client.get(a, "/short"));
+    const calls = public.requests();
+    try expectEqual(3, calls.len);
+    try expect(calls[0].at.durationTo(calls[2].at).toMilliseconds() >= 290);
+    client.min_interval = .zero;
+    try expectString("public", try client.get(a, "/limited"));
+    try std.testing.expectError(error.Busy, client.get(a, "/long"));
+    try expectEqual(5, try public.count("/long"));
+    try std.testing.expectError(error.Unavailable, client.get(a, "/broken"));
+    try expectEqual(1, try public.count("/broken"));
+}
+
 test "a server that never answers is given up on" {
     var address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     // Listening without accepting: the connection succeeds and nothing ever comes back.
@@ -284,7 +312,7 @@ test "a server that never answers is given up on" {
 test "an interrupted genre import resumes where it stopped" {
     const upstream = try Fake.start(allocator, &.{
         .{ .match = "offset=0&", .body = "{\"genre-count\":4,\"genres\":[{\"id\":\"00000000-0000-0000-0000-000000000001\",\"name\":\"a\"},{\"id\":\"00000000-0000-0000-0000-000000000002\",\"name\":\"b\"}]}" },
-        .{ .match = "offset=2&", .status = 503, .times = 1 },
+        .{ .match = "offset=2&", .status = 503, .times = 5 },
         .{ .match = "offset=2&", .body = "{\"genre-count\":4,\"genres\":[{\"id\":\"00000000-0000-0000-0000-000000000003\",\"name\":\"c\"},{\"id\":\"00000000-0000-0000-0000-000000000004\",\"name\":\"d\"}]}" },
     });
     defer upstream.deinit();

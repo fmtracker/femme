@@ -1,8 +1,8 @@
 Expect-fail: public calls are spaced out and the mirror is preferred
 --- a/src/musicbrainz.zig
 +++ b/src/musicbrainz.zig
-@@ -30,7 +30,7 @@
-         }
+@@ -44,7 +44,7 @@
+     fn public(client: *Client, arena: Allocator, path: []const u8) Error![]const u8 {
          if (client.last_public) |last| {
              const wait = client.min_interval.nanoseconds - last.untilNow(client.io, .awake).nanoseconds;
 -            if (wait > 0) try client.io.sleep(.{ .nanoseconds = wait }, .awake);

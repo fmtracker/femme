@@ -6,6 +6,8 @@ const log = std.log.scoped(.musicbrainz);
 const Allocator = std.mem.Allocator;
 
 const max_body = 8 * 1024 * 1024;
+/// Calls for one answer while the public service is busy, which it often is for everyone at once.
+const max_tries = 5;
 
 pub const Error = upstream.Error;
 
@@ -23,10 +25,19 @@ pub const Client = struct {
     pub fn get(client: *Client, arena: Allocator, path: []const u8) Error![]const u8 {
         if (client.mirror_url) |mirror| {
             if (client.timed(arena, mirror, path)) |body| return body else |err| switch (err) {
-                error.Unavailable => log.warn("mirror unavailable, using the public service", .{}),
+                error.Busy, error.Unavailable => log.warn("mirror unavailable, using the public service", .{}),
                 else => return err,
             }
         }
+        // Only `Busy` is worth waiting for: a retried timeout would hold up the worker's other tasks.
+        for (1..max_tries) |_| {
+            if (client.public(arena, path)) |body| return body else |err| if (err != error.Busy) return err;
+        }
+        return client.public(arena, path);
+    }
+
+    /// One call to the public service, at least `min_interval` after the last one.
+    fn public(client: *Client, arena: Allocator, path: []const u8) Error![]const u8 {
         if (client.last_public) |last| {
             const wait = client.min_interval.nanoseconds - last.untilNow(client.io, .awake).nanoseconds;
             if (wait > 0) try client.io.sleep(.{ .nanoseconds = wait }, .awake);

@@ -6,15 +6,15 @@ const Allocator = std.mem.Allocator;
 
 const user_agent = "femme/" ++ build_options.version ++ " ( https://github.com/fmtracker/femme )";
 
-pub const Error = error{ NotFound, Unavailable, BadResponse, OutOfMemory, Canceled };
+pub const Error = error{ NotFound, Busy, Unavailable, BadResponse, OutOfMemory, Canceled };
 
 pub const Options = struct { timeout: std.Io.Duration, max_body: usize };
 
 /// Both slices live in the arena given to `get`.
 pub const Response = struct { content_type: []const u8, body: []const u8 };
 
-/// Follows redirects and returns the body of a 200. Network failures, 429, 5xx and a missed
-/// deadline are `Unavailable`.
+/// Follows redirects and returns the body of a 200. 429 and 503 are `Busy`; network failures,
+/// other 5xx and a missed deadline are `Unavailable`.
 pub fn get(io: std.Io, http: *std.http.Client, arena: Allocator, url: []const u8, options: Options) Error!Response {
     const Outcome = union(enum) {
         response: Error!Response,
@@ -43,7 +43,8 @@ fn fetch(http: *std.http.Client, arena: Allocator, url: []const u8, max_body: us
     var response = request.receiveHead(&redirects) catch |err| return transport(err);
     const status: u16 = @backingInt(response.head.status);
     if (status == 404) return error.NotFound;
-    if (status == 429 or status >= 500) return error.Unavailable;
+    if (status == 429 or status == 503) return error.Busy;
+    if (status >= 500) return error.Unavailable;
     if (status != 200) return error.BadResponse;
     // The head is overwritten once the body is read.
     const content_type = try arena.dupe(u8, response.head.content_type orelse "");
