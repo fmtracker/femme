@@ -123,6 +123,31 @@ test "a stream ends for everyone who may no longer see the user" {
     try expectEqual(null, try own.next("\n\n"));
 }
 
+test "a stream stays open while the database fails, and goes on after" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    t.app.live.beat = .fromSeconds(1);
+    const user = try t.user("fay");
+    var watcher = try Watcher.open(t, "fay", null);
+    defer watcher.close();
+    try expectEqual(200, try watcher.status());
+    try expectString("nothing", try watcher.playing(t));
+
+    try play(t, user, "One");
+    _ = try t.pool.exec("alter table now_playing rename to gone", .{});
+    // The change may have been seen just before the table went.
+    var comments: usize = 0;
+    while (comments < 3) {
+        if (std.mem.eql(u8, (try watcher.next("\n\n")).?, ":")) comments += 1;
+    }
+    _ = try t.pool.exec("alter table gone rename to now_playing", .{});
+    try play(t, user, "Two");
+    while (true) {
+        const text = (try watcher.next("\n\n")).?;
+        if (std.mem.find(u8, text, "Two") != null) break;
+    }
+}
+
 test "one address holds a limited number of streams, and a closed one frees its place" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();

@@ -69,8 +69,6 @@ pub const max_per_address = 50;
 const max_listeners = 4000;
 /// Open files kept for everything else: requests, the database and art.
 const reserved_files = 700;
-/// Proxies close a connection that stays silent for longer.
-const beat_seconds = 15;
 
 const Listener = struct {
     stream: std.Io.net.Stream,
@@ -101,6 +99,8 @@ pub const Live = struct {
     /// Addresses of streams that are being opened, which count against the limits.
     opening: std.ArrayList(u64) = .empty,
     task: ?std.Io.Future(void) = null,
+    /// How often a silent stream gets a comment, since proxies close one that stays silent.
+    beat: std.Io.Duration = .fromSeconds(15),
 
     pub fn deinit(live: *Live, io: std.Io, allocator: Allocator) void {
         if (live.task) |*task| task.cancel(io);
@@ -151,11 +151,12 @@ pub const Live = struct {
 
     fn run(live: *Live, app: *App) void {
         var failing = false;
-        var seconds: u32 = 0;
+        var last_beat: std.Io.Timestamp = .now(app.io, .awake);
         while (true) {
             app.io.sleep(.fromSeconds(1), .awake) catch return;
-            seconds = (seconds + 1) % beat_seconds;
-            if (live.update(app, seconds == 0)) {
+            const beat = last_beat.untilNow(app.io, .awake).nanoseconds >= live.beat.nanoseconds;
+            if (beat) last_beat = .now(app.io, .awake);
+            if (live.update(app, beat)) {
                 failing = false;
             } else |err| {
                 if (err == error.Canceled) return;
@@ -182,21 +183,8 @@ pub const Live = struct {
         }
         if (users.items.len == 0) return;
 
-        const Seen = struct { is_private: bool, event: []const u8, hash: u64 };
-        var seen: std.AutoHashMapUnmanaged(i64, Seen) = .empty;
-        var valid: std.AutoHashMapUnmanaged(i64, void) = .empty;
-        {
-            const conn = try app.pool.acquire();
-            defer app.pool.release(conn);
-            for (try current(conn, arena, users.items)) |user| {
-                const text = try event(arena, user.now_playing);
-                try seen.put(arena, user.user_id, .{ .is_private = user.is_private, .event = text, .hash = std.hash.Wyhash.hash(0, text) });
-            }
-            const Token = struct { id: i64 };
-            if (tokens.items.len > 0) for (try db.all(Token, conn, arena, "select id from tokens where id = any($1::bigint[]) and (expires_at is null or expires_at > now())", .{tokens.items})) |token| {
-                try valid.put(arena, token.id, {});
-            };
-        }
+        const answer = Answer.ask(app, arena, users.items, tokens.items);
+        if (answer) |_| {} else |err| if (err == error.Canceled) return err;
 
         try live.mutex.lock(app.io);
         defer live.mutex.unlock(app.io);
@@ -206,15 +194,42 @@ pub const Live = struct {
             i -= 1;
             const listener = &live.listeners.items[i];
             const stays = stays: {
-                const user = seen.get(listener.user_id) orelse break :stays false;
-                if (user.is_private and (listener.owner_token == null or !valid.contains(listener.owner_token.?))) break :stays false;
                 if (listener.hungUp()) break :stays false;
+                // Without the database nothing is known to have changed, but the stream must not fall silent.
+                const known = answer catch break :stays !beat or listener.send(":\n\n");
+                const user = known.seen.get(listener.user_id) orelse break :stays false;
+                if (user.is_private and (listener.owner_token == null or !known.valid.contains(listener.owner_token.?))) break :stays false;
                 if (user.hash == listener.sent) break :stays !beat or listener.send(":\n\n");
                 listener.sent = user.hash;
                 break :stays listener.send(user.event);
             };
             if (!stays) live.listeners.swapRemove(i).stream.close(app.io);
         }
+        _ = try answer;
+    }
+};
+
+/// What the database says about everyone being watched.
+const Answer = struct {
+    const Seen = struct { is_private: bool, event: []const u8, hash: u64 };
+
+    seen: std.AutoHashMapUnmanaged(i64, Seen) = .empty,
+    /// Tokens that still work.
+    valid: std.AutoHashMapUnmanaged(i64, void) = .empty,
+
+    fn ask(app: *App, arena: Allocator, users: []const i64, tokens: []const i64) !Answer {
+        var answer: Answer = .{};
+        const conn = try app.pool.acquire();
+        defer app.pool.release(conn);
+        for (try current(conn, arena, users)) |user| {
+            const text = try event(arena, user.now_playing);
+            try answer.seen.put(arena, user.user_id, .{ .is_private = user.is_private, .event = text, .hash = std.hash.Wyhash.hash(0, text) });
+        }
+        const Token = struct { id: i64 };
+        if (tokens.len > 0) for (try db.all(Token, conn, arena, "select id from tokens where id = any($1::bigint[]) and (expires_at is null or expires_at > now())", .{tokens})) |token| {
+            try answer.valid.put(arena, token.id, {});
+        };
+        return answer;
     }
 };
 

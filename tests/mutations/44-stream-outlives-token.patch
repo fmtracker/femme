@@ -1,12 +1,12 @@
 Expect-fail: a stream ends for everyone who may no longer see the user
 --- a/src/live.zig
 +++ b/src/live.zig
-@@ -191,7 +191,7 @@
-             const listener = &live.listeners.items[i];
-             const stays = stays: {
-                 const user = seen.get(listener.user_id) orelse break :stays false;
--                if (user.is_private and (listener.owner_token == null or !valid.contains(listener.owner_token.?))) break :stays false;
-+                if (user.is_private and (listener.owner_token == null or valid.count() > users.items.len)) break :stays false;
-                 if (listener.hungUp()) break :stays false;
+@@ -198,7 +198,7 @@
+                 // Without the database nothing is known to have changed, but the stream must not fall silent.
+                 const known = answer catch break :stays !beat or listener.send(":\n\n");
+                 const user = known.seen.get(listener.user_id) orelse break :stays false;
+-                if (user.is_private and (listener.owner_token == null or !known.valid.contains(listener.owner_token.?))) break :stays false;
++                if (user.is_private and (listener.owner_token == null or known.valid.count() > users.items.len)) break :stays false;
                  if (user.hash == listener.sent) break :stays !beat or listener.send(":\n\n");
                  listener.sent = user.hash;
+                 break :stays listener.send(user.event);
