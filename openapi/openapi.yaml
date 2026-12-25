@@ -400,7 +400,91 @@ paths:
           "$ref": "#/components/responses/BadRequest"
         "401":
           "$ref": "#/components/responses/Unauthorized"
+    delete:
+      operationId: deleteScrobbles
+      summary: "Delete own plays by filter"
+      description: "Needs a session token. Deletes the plays that match every filter given, for good. At least one filter is needed, and an unknown one is refused."
+      security:
+        - bearer: []
+      parameters:
+        - name: ids
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "Up to 1000 play ids, separated by commas"
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "Artist id"
+        - name: album
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "Album id"
+        - name: track
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "Track id"
+        - "$ref": "#/components/parameters/From"
+        - "$ref": "#/components/parameters/To"
+        - name: source
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["native", "listenbrainz", "lastfm", "import"]
+          description: "How the play arrived; import undoes every import"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["deleted"]
+                properties:
+                  deleted:
+                    type: integer
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
   "/v1/scrobbles/{id}":
+    patch:
+      operationId: editScrobble
+      summary: "Give one play other names"
+      description: "Needs a session token. Fields left out stay as they are, and an empty album takes the play off its album. The player sending the play again would store it again under its old names; use a correction to change those too."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/PlayChanges"
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
     delete:
       operationId: deleteScrobble
       summary: Delete an own play
@@ -625,6 +709,186 @@ paths:
                 "$ref": "#/components/schemas/Similarity"
         "401":
           "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/me/corrections:
+    post:
+      operationId: addCorrection
+      summary: "Always replace a name"
+      description: "Needs a session token. Replaces the name in the caller's past plays, loves and covers, and in every new play from any player. Other users are not affected. Past plays cannot be separated again. A user has at most 1000 corrections."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CorrectionRequest"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Correction"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+    get:
+      operationId: listCorrections
+      summary: "The caller's corrections"
+      description: "Needs a session token."
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["corrections"]
+                properties:
+                  corrections:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Correction"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/me/corrections/{id}":
+    delete:
+      operationId: deleteCorrection
+      summary: "Stop replacing a name"
+      description: "Needs a session token. Plays corrected so far keep their names."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/me/export:
+    get:
+      operationId: exportAll
+      summary: "Everything the caller has, in one file"
+      description: "Needs a session token, or an app token with read:private. One JSON object per line: the user, then scrobbles, loves, corrections and covers. A file that broke off ends without the last chunk, which HTTP clients report as an error."
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+  /v1/me/imports:
+    post:
+      operationId: startImport
+      summary: "Import listening history from a file"
+      description: "Needs a session token. Takes a file of at most 32 MB: a femme export, the lines of a ListenBrainz export, Spotify's extended streaming history, or one JSON object per line with artist, title and listened_at. The worker stores it in the background. Sending a file again adds nothing. At most 5 imports wait at a time."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "202":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Import"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "413":
+          "$ref": "#/components/responses/TooLarge"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+    get:
+      operationId: listImports
+      summary: "The caller's last 100 imports"
+      description: "Needs a session token."
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["imports"]
+                properties:
+                  imports:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Import"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/me/imports/{id}":
+    get:
+      operationId: getImport
+      summary: "How far an import is"
+      description: "Needs a session token."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Import"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: stopImport
+      summary: "Stop and forget an import"
+      description: "Needs a session token. Plays stored so far stay."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
         "404":
           "$ref": "#/components/responses/NotFound"
   "/v1/me/loves/{kind}/{id}":
@@ -1680,6 +1944,18 @@ components:
         application/json:
           schema:
             "$ref": "#/components/schemas/Error"
+    Conflict:
+      description: Conflict
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+    TooLarge:
+      description: Content Too Large
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
     RateLimited:
       description: Rate Limited
       content:
@@ -1697,7 +1973,7 @@ components:
           properties:
             code:
               type: string
-              enum: ["invalid_request", "unauthorized", "forbidden", "not_found", "username_taken", "rate_limited", "internal"]
+              enum: ["invalid_request", "unauthorized", "forbidden", "not_found", "username_taken", "conflict", "too_large", "rate_limited", "internal"]
             message:
               type: string
     ListenBrainzError:
@@ -1749,6 +2025,73 @@ components:
           type: ["string", "null"]
         created_at:
           type: integer
+    PlayChanges:
+      type: object
+      properties:
+        artist:
+          type: string
+        title:
+          type: string
+        album:
+          type: string
+          description: "Empty for none"
+        album_artist:
+          type: string
+    Name:
+      type: object
+      required: ["artist"]
+      properties:
+        artist:
+          type: string
+        title:
+          type: string
+          description: "Of the album or track; empty or absent for an artist"
+    CorrectionRequest:
+      type: object
+      required: ["kind", "from", "to"]
+      properties:
+        kind:
+          type: string
+          enum: ["artists", "albums", "tracks"]
+        from:
+          "$ref": "#/components/schemas/Name"
+        to:
+          "$ref": "#/components/schemas/Name"
+    Correction:
+      type: object
+      required: ["id", "kind", "from", "to"]
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          enum: ["artists", "albums", "tracks"]
+        from:
+          "$ref": "#/components/schemas/Name"
+        to:
+          "$ref": "#/components/schemas/Name"
+    Import:
+      type: object
+      required: ["id", "created_at", "finished_at", "total", "accepted", "duplicates", "ignored"]
+      properties:
+        id:
+          type: integer
+        created_at:
+          type: integer
+        finished_at:
+          type: ["integer", "null"]
+          description: "Null while the worker is not done"
+        total:
+          type: integer
+          description: "Entries in the file"
+        accepted:
+          type: integer
+        duplicates:
+          type: integer
+          description: "Plays that were there already"
+        ignored:
+          type: integer
+          description: "Entries that cannot be used, such as podcasts, plays under 30 seconds and private sessions"
     Submission:
       type: object
       required: ["artist", "title", "listened_at"]
@@ -1850,7 +2193,7 @@ components:
           type: ["string", "null"]
         source:
           type: string
-          enum: ["native", "listenbrainz", "lastfm"]
+          enum: ["native", "listenbrainz", "lastfm", "import"]
         cover:
           type: ["string", "null"]
           description: "Path of the image this user supplied for the track"

@@ -106,14 +106,14 @@ test "now playing expires with the track, within limits" {
     const user = try t.user("fay");
     const seconds = "select round(extract(epoch from expires_at - started_at))::bigint from now_playing";
 
-    try femme.scrobbles.setNowPlaying(&t.app, user.id, .{ .artist = "A", .title = "T", .listened_at = 0, .duration_ms = 90_000 });
+    try femme.scrobbles.setNowPlaying(&t.app, t.arena.allocator(), user.id, .{ .artist = "A", .title = "T", .listened_at = 0, .duration_ms = 90_000 });
     try expectEqual(90, try t.count(seconds));
-    try femme.scrobbles.setNowPlaying(&t.app, user.id, .{ .artist = "A", .title = "T", .listened_at = 0 });
+    try femme.scrobbles.setNowPlaying(&t.app, t.arena.allocator(), user.id, .{ .artist = "A", .title = "T", .listened_at = 0 });
     try expectEqual(600, try t.count(seconds));
-    try femme.scrobbles.setNowPlaying(&t.app, user.id, .{ .artist = "A", .title = "T", .listened_at = 0, .duration_ms = 86_400_000 });
+    try femme.scrobbles.setNowPlaying(&t.app, t.arena.allocator(), user.id, .{ .artist = "A", .title = "T", .listened_at = 0, .duration_ms = 86_400_000 });
     try expectEqual(21_600, try t.count(seconds));
     try expectEqual(1, try t.count("select count(*) from now_playing"));
-    try std.testing.expectError(error.BadArtist, femme.scrobbles.setNowPlaying(&t.app, user.id, .{ .artist = "", .title = "T", .listened_at = 0 }));
+    try std.testing.expectError(error.BadArtist, femme.scrobbles.setNowPlaying(&t.app, t.arena.allocator(), user.id, .{ .artist = "", .title = "T", .listened_at = 0 }));
 }
 
 const Listed = struct {

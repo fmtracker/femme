@@ -5,6 +5,7 @@ const App = @import("app.zig").App;
 const art = @import("art.zig");
 const auth = @import("auth.zig");
 const catalog = @import("catalog.zig");
+const corrections = @import("corrections.zig");
 const db = @import("db/db.zig");
 
 const Allocator = std.mem.Allocator;
@@ -70,7 +71,12 @@ pub fn setEncoded(app: *App, arena: Allocator, user_id: i64, artist: []const u8,
     const track_id = track: {
         const conn = try app.pool.acquire();
         defer app.pool.release(conn);
-        break :track try catalog.findByName(conn, .tracks, catalog.cleanText(artist) orelse return .no_track, catalog.cleanText(title) orelse return .no_track);
+        const item = try corrections.apply(conn, arena, user_id, .{
+            .artist = catalog.cleanText(artist) orelse return .no_track,
+            .title = catalog.cleanText(title) orelse return .no_track,
+            .listened_at = 0,
+        });
+        break :track try catalog.findByName(conn, .tracks, item.artist, item.title);
     };
     return set(app, arena, user_id, track_id orelse return .no_track, image);
 }

@@ -1,0 +1,12 @@
+Expect-fail: plays are deleted by every filter given, and never by a mistyped one
+--- a/src/api/scrobbles.zig
++++ b/src/api/scrobbles.zig
+@@ -128,7 +128,7 @@
+     // An unknown name is refused: a filter with a typo must not delete more than was meant.
+     var filters: usize = 0;
+     while (query.next()) |parameter| : (filters += 1) {
+-        const name = std.meta.stringToEnum(std.meta.FieldEnum(scrobbles.Filter), parameter.key) orelse return api.fail(res, .invalid_request, bad_filter);
++        const name = std.meta.stringToEnum(std.meta.FieldEnum(scrobbles.Filter), parameter.key) orelse continue;
+         setFilter(&filter, req.arena, name, parameter.value) catch |err| switch (err) {
+             error.OutOfMemory => return err,
+             else => return api.fail(res, .invalid_request, "ids is a list of up to 1000 numbers; artist, album, track, from and to are numbers; source is native, listenbrainz, lastfm or import"),

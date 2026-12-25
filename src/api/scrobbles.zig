@@ -11,6 +11,8 @@ const RequestContext = @import("../app.zig").RequestContext;
 
 pub fn routes(router: anytype) void {
     router.post("/v1/scrobbles", submit, .{});
+    router.delete("/v1/scrobbles", deleteMany, .{});
+    router.patch("/v1/scrobbles/:id", edit, .{});
     router.delete("/v1/scrobbles/:id", delete, .{});
     router.put("/v1/now-playing", setNowPlaying, .{});
     router.delete("/v1/now-playing", clearNowPlaying, .{});
@@ -86,7 +88,7 @@ fn setNowPlaying(context: *RequestContext, req: *httpz.Request, res: *httpz.Resp
         cover: ?[]const u8 = null,
     };
     const body = api.parseBody(Playing, req) catch return api.fail(res, .invalid_request, "expected artist and title");
-    scrobbles.setNowPlaying(context.app, caller.user_id, .{
+    scrobbles.setNowPlaying(context.app, req.arena, caller.user_id, .{
         .artist = body.artist,
         .title = body.title,
         .album = body.album,
@@ -113,18 +115,56 @@ fn delete(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
     const caller = try context.require(req, res, .session) orelse return;
     const id = std.fmt.parseInt(i64, req.param("id").?, 10) catch return api.fail(res, .not_found, "no such scrobble");
 
-    const conn = try context.app.pool.acquire();
-    defer context.app.pool.release(conn);
-    try conn.begin();
-    errdefer db.rollback(conn);
-    // Same order as submit: the user row first.
-    _ = try conn.exec("update users set taste_dirty = true where id = $1", .{caller.user_id});
-    if (try conn.exec("delete from scrobbles where id = $1 and user_id = $2", .{ id, caller.user_id }) != 1) {
-        try conn.rollback();
-        return api.fail(res, .not_found, "no such scrobble");
-    }
-    try conn.commit();
+    if (try scrobbles.delete(context.app, caller.user_id, .{ .ids = &.{id} }) != 1) return api.fail(res, .not_found, "no such scrobble");
     res.status = 204;
+}
+
+const bad_filter = "expected at least one of ids, artist, album, track, from, to and source, and nothing else";
+
+fn deleteMany(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    var filter: scrobbles.Filter = .{};
+    var query = (try req.query()).iterator();
+    // An unknown name is refused: a filter with a typo must not delete more than was meant.
+    var filters: usize = 0;
+    while (query.next()) |parameter| : (filters += 1) {
+        const name = std.meta.stringToEnum(std.meta.FieldEnum(scrobbles.Filter), parameter.key) orelse return api.fail(res, .invalid_request, bad_filter);
+        setFilter(&filter, req.arena, name, parameter.value) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return api.fail(res, .invalid_request, "ids is a list of up to 1000 numbers; artist, album, track, from and to are numbers; source is native, listenbrainz, lastfm or import"),
+        };
+    }
+    if (filters == 0) return api.fail(res, .invalid_request, bad_filter);
+    try res.json(.{ .deleted = try scrobbles.delete(context.app, caller.user_id, filter) }, .{});
+}
+
+fn setFilter(filter: *scrobbles.Filter, arena: std.mem.Allocator, name: std.meta.FieldEnum(scrobbles.Filter), value: []const u8) !void {
+    switch (name) {
+        .ids => {
+            var ids: std.ArrayList(i64) = .empty;
+            var parts = std.mem.splitScalar(u8, value, ',');
+            while (parts.next()) |part| try ids.append(arena, try std.fmt.parseInt(i64, part, 10));
+            if (ids.items.len > 1000) return error.InvalidRequest;
+            filter.ids = ids.items;
+        },
+        .source => filter.source = std.meta.stringToEnum(scrobbles.Source, value) orelse return error.InvalidRequest,
+        inline .from, .to => |field| @field(filter, @tagName(field)) = try api.timeParam(value),
+        inline .artist, .album, .track => |field| @field(filter, @tagName(field)) = try std.fmt.parseInt(i64, value, 10),
+    }
+}
+
+fn edit(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const id = std.fmt.parseInt(i64, req.param("id").?, 10) catch return api.fail(res, .not_found, "no such scrobble");
+    const changes = api.parseBody(scrobbles.Changes, req) catch return api.fail(res, .invalid_request, "expected artist, title, album or album_artist");
+    if (changes.artist == null and changes.title == null and changes.album == null and changes.album_artist == null)
+        return api.fail(res, .invalid_request, "expected artist, title, album or album_artist");
+    switch (try scrobbles.edit(context.app, req.arena, caller.user_id, id, changes)) {
+        .edited => res.status = 204,
+        .no_play => return api.fail(res, .not_found, "no such scrobble"),
+        .bad_name => return api.fail(res, .invalid_request, "names are 1 to 800 bytes of text"),
+        .duplicate => return api.fail(res, .conflict, "that play exists already"),
+    }
 }
 
 /// Where a page of history or loves ends: `<time in microseconds>_<id>`.

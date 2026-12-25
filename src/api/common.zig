@@ -8,6 +8,8 @@ pub const Code = enum {
     forbidden,
     not_found,
     username_taken,
+    conflict,
+    too_large,
     rate_limited,
     internal,
 
@@ -17,7 +19,8 @@ pub const Code = enum {
             .unauthorized => 401,
             .forbidden => 403,
             .not_found => 404,
-            .username_taken => 409,
+            .username_taken, .conflict => 409,
+            .too_large => 413,
             .rate_limited => 429,
             .internal => 500,
         };

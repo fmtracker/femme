@@ -27,19 +27,9 @@ pub fn resolve(conn: *pg.Conn, item: Submission) !Resolved {
     var album_id: ?i64 = null;
     if (item.album) |title| {
         const owner = if (item.album_artist) |name| try resolveArtist(conn, name) else artist_id;
-        album_id = try findOrInsert(
-            conn,
-            "select id from albums where artist_id = $1 and title_key = text_key($2)",
-            "insert into albums (artist_id, title, title_key) values ($1, $2, text_key($2)) on conflict do nothing returning id",
-            .{ owner, title },
-        );
+        album_id = try resolveTitle(conn, "albums", owner, title);
     }
-    const track_id = try findOrInsert(
-        conn,
-        "select id from tracks where artist_id = $1 and title_key = text_key($2)",
-        "insert into tracks (artist_id, title, title_key) values ($1, $2, text_key($2)) on conflict do nothing returning id",
-        .{ artist_id, item.title },
-    );
+    const track_id = try resolveTitle(conn, "tracks", artist_id, item.title);
     if (item.duration_ms != null or item.recording_mbid != null) {
         _ = try conn.exec(
             \\update tracks set duration_ms = coalesce(duration_ms, $2), mbid = coalesce(mbid, $3)
@@ -47,6 +37,24 @@ pub fn resolve(conn: *pg.Conn, item: Submission) !Resolved {
         , .{ track_id, item.duration_ms, item.recording_mbid });
     }
     return .{ .track_id = track_id, .album_id = album_id };
+}
+
+/// Finds or creates one item. The names passed `cleanText`; an artist has no `title`.
+pub fn resolveItem(conn: *pg.Conn, kind: Kind, artist: []const u8, title: []const u8) !i64 {
+    const artist_id = try resolveArtist(conn, artist);
+    return switch (kind) {
+        .artists => artist_id,
+        inline .albums, .tracks => |known| resolveTitle(conn, @tagName(known), artist_id, title),
+    };
+}
+
+fn resolveTitle(conn: *pg.Conn, comptime table: []const u8, artist_id: i64, title: []const u8) !i64 {
+    return findOrInsert(
+        conn,
+        "select id from " ++ table ++ " where artist_id = $1 and title_key = text_key($2)",
+        "insert into " ++ table ++ " (artist_id, title, title_key) values ($1, $2, text_key($2)) on conflict do nothing returning id",
+        .{ artist_id, title },
+    );
 }
 
 /// The item with this MusicBrainz id.

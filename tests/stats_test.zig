@@ -75,7 +75,7 @@ test "summary and profile add up the hand-worked history" {
     try expectEqual(1, profile.unknown_duration_plays);
     try expectEqual(null, profile.now_playing);
 
-    try femme.scrobbles.setNowPlaying(&t.app, user.id, .{ .artist = "A", .title = "Playing", .listened_at = 0 });
+    try femme.scrobbles.setNowPlaying(&t.app, t.arena.allocator(), user.id, .{ .artist = "A", .title = "Playing", .listened_at = 0 });
     try expectString("Playing", (try get(t, Profile, "/v1/users/fox")).now_playing.?.track.title);
     _ = try t.pool.exec("update now_playing set expires_at = now() - interval '1 second'", .{});
     try expectEqual(null, (try get(t, Profile, "/v1/users/fox")).now_playing);

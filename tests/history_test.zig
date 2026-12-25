@@ -1,0 +1,341 @@
+const std = @import("std");
+const femme = @import("femme");
+const harness = @import("harness.zig");
+
+const TestApp = harness.TestApp;
+const allocator = std.testing.allocator;
+const expect = std.testing.expect;
+const expectEqual = std.testing.expectEqual;
+const expectString = std.testing.expectEqualStrings;
+
+const Named = struct { artist: struct { name: []const u8 }, track: struct { title: []const u8, loved: bool }, album: ?struct { title: []const u8 }, id: i64, listened_at: i64, source: []const u8, cover: ?[]const u8 };
+
+fn history(t: *TestApp, user: TestApp.User) ![]const Named {
+    const path = try std.fmt.allocPrint(t.arena.allocator(), "/v1/users/{s}/scrobbles?limit=200", .{user.name});
+    return (try t.parse(struct { scrobbles: []const Named }, try t.json(.GET, path, user.token, null))).scrobbles;
+}
+
+fn play(t: *TestApp, user: TestApp.User, items: anytype) !void {
+    const response = try t.json(.POST, "/v1/scrobbles", user.token, .{ .scrobbles = items });
+    try expectEqual(200, response.status);
+    try expectEqual(0, (try t.parse(struct { ignored: u32 }, response)).ignored);
+}
+
+fn correct(t: *TestApp, user: TestApp.User, kind: []const u8, from: anytype, to: anytype) !void {
+    try expectEqual(201, (try t.json(.POST, "/v1/me/corrections", user.token, .{ .kind = kind, .from = from, .to = to })).status);
+}
+
+const Import = struct { id: i64, finished_at: ?i64, total: u32, accepted: u32, duplicates: u32, ignored: u32 };
+
+fn upload(t: *TestApp, token: []const u8, file: []const u8) !harness.Response {
+    return t.request(.POST, "/v1/me/imports", &.{.{ .name = "authorization", .value = try std.fmt.allocPrint(t.arena.allocator(), "Bearer {s}", .{token}) }}, file);
+}
+
+/// Uploads a file, lets the worker store it, and returns the result.
+fn import(t: *TestApp, user: TestApp.User, file: []const u8) !Import {
+    const queued = try upload(t, user.token, file);
+    try expectEqual(202, queued.status);
+    const id = (try t.parse(Import, queued)).id;
+    while (try femme.imports.storeNext(&t.app)) {}
+    const path = try std.fmt.allocPrint(t.arena.allocator(), "/v1/me/imports/{d}", .{id});
+    const result = try t.parse(Import, try t.json(.GET, path, user.token, null));
+    try expect(result.finished_at != null);
+    try expectEqual(result.total, result.accepted + result.duplicates + result.ignored);
+    return result;
+}
+
+test "one play can be given other names" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("ada");
+    const other = try t.user("ben");
+    try play(t, user, .{
+        .{ .artist = "Radiohed", .title = "Crep", .album = "Pablo Honey", .listened_at = 1_700_000_000 },
+        .{ .artist = "Radiohed", .title = "Crep", .album = "Pablo Honey", .listened_at = 1_700_001_000 },
+        .{ .artist = "Radiohead", .title = "Creep", .listened_at = 1_700_001_000 },
+    });
+    try expectEqual(204, (try t.json(.PATCH, "/v1/scrobbles/1", user.token, .{ .artist = "Radiohead", .title = "Creep" })).status);
+    const oldest = (try history(t, user))[2];
+    try expectString("Radiohead", oldest.artist.name);
+    try expectString("Creep", oldest.track.title);
+    // The album was by the artist, so it follows.
+    try expectString("Pablo Honey", oldest.album.?.title);
+    try expectEqual(1, try t.count("select count(*) from scrobbles s join albums al on al.id = s.album_id join artists a on a.id = al.artist_id where a.name = 'Radiohead'"));
+    try expectEqual(1, try t.count("select count(*) from scrobbles s join tracks t on t.id = s.track_id where t.title = 'Crep'"));
+
+    try expectEqual(204, (try t.json(.PATCH, "/v1/scrobbles/1", user.token, .{ .album = "" })).status);
+    try expectEqual(null, (try history(t, user))[2].album);
+
+    // Play 2 would become play 3.
+    try expectEqual(409, (try t.json(.PATCH, "/v1/scrobbles/2", user.token, .{ .artist = "Radiohead", .title = "Creep" })).status);
+    try expectEqual(3, (try history(t, user)).len);
+    try expectEqual(400, (try t.json(.PATCH, "/v1/scrobbles/1", user.token, .{ .title = " " })).status);
+    try expectEqual(400, (try t.json(.PATCH, "/v1/scrobbles/1", user.token, .{ .listened_at = 5 })).status);
+    try expectEqual(404, (try t.json(.PATCH, "/v1/scrobbles/1", other.token, .{ .title = "X" })).status);
+    try expectEqual(403, (try t.json(.PATCH, "/v1/scrobbles/1", try t.newToken(user.id, .api), .{ .title = "X" })).status);
+}
+
+test "plays are deleted by every filter given, and never by a mistyped one" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("cam");
+    const other = try t.user("dee");
+    const plays = .{
+        .{ .artist = "A", .title = "One", .album = "X", .listened_at = 1_700_000_000 },
+        .{ .artist = "A", .title = "One", .listened_at = 1_700_001_000 },
+        .{ .artist = "A", .title = "Two", .listened_at = 1_700_002_000 },
+        .{ .artist = "B", .title = "Three", .listened_at = 1_700_003_000 },
+        .{ .artist = "B", .title = "Three", .listened_at = 1_700_004_000 },
+    };
+    try play(t, user, plays);
+    try play(t, other, plays);
+    for ([_][]const u8{ "", "?", "?artist=1&form=0", "?artist=x", "?artist=", "?ids=1,x", "?source=spotify" }) |query| {
+        const path = try std.mem.concat(t.arena.allocator(), u8, &.{ "/v1/scrobbles", query });
+        try expectEqual(400, (try t.json(.DELETE, path, user.token, null)).status);
+    }
+    try expectEqual(5, (try history(t, user)).len);
+
+    const Deleted = struct { deleted: u32 };
+    for ([_]struct { []const u8, u32 }{
+        // The end of the range is not part of it.
+        .{ "track=1&from=1700000000&to=1700001000", 1 },
+        .{ "album=1", 0 },
+        .{ "source=lastfm", 0 },
+        .{ "ids=4,6", 1 }, // 6 is someone else's
+        .{ "artist=1&source=native", 2 },
+        .{ "from=0", 1 },
+    }) |case| {
+        const path = try std.mem.concat(t.arena.allocator(), u8, &.{ "/v1/scrobbles?", case[0] });
+        try expectEqual(case[1], (try t.parse(Deleted, try t.json(.DELETE, path, user.token, null))).deleted);
+    }
+    try expectEqual(0, (try history(t, user)).len);
+    try expectEqual(5, (try history(t, other)).len);
+    try expectEqual(403, (try t.json(.DELETE, "/v1/scrobbles?from=0", try t.newToken(other.id, .api), null)).status);
+}
+
+test "a corrected artist is right in the past, in new plays and for this user only" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("eva");
+    const other = try t.user("fay");
+    const wrong = .{ .artist = "Bjork", .title = "Joga", .album = "Homogenic", .listened_at = 1_700_000_000 };
+    try play(t, user, .{ wrong, .{ .artist = "Björk", .title = "Joga", .listened_at = 1_700_000_000 }, .{ .artist = "Bjork", .title = "Hunter", .listened_at = 1_700_001_000 } });
+    try play(t, other, .{wrong});
+    // Track 1 is Joga by Bjork.
+    try expectEqual(204, (try t.json(.PUT, "/v1/me/loves/tracks/1", user.token, null)).status);
+    try expectEqual(204, (try t.json(.PUT, "/v1/me/loves/artists/1", user.token, null)).status);
+    const png = "\x89PNG\r\n\x1a\n-pixels";
+    try expectEqual(204, (try t.request(.PUT, "/v1/me/covers/1", &.{.{ .name = "authorization", .value = try std.fmt.allocPrint(t.arena.allocator(), "Bearer {s}", .{user.token}) }}, png)).status);
+
+    try correct(t, user, "artists", .{ .artist = "bjork" }, .{ .artist = "Björk" });
+    // The play that existed under both names counts once.
+    var plays = try history(t, user);
+    try expectEqual(2, plays.len);
+    for (plays) |entry| try expectString("Björk", entry.artist.name);
+    try expect(plays[1].track.loved);
+    try expect(plays[1].cover != null);
+    try expectEqual(1, try t.count("select count(*) from loves l join artists a on a.id = l.item_id where l.kind = 'artists' and a.name = 'Björk'"));
+    try expectString("Bjork", (try history(t, other))[0].artist.name);
+
+    // Every protocol, a repeated play, now playing, loves and covers follow.
+    try play(t, user, .{.{ .artist = "Bjork", .title = "Hunter", .listened_at = 1_700_001_000 }});
+    try expectEqual(2, (try history(t, user)).len);
+    const listenbrainz = try t.request(.POST, "/1/submit-listens", &.{.{ .name = "authorization", .value = try std.fmt.allocPrint(t.arena.allocator(), "Token {s}", .{try t.newToken(user.id, .api)}) }},
+        \\{"listen_type":"single","payload":[{"listened_at":1700002000,"track_metadata":{"artist_name":"BJORK","track_name":"Bachelorette","release_name":"Homogenic"}}]}
+    );
+    try expectEqual(200, listenbrainz.status);
+    plays = try history(t, user);
+    try expectString("Björk", plays[0].artist.name);
+    try expectEqual(1, try t.count("select count(*) from scrobbles s join albums al on al.id = s.album_id join artists a on a.id = al.artist_id join tracks t on t.id = s.track_id where t.title = 'Bachelorette' and a.name = 'Björk'"));
+    try expectEqual(204, (try t.json(.PUT, "/v1/now-playing", user.token, .{ .artist = "Bjork", .title = "Pluto" })).status);
+    try expectEqual(1, try t.count("select count(*) from now_playing n join tracks t on t.id = n.track_id join artists a on a.id = t.artist_id where a.name = 'Björk'"));
+    const form = [_]std.http.Header{.{ .name = "content-type", .value = "application/x-www-form-urlencoded" }};
+    const love = try std.fmt.allocPrint(t.arena.allocator(), "api_key=any&format=json&sk={s}&method=track.love&artist=Bjork&track=Hunter", .{try t.newToken(user.id, .lastfm)});
+    try expectEqual(200, (try t.request(.POST, "/2.0/", &form, love)).status);
+    try expect((try history(t, user))[1].track.loved);
+}
+
+test "a corrected track or album leaves the rest alone, and corrections never chain" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("gia");
+    try play(t, user, .{
+        .{ .artist = "A", .title = "Song (Remastered)", .album = "LP (Deluxe)", .listened_at = 1_700_000_000 },
+        .{ .artist = "A", .title = "Other", .album = "LP (Deluxe)", .listened_at = 1_700_001_000 },
+    });
+    try correct(t, user, "tracks", .{ .artist = "A", .title = "Song (Remastered)" }, .{ .artist = "A", .title = "Song" });
+    try correct(t, user, "albums", .{ .artist = "A", .title = "LP (Deluxe)" }, .{ .artist = "A", .title = "LP" });
+    var plays = try history(t, user);
+    try expectString("Other", plays[0].track.title);
+    try expectString("Song", plays[1].track.title);
+    for (plays) |entry| try expectString("LP", entry.album.?.title);
+
+    // The artist changes later. What the player sends is still matched under its old names.
+    try correct(t, user, "artists", .{ .artist = "A" }, .{ .artist = "AA" });
+    try play(t, user, .{.{ .artist = "A", .title = "Song (Remastered)", .album = "LP (Deluxe)", .listened_at = 1_700_002_000 }});
+    plays = try history(t, user);
+    try expectString("AA", plays[0].artist.name);
+    try expectString("Song", plays[0].track.title);
+    try expectString("LP", plays[0].album.?.title);
+    try expectEqual(1, try t.count("select count(distinct track_id) from scrobbles s join tracks t on t.id = s.track_id where t.title = 'Song'"));
+    try expectEqual(1, try t.count("select count(distinct album_id) from scrobbles"));
+
+    // Going back replaces the first correction instead of fighting it.
+    try correct(t, user, "artists", .{ .artist = "AA" }, .{ .artist = "A" });
+    try play(t, user, .{ .{ .artist = "A", .title = "X", .listened_at = 1_700_003_000 }, .{ .artist = "AA", .title = "X", .listened_at = 1_700_004_000 } });
+    for (try history(t, user)) |entry| try expectString("A", entry.artist.name);
+
+    const List = struct { corrections: []const struct { id: i64, kind: []const u8, from: struct { artist: []const u8, title: []const u8 }, to: struct { artist: []const u8, title: []const u8 } } };
+    const list = (try t.parse(List, try t.json(.GET, "/v1/me/corrections", user.token, null))).corrections;
+    try expectEqual(3, list.len);
+    try expectString("AA", list[2].from.artist);
+    const path = try std.fmt.allocPrint(t.arena.allocator(), "/v1/me/corrections/{d}", .{list[2].id});
+    const stranger = try t.user("hal");
+    try expectEqual(404, (try t.json(.DELETE, path, stranger.token, null)).status);
+    try expectEqual(204, (try t.json(.DELETE, path, user.token, null)).status);
+    try play(t, user, .{.{ .artist = "AA", .title = "Y", .listened_at = 1_700_005_000 }});
+    try expectString("AA", (try history(t, user))[0].artist.name);
+
+    for ([_]struct { []const u8, []const u8, []const u8, []const u8 }{ .{ "artists", "A", " a ", "" }, .{ "tracks", "A", "B", "" }, .{ "artists", "A", "B", "T" }, .{ "genres", "A", "B", "" } }) |bad| {
+        const response = try t.json(.POST, "/v1/me/corrections", user.token, .{ .kind = bad[0], .from = .{ .artist = bad[1], .title = bad[3] }, .to = .{ .artist = bad[2], .title = bad[3] } });
+        try expectEqual(400, response.status);
+    }
+}
+
+test "an export brings everything to another account" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("ivy");
+    const items = try t.arena.allocator().alloc(struct { artist: []const u8, title: []const u8, album: []const u8, album_artist: []const u8, listened_at: i64, duration_ms: i64 }, 1000);
+    // More than one page of the export, with equal times across the page border.
+    for (0..5) |batch| {
+        for (items, 0..) |*item, i| item.* = .{ .artist = "Ä \"quoted\" \\ artist", .title = if (i % 2 == 0) "Even\u{2028}" else "Odd", .album = "LP", .album_artist = "Various", .listened_at = 1_700_000_000 + @as(i64, @intCast(batch * 1000 + i / 2)), .duration_ms = 200_000 };
+        try play(t, user, items);
+    }
+    _ = try t.pool.exec("update scrobbles set client = 'player' where id = 1", .{});
+    for ([_][]const u8{ "artists/1", "albums/1", "tracks/1" }) |item| {
+        try expectEqual(204, (try t.json(.PUT, try std.mem.concat(t.arena.allocator(), u8, &.{ "/v1/me/loves/", item }), user.token, null)).status);
+    }
+    _ = try t.pool.exec("update loves set loved_at = to_timestamp(1600000000)", .{});
+    try correct(t, user, "tracks", .{ .artist = "A", .title = "Wrong" }, .{ .artist = "A", .title = "Right" });
+    // Long enough for `encode` to break its line.
+    const png = "\x89PNG\r\n\x1a\n-pixels-pixels-pixels-pixels-pixels-pixels-pixels-pixels-pixels-pixels-pixels-pixels";
+    try expectEqual(204, (try t.request(.PUT, "/v1/me/covers/1", &.{.{ .name = "authorization", .value = try std.fmt.allocPrint(t.arena.allocator(), "Bearer {s}", .{user.token}) }}, png)).status);
+
+    const exported = try t.json(.GET, "/v1/me/export", user.token, null);
+    try expectEqual(200, exported.status);
+    try expectString("application/x-ndjson", exported.header("content-type").?);
+    try expectString("attachment; filename=\"femme-ivy.jsonl\"", exported.header("content-disposition").?);
+    try expectEqual(1 + 5000 + 3 + 1 + 1, std.mem.countScalar(u8, exported.body, '\n'));
+
+    const copy = try t.user("jon");
+    const result = try import(t, copy, exported.body);
+    try expectEqual(5005, result.accepted);
+    try expectEqual(0, result.ignored);
+    // Every column but the source is the same.
+    const difference = "select s.track_id, s.album_id, s.listened_at, s.duration_ms, s.played_ms, s.client from scrobbles s where s.user_id = ";
+    try expectEqual(0, try t.count("select count(*) from (" ++ difference ++ "1 except " ++ difference ++ "2) d"));
+    try expectEqual(5000, try t.count("select count(*) from scrobbles where user_id = 2 and source = 'import'"));
+    try expectEqual(3, try t.count("select count(*) from loves where user_id = 2 and loved_at = to_timestamp(1600000000)"));
+    try expectEqual(1, try t.count("select count(*) from covers a join covers b on a.image = b.image and a.track_id = b.track_id where a.user_id = 1 and b.user_id = 2"));
+    try play(t, copy, .{.{ .artist = "A", .title = "Wrong", .listened_at = 1_800_000_000 - 100_000_000 }});
+    try expectEqual(1, try t.count("select count(*) from scrobbles s join tracks t on t.id = s.track_id where user_id = 2 and t.title = 'Right'"));
+    // Only the loves, the correction and the cover count again.
+    const again = try import(t, copy, exported.body);
+    try expectEqual(5000, again.duplicates);
+    try expectEqual(5001, try t.count("select count(*) from scrobbles where user_id = 2"));
+
+    try expectEqual(401, (try t.json(.GET, "/v1/me/export", null, null)).status);
+    try expectEqual(403, (try t.json(.GET, "/v1/me/export", try t.newToken(user.id, .api), null)).status);
+}
+
+test "ListenBrainz and Spotify files are read, without counting a play twice" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("kay");
+    // Stored by a player already, two seconds off what Spotify says.
+    try play(t, user, .{.{ .artist = "Phoebe Bridgers", .title = "Motion Sickness", .listened_at = 1_727_935_741 }});
+    const spotify = try import(t, user,
+        \\[
+        \\ {"ts":"2024-10-03T06:12:48Z","platform":"Android OS","ms_played":229813,"master_metadata_track_name":"Motion Sickness","master_metadata_album_artist_name":"Phoebe Bridgers","master_metadata_album_album_name":"Stranger in the Alps","episode_name":null,"shuffle":true,"incognito_mode":false},
+        \\ {"ts":"2024-10-03T06:17:48Z","ms_played":180000,"master_metadata_track_name":"Kyoto","master_metadata_album_artist_name":"Phoebe Bridgers","master_metadata_album_album_name":"Punisher","incognito_mode":false},
+        \\ {"ts":"2024-10-03T06:18:00Z","ms_played":5120,"master_metadata_track_name":"Skipped","master_metadata_album_artist_name":"Phoebe Bridgers","master_metadata_album_album_name":"Punisher"},
+        \\ {"ts":"2024-10-03T07:00:00Z","ms_played":1800000,"master_metadata_track_name":null,"master_metadata_album_artist_name":null,"episode_name":"A podcast"},
+        \\ {"ts":"2024-10-03T08:00:00Z","ms_played":200000,"master_metadata_track_name":"Secret","master_metadata_album_artist_name":"Phoebe Bridgers","incognito_mode":true}
+        \\]
+    );
+    try expectEqual(1, spotify.accepted);
+    try expectEqual(1, spotify.duplicates);
+    try expectEqual(3, spotify.ignored);
+    const kyoto = (try history(t, user))[0];
+    try expectString("Kyoto", kyoto.track.title);
+    try expectString("import", kyoto.source);
+    // The start: 06:17:48 less three minutes.
+    try expectEqual(1_727_936_088, kyoto.listened_at);
+
+    const listenbrainz = try import(t, user,
+        \\{"inserted_at":1727936300,"listened_at":1727936090.0,"recording_msid":"x","track_metadata":{"artist_name":"Phoebe Bridgers","track_name":"Kyoto","release_name":"Punisher","additional_info":{"duration":"odd","submission_client":"web"},"mbid_mapping":null}}
+        \\{"inserted_at":1727937000,"listened_at":1727937000.0,"recording_msid":"y","track_metadata":{"artist_name":"Boygenius","track_name":"Not Strong Enough","additional_info":{"duration_ms":234000,"recording_mbid":"0f1bd5d1-8c5f-4c5b-9d5b-6d0e3f3f5a11"}}}
+        \\not json
+    );
+    try expectEqual(1, listenbrainz.accepted);
+    try expectEqual(1, listenbrainz.duplicates);
+    try expectEqual(1, listenbrainz.ignored);
+    try expectEqual(1, try t.count("select count(*) from tracks where mbid = '0f1bd5d1-8c5f-4c5b-9d5b-6d0e3f3f5a11' and duration_ms = 234000"));
+}
+
+test "uploads have limits, belong to their user and can be stopped" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("lou");
+    const other = try t.user("mia");
+    const arena = t.arena.allocator();
+    const line = "{\"artist\":\"A\",\"title\":\"T\",\"listened_at\":1700000000}\n";
+    for ([_][]const u8{ "", "hello", "[]", "[1]", "{}", "[{\"artist\":\"A\"}]", "[" ++ line }) |bad| try expectEqual(400, (try upload(t, user.token, bad)).status);
+    try expectEqual(401, (try t.request(.POST, "/v1/me/imports", &.{}, line)).status);
+    try expectEqual(403, (try upload(t, try t.newToken(user.id, .api), line)).status);
+
+    // Larger than any other route takes, and larger than this one does.
+    const large = try arena.alloc(u8, femme.imports.max_file + 1);
+    @memset(large, ' ');
+    @memcpy(large[0..line.len], line);
+    const imported = try import(t, user, large[0 .. 3 * 1024 * 1024]);
+    try expectEqual(1, imported.accepted);
+    try expectEqual(413, (try upload(t, user.token, large)).status);
+    const bearer = [_]std.http.Header{.{ .name = "authorization", .value = try std.fmt.allocPrint(arena, "Bearer {s}", .{user.token}) }};
+    // Every other route refuses at once, so the client may not get to send all of it.
+    if (t.request(.PUT, "/v1/me/covers/1", &bearer, large[0 .. 3 * 1024 * 1024])) |refused| {
+        try expectEqual(413, refused.status);
+    } else |err| try expectEqual(error.WriteFailed, err);
+    try expectEqual(0, try t.count("select count(*) from covers"));
+
+    var last: Import = undefined;
+    for (0..femme.imports.max_waiting) |_| last = try t.parse(Import, try upload(t, user.token, line));
+    try expectEqual(null, last.finished_at);
+    try expectEqual(429, (try upload(t, user.token, line)).status);
+    const path = try std.fmt.allocPrint(arena, "/v1/me/imports/{d}", .{last.id});
+    try expectEqual(404, (try t.json(.GET, path, other.token, null)).status);
+    try expectEqual(404, (try t.json(.DELETE, path, other.token, null)).status);
+    try expectEqual(204, (try t.json(.DELETE, path, user.token, null)).status);
+    try expectEqual(202, (try upload(t, user.token, line)).status);
+    try expectEqual(5, try t.count("select count(*) from import_parts"));
+}
+
+test "a part that cannot be stored is given up and the rest goes on" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("nia");
+    _ = try t.pool.exec("alter table scrobbles add check (duration_ms <> 666)", .{});
+    var file: std.ArrayList(u8) = .empty;
+    const arena = t.arena.allocator();
+    for (0..501) |i| try file.appendSlice(arena, try std.fmt.allocPrint(arena, "{{\"artist\":\"A\",\"title\":\"T\",\"listened_at\":{d},\"duration_ms\":{d}}}\n", .{ 1_700_000_000 + i, @as(u32, if (i == 0) 666 else 1000) }));
+    try expectEqual(202, (try upload(t, user.token, file.items)).status);
+    for (0..10) |_| {
+        while (try femme.imports.storeNext(&t.app)) {}
+        _ = try t.pool.exec("update import_parts set due_at = now()", .{});
+    }
+    const result = try t.parse(Import, try t.json(.GET, "/v1/me/imports/1", user.token, null));
+    try expect(result.finished_at != null);
+    try expectEqual(1, result.accepted);
+    try expectEqual(500, result.ignored);
+}

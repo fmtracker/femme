@@ -1,0 +1,55 @@
+//! Names the caller wants replaced in everything they play.
+const std = @import("std");
+const httpz = @import("httpz");
+const api = @import("common.zig");
+const corrections = @import("../corrections.zig");
+const db = @import("../db/db.zig");
+const Kind = @import("../catalog.zig").Kind;
+const RequestContext = @import("../app.zig").RequestContext;
+
+pub fn routes(router: anytype) void {
+    router.post("/v1/me/corrections", add, .{});
+    router.get("/v1/me/corrections", list, .{});
+    router.delete("/v1/me/corrections/:id", remove, .{});
+}
+
+fn add(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const body = api.parseBody(struct { kind: Kind, from: corrections.Name, to: corrections.Name }, req) catch
+        return api.fail(res, .invalid_request, "expected kind (artists, albums or tracks), from and to");
+    const from = body.from.clean(body.kind);
+    const to = body.to.clean(body.kind);
+    if (from == null or to == null) return api.fail(res, .invalid_request, "names are 1 to 800 bytes of text; an album or track has an artist and a title, an artist has no title");
+    switch (try corrections.add(context.app, req.arena, caller.user_id, body.kind, from.?, to.?)) {
+        .same_name => return api.fail(res, .invalid_request, "names that differ only in case or spaces are the same name"),
+        .full => return api.fail(res, .invalid_request, std.fmt.comptimePrint("at most {d} corrections", .{corrections.max_per_user})),
+        .added => |id| {
+            res.status = 201;
+            try res.json(.{ .id = id, .kind = body.kind, .from = from.?, .to = to.? }, .{});
+        },
+    }
+}
+
+fn list(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const Row = struct { id: i64, kind: []const u8, from_artist: []const u8, from_title: []const u8, to_artist: []const u8, to_title: []const u8 };
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    const rows = try db.all(Row, conn, req.arena, "select id, kind, from_artist, from_title, to_artist, to_title from corrections where user_id = $1 order by id", .{caller.user_id});
+    const Entry = struct { id: i64, kind: []const u8, from: corrections.Name, to: corrections.Name };
+    const entries = try req.arena.alloc(Entry, rows.len);
+    for (rows, entries) |row, *entry| entry.* = .{
+        .id = row.id,
+        .kind = row.kind,
+        .from = .{ .artist = row.from_artist, .title = row.from_title },
+        .to = .{ .artist = row.to_artist, .title = row.to_title },
+    };
+    try res.json(.{ .corrections = entries }, .{});
+}
+
+fn remove(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .session) orelse return;
+    const id = std.fmt.parseInt(i64, req.param("id").?, 10) catch return api.fail(res, .not_found, "no such correction");
+    if (try context.app.pool.exec("delete from corrections where id = $1 and user_id = $2", .{ id, caller.user_id }) != 1) return api.fail(res, .not_found, "no such correction");
+    res.status = 204;
+}

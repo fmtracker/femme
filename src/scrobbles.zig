@@ -1,8 +1,9 @@
-//! The only writer of scrobbles: every protocol goes through `submit` and `setNowPlaying`.
+//! The only writer of scrobbles, with `corrections.zig`: every protocol goes through `submit` and `setNowPlaying`.
 const std = @import("std");
 const pg = @import("pg");
 const App = @import("app.zig").App;
 const catalog = @import("catalog.zig");
+const corrections = @import("corrections.zig");
 const db = @import("db/db.zig");
 
 const Allocator = std.mem.Allocator;
@@ -18,10 +19,12 @@ pub const Submission = struct {
     played_ms: ?i32 = null,
     client: ?[]const u8 = null,
     rule: Rule = .default,
+    /// A play of the same track within this many seconds is the same play.
+    slack_s: i32 = 0,
 };
 /// `default` applies our length rule; `client` means the player already decided it counts.
 pub const Rule = enum { default, client };
-pub const Source = enum { native, listenbrainz, lastfm };
+pub const Source = enum { native, listenbrainz, lastfm, import };
 pub const Outcome = enum { accepted, duplicate, too_short, bad_artist, bad_track, too_old, too_new };
 
 /// 2002-10-01, before any scrobbling service existed.
@@ -95,6 +98,7 @@ pub fn submit(app: *App, arena: Allocator, user_id: i64, source: Source, items: 
 
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
+    const correcting = try corrections.exist(conn, user_id);
     for (items, outcomes, 0..) |raw, *outcome, index| {
         const item = switch (clean(raw)) {
             .ok => |item| item,
@@ -107,7 +111,8 @@ pub fn submit(app: *App, arena: Allocator, user_id: i64, source: Source, items: 
             outcome.* = reason;
             continue;
         }
-        try pending.append(arena, .{ .index = index, .item = item, .ids = try catalog.resolve(conn, item) });
+        const corrected = if (correcting) try corrections.apply(conn, arena, user_id, item) else item;
+        try pending.append(arena, .{ .index = index, .item = corrected, .ids = try catalog.resolve(conn, corrected) });
     }
     if (pending.items.len == 0) return outcomes;
 
@@ -118,26 +123,105 @@ pub fn submit(app: *App, arena: Allocator, user_id: i64, source: Source, items: 
     for (pending.items) |entry| {
         const inserted = try conn.exec(
             \\insert into scrobbles (user_id, track_id, album_id, listened_at, duration_ms, played_ms, client, source)
-            \\values ($1, $2, $3, to_timestamp($4::bigint), $5, $6, $7, $8)
+            \\select $1, $2, $3, to_timestamp($4::bigint), $5, $6, $7, $8
+            \\where $9::int = 0 or not exists(select 1 from scrobbles where user_id = $1 and track_id = $2
+            \\  and listened_at between to_timestamp($4::bigint - $9::int) and to_timestamp($4::bigint + $9::int))
             \\on conflict (user_id, track_id, listened_at) do nothing
-        , .{ user_id, entry.ids.track_id, entry.ids.album_id, entry.item.listened_at, entry.item.duration_ms, entry.item.played_ms, entry.item.client, @tagName(source) });
+        , .{ user_id, entry.ids.track_id, entry.ids.album_id, entry.item.listened_at, entry.item.duration_ms, entry.item.played_ms, entry.item.client, @tagName(source), entry.item.slack_s });
         outcomes[entry.index] = if (inserted == 1) .accepted else .duplicate;
     }
     try conn.commit();
     return outcomes;
 }
 
+/// New names for one play; null keeps what it has. An empty album takes the play off its album.
+pub const Changes = struct {
+    artist: ?[]const u8 = null,
+    title: ?[]const u8 = null,
+    album: ?[]const u8 = null,
+    album_artist: ?[]const u8 = null,
+};
+pub const EditOutcome = enum { edited, no_play, bad_name, duplicate };
+
+/// Moves one play to other names. The player sending it again would store it again.
+pub fn edit(app: *App, arena: Allocator, user_id: i64, id: i64, changes: Changes) !EditOutcome {
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    const Names = struct { artist: []const u8, title: []const u8, album: ?[]const u8, album_artist: ?[]const u8 };
+    const old = try db.one(Names, conn, arena,
+        \\select a.name, t.title, al.title, case when al.artist_id <> a.id then aa.name end
+        \\from scrobbles s join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
+        \\left join albums al on al.id = s.album_id left join artists aa on aa.id = al.artist_id
+        \\where s.id = $1 and s.user_id = $2
+    , .{ id, user_id }) orelse return .no_play;
+    const album = changes.album orelse old.album;
+    // A new album is by the artist unless told otherwise.
+    const album_artist = changes.album_artist orelse if (changes.album == null) old.album_artist else null;
+    const ids = try catalog.resolve(conn, .{
+        .artist = catalog.cleanText(changes.artist orelse old.artist) orelse return .bad_name,
+        .title = catalog.cleanText(changes.title orelse old.title) orelse return .bad_name,
+        .album = if (album) |name| if (name.len == 0) null else catalog.cleanText(name) orelse return .bad_name else null,
+        .album_artist = if (album_artist) |name| catalog.cleanText(name) orelse return .bad_name else null,
+        .listened_at = 0,
+    });
+
+    try conn.begin();
+    errdefer db.rollback(conn);
+    _ = try conn.exec("update users set taste_dirty = true where id = $1", .{user_id});
+    const taken = try conn.exec("select 1 from scrobbles s join scrobbles o using (user_id, listened_at) where s.id = $1 and o.id <> s.id and o.user_id = $2 and o.track_id = $3", .{ id, user_id, ids.track_id });
+    if ((taken orelse 0) > 0) {
+        try conn.rollback();
+        return .duplicate;
+    }
+    const edited = try conn.exec("update scrobbles set track_id = $3, album_id = $4 where id = $1 and user_id = $2", .{ id, user_id, ids.track_id, ids.album_id });
+    try conn.commit();
+    return if (edited == 1) .edited else .no_play;
+}
+
+/// Which of a user's plays to delete: those that match every field set. `to` is exclusive.
+pub const Filter = struct {
+    ids: ?[]const i64 = null,
+    artist: ?i64 = null,
+    album: ?i64 = null,
+    track: ?i64 = null,
+    from: ?i64 = null,
+    to: ?i64 = null,
+    source: ?Source = null,
+};
+
+pub fn delete(app: *App, user_id: i64, filter: Filter) !i64 {
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    // Same order as submit: the user row first.
+    _ = try conn.exec("update users set taste_dirty = true where id = $1", .{user_id});
+    const deleted = try conn.exec(
+        \\delete from scrobbles s using tracks t where t.id = s.track_id and s.user_id = $1
+        \\  and ($2::bigint[] is null or s.id = any($2::bigint[]))
+        \\  and ($3::bigint is null or t.artist_id = $3) and ($4::bigint is null or s.album_id = $4) and ($5::bigint is null or s.track_id = $5)
+        \\  and ($6::bigint is null or s.listened_at >= to_timestamp($6::bigint)) and ($7::bigint is null or s.listened_at < to_timestamp($7::bigint))
+        \\  and ($8::text is null or s.source = $8)
+    , .{ user_id, filter.ids, filter.artist, filter.album, filter.track, filter.from, filter.to, if (filter.source) |source| @as(?[]const u8, @tagName(source)) else null });
+    if ((deleted orelse 0) == 0) {
+        try conn.rollback();
+        return 0;
+    }
+    try conn.commit();
+    return deleted.?;
+}
+
 pub const NowPlayingError = error{ BadArtist, BadTrack };
 
 /// Replaces what the user is playing; it lapses after the track's length (10 minutes if unknown, 6 hours at most).
-pub fn setNowPlaying(app: *App, user_id: i64, item: Submission) !void {
+pub fn setNowPlaying(app: *App, arena: Allocator, user_id: i64, item: Submission) !void {
     const cleaned = switch (clean(item)) {
         .ok => |ok| ok,
         .bad => |reason| return if (reason == .bad_artist) error.BadArtist else error.BadTrack,
     };
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
-    const ids = try catalog.resolve(conn, cleaned);
+    const ids = try catalog.resolve(conn, if (try corrections.exist(conn, user_id)) try corrections.apply(conn, arena, user_id, cleaned) else cleaned);
     const lifetime_ms: i32 = @min(cleaned.duration_ms orelse 10 * 60_000, 6 * 3_600_000);
     _ = try conn.exec(
         \\insert into now_playing (user_id, track_id, album_id, client, started_at, expires_at)
