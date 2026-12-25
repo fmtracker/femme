@@ -63,7 +63,7 @@ fn fetch(app: *App, arena: Allocator, source: []const u8, url: []const u8) !?Ima
     const response = upstream.get(app.io, &app.http_client, arena, url, .{ .timeout = app.art_timeout, .max_body = max_image }) catch |err| switch (err) {
         error.NotFound => return null,
         error.OutOfMemory, error.Canceled => return err,
-        error.Unavailable, error.BadResponse => {
+        error.Busy, error.Unavailable, error.BadResponse => {
             log.warn("{s}: {t}", .{ source, err });
             return null;
         },
