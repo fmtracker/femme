@@ -6,7 +6,7 @@ fmtracker's api
 
 ```sh
 devenv up                                    # PostgreSQL with a database `femme`
-export DATABASE_URL=postgresql://femme@127.0.0.1:5432/femme
+export FEMME_DATABASE_URL=postgresql://femme@127.0.0.1:5432/femme
 zig build run -- migrate                     # apply migrations; serve and worker refuse to start without
 zig build run -- serve                       # HTTP on 127.0.0.1:5882, TLS belongs to a reverse proxy
 zig build run -- worker                      # MusicBrainz metadata, taste and recommendations
@@ -18,7 +18,7 @@ one address, so all its users share one limit. More keys from one address do not
 
 | Variable | Default |
 |---|---|
-| `DATABASE_URL` | required |
+| `FEMME_DATABASE_URL` | required |
 | `FEMME_LISTEN` | `127.0.0.1:5882` |
 | `FEMME_DB_POOL` | `16` |
 | `FEMME_CORS_ORIGIN` | unset, CORS off |

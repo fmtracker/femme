@@ -12,10 +12,10 @@ cd "$root"
 
 zig build -Doptimize=ReleaseFast --prefix zig-out/bench
 femme=zig-out/bench/bin/femme
-export DATABASE_URL=$TEST_DATABASE_URL FEMME_LISTEN=127.0.0.1:${BENCH_PORT:-5883}
+export FEMME_DATABASE_URL=$TEST_DATABASE_URL FEMME_LISTEN=127.0.0.1:${BENCH_PORT:-5883}
 "$femme" migrate
 
-psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 <<'SQL'
+psql "$TEST_DATABASE_URL" -q -v ON_ERROR_STOP=1 <<'SQL'
 insert into users (username, username_key, password_hash)
 select 'u' || i, 'u' || i, 'unused' from generate_series(0, 40) i;
 insert into artists (name, name_key) select 'artist ' || i, 'artist ' || i from generate_series(1, 1000) i;
