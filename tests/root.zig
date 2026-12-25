@@ -15,4 +15,5 @@ test {
     _ = @import("oauth_test.zig");
     _ = @import("loves_test.zig");
     _ = @import("search_test.zig");
+    _ = @import("covers_test.zig");
 }

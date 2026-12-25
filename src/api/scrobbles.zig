@@ -2,6 +2,7 @@
 const std = @import("std");
 const httpz = @import("httpz");
 const api = @import("common.zig");
+const covers = @import("../covers.zig");
 const db = @import("../db/db.zig");
 const scrobbles = @import("../scrobbles.zig");
 const stats = @import("../stats.zig");
@@ -27,6 +28,8 @@ const Item = struct {
     duration_ms: ?i64 = null,
     played_ms: ?i64 = null,
     client: ?[]const u8 = null,
+    /// A base64 image for the user's own plays of this track.
+    cover: ?[]const u8 = null,
 
     fn submission(item: Item) scrobbles.Submission {
         return .{
@@ -60,7 +63,14 @@ fn submit(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
         .duplicate => duplicates += 1,
         else => {},
     };
-    try res.json(.{ .accepted = accepted, .duplicates = duplicates, .ignored = results.len - accepted - duplicates, .results = results }, .{});
+    // A bad cover never costs the play it came with.
+    var refused: usize = 0;
+    for (body.scrobbles, results) |item, result| if (item.cover) |cover| {
+        const stored = (result == .accepted or result == .duplicate) and
+            try covers.setEncoded(context.app, req.arena, caller.user_id, item.artist, item.title, cover) == .stored;
+        if (!stored) refused += 1;
+    };
+    try res.json(.{ .accepted = accepted, .duplicates = duplicates, .ignored = results.len - accepted - duplicates, .results = results, .covers_refused = refused }, .{});
 }
 
 fn setNowPlaying(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
@@ -73,6 +83,7 @@ fn setNowPlaying(context: *RequestContext, req: *httpz.Request, res: *httpz.Resp
         recording_mbid: ?[]const u8 = null,
         duration_ms: ?i64 = null,
         client: ?[]const u8 = null,
+        cover: ?[]const u8 = null,
     };
     const body = api.parseBody(Playing, req) catch return api.fail(res, .invalid_request, "expected artist and title");
     scrobbles.setNowPlaying(context.app, caller.user_id, .{
@@ -88,6 +99,7 @@ fn setNowPlaying(context: *RequestContext, req: *httpz.Request, res: *httpz.Resp
         error.BadArtist, error.BadTrack => return api.fail(res, .invalid_request, "artist and title must be 1 to 800 bytes of text"),
         else => return err,
     };
+    if (body.cover) |cover| _ = try covers.setEncoded(context.app, req.arena, caller.user_id, body.artist, body.title, cover);
     res.status = 204;
 }
 
@@ -148,13 +160,15 @@ fn history(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         client: ?[]const u8,
         source: []const u8,
         loved: bool,
+        cover: ?[]const u8,
     };
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
     // One extra row tells whether another page exists.
     var rows = try db.all(Row, conn, req.arena,
         \\select s.id, s.listened_at, a.id, a.name, t.id, t.title, al.id, al.title, s.client, s.source,
-        \\  exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id)
+        \\  exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id),
+        \\  (select '/v1/art/covers/' || c.key from covers c where c.user_id = s.user_id and c.track_id = s.track_id)
         \\from scrobbles s
         \\join tracks t on t.id = s.track_id
         \\join artists a on a.id = t.artist_id
@@ -181,6 +195,7 @@ fn history(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         album: ?struct { id: i64, title: []const u8 },
         client: ?[]const u8,
         source: []const u8,
+        cover: ?[]const u8,
     };
     const entries = try req.arena.alloc(Entry, rows.len);
     for (rows, entries) |row, *entry| entry.* = .{
@@ -191,6 +206,7 @@ fn history(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         .album = if (row.album_id) |id| .{ .id = id, .title = row.album.? } else null,
         .client = row.client,
         .source = row.source,
+        .cover = row.cover,
     };
     try res.json(.{ .scrobbles = entries, .next = next }, .{});
 }

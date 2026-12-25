@@ -1,0 +1,12 @@
+Expect-fail: a bad cover is refused and its play is kept
+--- a/src/covers.zig
++++ b/src/covers.zig
+@@ -19,7 +19,7 @@ pub const Outcome = enum { stored, no_track, not_image, too_large, full, too_man
+ /// Sets the user's cover for a track. The same image again keeps its address.
+ pub fn set(app: *App, arena: Allocator, user_id: i64, track_id: i64, image: []const u8) !Outcome {
+     if (image.len > max_image) return .too_large;
+-    if (art.imageType(image) == null) return .not_image;
++    if (image.len == 0) return .not_image;
+     const key = std.fmt.bytesToHex(try auth.newSecret(app.io), .lower);
+ 
+     // No connection is held while waiting for a slot.

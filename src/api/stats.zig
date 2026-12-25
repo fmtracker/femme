@@ -50,6 +50,7 @@ const Playing = struct {
     album: ?[]const u8,
     client: ?[]const u8,
     started_at: i64,
+    cover: ?[]const u8,
 };
 
 fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
@@ -58,7 +59,8 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
     defer context.app.pool.release(conn);
     const totals = try stats.totals(conn, req.arena, user.id, .{});
     const playing = try db.one(Playing, conn, req.arena,
-        \\select a.id, a.name, t.id, t.title, al.id, al.title, n.client, floor(extract(epoch from n.started_at))::bigint
+        \\select a.id, a.name, t.id, t.title, al.id, al.title, n.client, floor(extract(epoch from n.started_at))::bigint,
+        \\  (select '/v1/art/covers/' || c.key from covers c where c.user_id = n.user_id and c.track_id = n.track_id)
         \\from now_playing n
         \\join tracks t on t.id = n.track_id
         \\join artists a on a.id = t.artist_id
@@ -71,6 +73,7 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         album: ?struct { id: i64, title: []const u8 },
         client: ?[]const u8,
         started_at: i64,
+        cover: ?[]const u8,
     };
     const now_playing: ?NowPlaying = if (playing) |row| .{
         .artist = .{ .id = row.artist_id, .name = row.artist },
@@ -78,6 +81,7 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         .album = if (row.album_id) |id| .{ .id = id, .title = row.album.? } else null,
         .client = row.client,
         .started_at = row.started_at,
+        .cover = row.cover,
     } else null;
     try res.json(.{
         .username = user.username,

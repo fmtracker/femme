@@ -16,7 +16,8 @@ jobs:
       - uses: cachix/cachix-action@v16
         with:
           name: devenv
-      - run: nix profile install nixpkgs#devenv
+      # Pinned to a revision with a prebuilt devenv: the newest one does not always build.
+      - run: nix profile install github:NixOS/nixpkgs/5845f98838c97f955775009bea141c8e442b692c#devenv
       - run: devenv shell -- check
       - run: devenv shell -- scripts/mutation-check.sh
       - if: github.event_name == 'pull_request'

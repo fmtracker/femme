@@ -1,0 +1,76 @@
+//! The only writer of covers: images a user supplied for their own plays of a track, for music no
+//! art source knows. They never replace what other users see.
+const std = @import("std");
+const App = @import("app.zig").App;
+const art = @import("art.zig");
+const auth = @import("auth.zig");
+const catalog = @import("catalog.zig");
+const db = @import("db/db.zig");
+
+const Allocator = std.mem.Allocator;
+
+pub const max_image = 1024 * 1024;
+const max_per_user = 100 * 1024 * 1024;
+/// A replaced image keeps its space until the database cleans up, so the total alone does not bound it.
+const max_per_hour = 500;
+
+pub const Outcome = enum { stored, no_track, not_image, too_large, full, too_many };
+
+/// Sets the user's cover for a track. The same image again keeps its address.
+pub fn set(app: *App, arena: Allocator, user_id: i64, track_id: i64, image: []const u8) !Outcome {
+    if (image.len > max_image) return .too_large;
+    if (art.imageType(image) == null) return .not_image;
+    const key = std.fmt.bytesToHex(try auth.newSecret(app.io), .lower);
+
+    // No connection is held while waiting for a slot.
+    try app.cover_slots.wait(app.io);
+    defer app.cover_slots.post(app.io);
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    // Players send the same image with every play.
+    const Known = struct { same: bool };
+    if ((try db.one(Known, conn, arena, "select exists(select 1 from covers where user_id = $1 and track_id = $2 and image = $3)", .{ user_id, track_id, image })).?.same) return .stored;
+
+    try conn.begin();
+    errdefer db.rollback(conn);
+    // One writer per user at a time, so two uploads cannot both fit in the last free space.
+    _ = try conn.exec("select 1 from users where id = $1 for update", .{user_id});
+    const State = struct { track: bool, used: i64 };
+    const state = (try db.one(State, conn, arena,
+        \\select exists(select 1 from tracks where id = $2),
+        \\  (select coalesce(sum(octet_length(image)), 0)::bigint from covers where user_id = $1 and track_id <> $2)
+    , .{ user_id, track_id })).?;
+    const refused: ?Outcome = if (!state.track)
+        .no_track
+    else if (state.used + @as(i64, @intCast(image.len)) > max_per_user) // at most 1 MB
+        .full
+    else if (try auth.hit(conn, try std.fmt.allocPrint(arena, "cover:{d}", .{user_id}), 60 * 60) > max_per_hour)
+        .too_many
+    else
+        null;
+    if (refused) |outcome| {
+        try conn.rollback();
+        return outcome;
+    }
+    _ = try conn.exec(
+        \\insert into covers (user_id, track_id, key, image) values ($1, $2, $3, $4)
+        \\on conflict (user_id, track_id) do update set key = excluded.key, image = excluded.image
+    , .{ user_id, track_id, &key, image });
+    try conn.commit();
+    return .stored;
+}
+
+/// Sets the cover a play came with. The track exists: its play has just been stored.
+pub fn setEncoded(app: *App, arena: Allocator, user_id: i64, artist: []const u8, title: []const u8, base64: []const u8) !Outcome {
+    const decoder = std.base64.standard.Decoder;
+    const length = decoder.calcSizeForSlice(base64) catch return .not_image;
+    if (length > max_image) return .too_large;
+    const image = try arena.alloc(u8, length);
+    decoder.decode(image, base64) catch return .not_image;
+    const track_id = track: {
+        const conn = try app.pool.acquire();
+        defer app.pool.release(conn);
+        break :track try catalog.findByName(conn, .tracks, catalog.cleanText(artist) orelse return .no_track, catalog.cleanText(title) orelse return .no_track);
+    };
+    return set(app, arena, user_id, track_id orelse return .no_track, image);
+}

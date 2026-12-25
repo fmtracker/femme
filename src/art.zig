@@ -1,8 +1,11 @@
 //! Cover art from liebe, then the Cover Art Archive, then a placeholder: a known album or artist
-//! always has an image. Nothing is stored here; liebe caches.
+//! always has an image. Nothing of it is stored here; liebe caches. Covers users supplied for their
+//! own plays are served from the database.
 const std = @import("std");
 const httpz = @import("httpz");
 const api = @import("api/common.zig");
+const auth = @import("auth.zig");
+const covers = @import("covers.zig");
 const db = @import("db/db.zig");
 const upstream = @import("upstream.zig");
 const App = @import("app.zig").App;
@@ -19,6 +22,9 @@ const placeholder = @embedFile("placeholder.svg");
 pub fn routes(router: anytype) void {
     router.get("/v1/art/albums/:id", albumArt, .{});
     router.get("/v1/art/artists/:id", artistArt, .{});
+    router.get("/v1/art/covers/:key", coverArt, .{});
+    router.put("/v1/me/covers/:track", setCover, .{});
+    router.delete("/v1/me/covers/:track", removeCover, .{});
 }
 
 const Size = enum {
@@ -39,7 +45,7 @@ const Size = enum {
 const Image = struct { source: []const u8, content_type: []const u8, body: []const u8 };
 
 /// What the bytes are, whatever the server called them; null for anything but JPEG, PNG and WebP.
-fn imageType(body: []const u8) ?[]const u8 {
+pub fn imageType(body: []const u8) ?[]const u8 {
     if (std.mem.startsWith(u8, body, "\xff\xd8\xff")) return "image/jpeg";
     if (std.mem.startsWith(u8, body, "\x89PNG\r\n\x1a\n")) return "image/png";
     if (body.len >= 12 and std.mem.eql(u8, body[0..4], "RIFF") and std.mem.eql(u8, body[8..12], "WEBP")) return "image/webp";
@@ -120,6 +126,39 @@ fn albumArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
         image = try fetch(app, res.arena, "coverartarchive", url);
     };
     send(res, image);
+}
+
+/// Whoever has the address may see it: pages load images without a token.
+fn coverArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const key = req.param("key").?;
+    if (auth.parseSecret(key) == null) return api.fail(res, .not_found, "no such cover");
+    const Cover = struct { image: []const u8 };
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    const cover = try db.one(Cover, conn, res.arena, "select image from covers where key = $1", .{key}) orelse
+        return api.fail(res, .not_found, "no such cover");
+    send(res, .{ .source = "user", .content_type = imageType(cover.image) orelse return error.NotAnImage, .body = cover.image });
+}
+
+/// The body is the image itself.
+fn setCover(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .scrobble) orelse return;
+    const track_id = std.fmt.parseInt(i64, req.param("track").?, 10) catch return api.fail(res, .not_found, "no such track");
+    switch (try covers.set(context.app, req.arena, caller.user_id, track_id, req.body() orelse "")) {
+        .stored => res.status = 204,
+        .no_track => try api.fail(res, .not_found, "no such track"),
+        .not_image => try api.fail(res, .invalid_request, "send a JPEG, PNG or WebP image"),
+        .too_large => try api.fail(res, .invalid_request, "a cover is at most 1 MB"),
+        .full => try api.fail(res, .invalid_request, "your covers use all of their 100 MB, remove some first"),
+        .too_many => try api.fail(res, .rate_limited, "at most 500 new covers an hour, try again later"),
+    }
+}
+
+fn removeCover(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const caller = try context.require(req, res, .scrobble) orelse return;
+    const track_id = std.fmt.parseInt(i64, req.param("track").?, 10) catch return api.fail(res, .not_found, "no such track");
+    _ = try context.app.pool.exec("delete from covers where user_id = $1 and track_id = $2", .{ caller.user_id, track_id });
+    res.status = 204;
 }
 
 fn artistArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {

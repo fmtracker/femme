@@ -40,7 +40,8 @@ API key. There is no secret, so nothing has to be hidden in a program or typed i
 
 - Web and desktop apps: OAuth 2.0 authorization code with PKCE (S256), starting at `/oauth/authorize`.
 - Bots, TVs and terminal players: the device flow, starting at `/oauth/device_authorization`.
-- Scopes: `scrobble`, which covers loves too, and `read:private`. No scope reaches account management.
+- Scopes: `scrobble`, which also allows loving music and setting your own covers, and `read:private`.
+  No scope reaches account management.
 - Tokens come from `/oauth/token` and last until the user or the app revokes them.
 
 The website named by `FEMME_WEB_URL` serves the consent pages `/oauth/authorize` and
@@ -50,6 +51,19 @@ The website named by `FEMME_WEB_URL` serves the consent pages `/oauth/authorize`
 Players: ListenBrainz-compatible ones take the server's base URL and an API token from
 `POST /v1/me/tokens`. Last.fm-compatible ones take `<base>/2.0/`. Every route is in
 `openapi/openapi.yaml`, served at `/openapi.yaml`.
+
+## Your own covers
+
+A player can send an image for music no art source knows. Add `cover`, a base64 JPEG, PNG or WebP
+image, to a play in `POST /v1/scrobbles` or to `PUT /v1/now-playing`. `PUT /v1/me/covers/{track}`
+takes the image itself as the body.
+
+The cover shows on that user's plays of the track, in our API and in `user.getRecentTracks`. Other
+users keep the usual art.
+
+An image is at most 1 MB, one user's covers 100 MB, and a user can send 500 new images an hour. A
+cover past these limits is refused and its play is stored. A request over 2 MB is refused whole, so
+send plays with covers a few at a time.
 
 ## Last.fm-compatible reads
 

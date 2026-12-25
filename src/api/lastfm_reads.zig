@@ -114,12 +114,21 @@ fn link(call: Call, comptime kind: []const u8, id: anytype) ![]const u8 {
     return std.fmt.allocPrint(call.req.arena, format, .{ base, id });
 }
 
+/// Last.fm's sizes and ours.
+const sizes = [_][2][]const u8{ .{ "small", "small" }, .{ "medium", "small" }, .{ "large", "medium" }, .{ "extralarge", "large" } };
+
+/// A cover the user supplied has one size.
+fn sameImage(call: Call, url: []const u8) ![]const Image {
+    const out = try call.req.arena.alloc(Image, sizes.len);
+    for (sizes, out) |name, *image| image.* = .{ .size = name[0], .@"#text" = url };
+    return out;
+}
+
 /// The album cover, or the artist's picture for something without an album.
 fn images(call: Call, album_id: ?i64, artist_id: i64) ![]const Image {
-    const names = [_][2][]const u8{ .{ "small", "small" }, .{ "medium", "small" }, .{ "large", "medium" }, .{ "extralarge", "large" } };
-    const out = try call.req.arena.alloc(Image, names.len);
+    const out = try call.req.arena.alloc(Image, sizes.len);
     const base = if (album_id) |id| try link(call, "art/albums", id) else try link(call, "art/artists", artist_id);
-    for (names, out) |name, *image| image.* = .{
+    for (sizes, out) |name, *image| image.* = .{
         .size = name[0],
         .@"#text" = if (base.len == 0) "" else try std.fmt.allocPrint(call.req.arena, "{s}?size={s}", .{ base, name[1] }),
     };
@@ -214,11 +223,13 @@ fn recentTracks(call: Call, conn: *pg.Conn, user: users.PublicUser, comptime ext
         album_id: ?i64,
         album: []const u8,
         loved: []const u8,
+        cover: ?[]const u8,
         uts: ?[]const u8,
         date: ?[]const u8,
     };
     const columns = "select a.id, a.name, coalesce(a.mbid::text, ''), t.id, t.title, coalesce(t.mbid::text, ''), al.id, coalesce(al.title, '')," ++
-        " exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id)::int::text, ";
+        " exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id)::int::text," ++
+        " (select c.key from covers c where c.user_id = s.user_id and c.track_id = s.track_id), ";
     const joins = " join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id left join albums al on al.id = s.album_id";
     // Only on the first page and outside `limit`, where Last.fm has it too.
     const playing: []const Row = if (page.number > 1) &.{} else try db.all(Row, conn, arena, columns ++ "null::text, null::text from now_playing s" ++ joins ++
@@ -255,7 +266,7 @@ fn recentTracks(call: Call, conn: *pg.Conn, user: users.PublicUser, comptime ext
             .album = .{ .mbid = "", .@"#text" = row.album },
             .mbid = row.track_mbid,
             .url = try link(call, "tracks", row.track_id),
-            .image = try images(call, row.album_id, row.artist_id),
+            .image = if (row.cover) |key| try sameImage(call, try link(call, "art/covers", key)) else try images(call, row.album_id, row.artist_id),
             .loved = if (extended) row.loved else null,
             .date = if (row.uts) |uts| .{ .uts = uts, .@"#text" = row.date.? } else null,
             .@"@attr" = if (row.uts == null) .{ .nowplaying = "true" } else null,
