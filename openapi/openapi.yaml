@@ -2,7 +2,7 @@ openapi: "3.1.0"
 info:
   title: femme
   version: "0.1.0"
-  description: "Listening tracker API: scrobbling, statistics, discovery and cover art. Times are Unix seconds. Reads without a token are rate limited per address; send an app's client_id as X-Api-Key or api_key for a higher limit."
+  description: "Listening tracker API: scrobbling, statistics, discovery and cover art. Times are Unix seconds. Reads without a token are rate limited per address; send an app's client_id as X-Api-Key or api_key for a higher limit. Each counted read has the headers X-RateLimit-Limit, X-RateLimit-Remaining and X-RateLimit-Reset-In, the seconds until the count starts over. A successful read has an ETag: send it back as If-None-Match, and an unchanged answer is an empty 304, which still counts as a read. Art, exports and streams have none."
 servers:
   - url: "/"
 paths:
@@ -80,6 +80,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/User"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -190,6 +192,8 @@ paths:
                     type: array
                     items:
                       "$ref": "#/components/schemas/Token"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -329,6 +333,8 @@ paths:
                 type: array
                 items:
                   "$ref": "#/components/schemas/Neighbour"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -362,6 +368,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Recommendations"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "401":
@@ -549,6 +557,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Profile"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
   "/v1/users/{username}/now-playing":
@@ -606,6 +616,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/History"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -629,6 +641,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Summary"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -660,6 +674,8 @@ paths:
                 type: array
                 items:
                   "$ref": "#/components/schemas/Bucket"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -710,6 +726,8 @@ paths:
                     type: array
                     items:
                       "$ref": "#/components/schemas/TopItem"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -730,6 +748,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Similarity"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "404":
@@ -779,6 +799,8 @@ paths:
                     type: array
                     items:
                       "$ref": "#/components/schemas/Correction"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -871,6 +893,8 @@ paths:
                     type: array
                     items:
                       "$ref": "#/components/schemas/Import"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -891,6 +915,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Import"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -988,6 +1014,8 @@ paths:
           content:
             application/json:
               schema: {"type":"object","required":["items","next"],"properties":{"items":{"type":"array","items":{"type":"object","required":["id","name","artist","loved_at"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"type":["string","null"],"description":"Null for an artist"},"loved_at":{"type":"integer"}}}},"next":{"type":["string","null"],"description":"Pass as before for the next page"}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -1031,6 +1059,8 @@ paths:
           content:
             application/json:
               schema: {"type":"object","properties":{"artists":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"albums":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"tracks":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
   /v1/artists:
@@ -1060,6 +1090,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Artist"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -1096,6 +1128,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Album"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -1132,6 +1166,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Track"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -1152,6 +1188,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Artist"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
   "/v1/albums/{id}":
@@ -1170,6 +1208,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Album"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
   "/v1/tracks/{id}":
@@ -1188,6 +1228,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Track"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
   /v1/genres:
@@ -1229,6 +1271,8 @@ paths:
                     type: array
                     items:
                       "$ref": "#/components/schemas/Named"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
   "/v1/genres/{id}":
@@ -1244,6 +1288,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/GenrePage"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
   "/v1/art/albums/{id}":
@@ -1546,6 +1592,8 @@ paths:
           content:
             application/xml: {}
             application/json: {}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           description: "Last.fm errors 3, 6, 10 and 29"
         "403":
@@ -1643,6 +1691,8 @@ paths:
           content:
             application/json:
               schema: {"type":"object","required":["apps"],"properties":{"apps":{"type":"array","items":{"type":"object","required":["id","client_id","name","redirect_uris","created_at"],"properties":{"id":{"type":"integer"},"client_id":{"type":"string"},"name":{"type":"string"},"redirect_uris":{"type":"array","items":{"type":"string"}},"created_at":{"type":"integer"}}}}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -1699,6 +1749,8 @@ paths:
           content:
             application/json:
               schema: {"type":"object","required":["name","owner"],"properties":{"name":{"type":"string"},"owner":{"type":"string"}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
         "429":
@@ -1783,6 +1835,8 @@ paths:
           content:
             application/json:
               schema: {"type":"object","required":["name","owner","scope"],"properties":{"name":{"type":"string"},"owner":{"type":"string"},"scope":{"type":"string","description":"Space separated: scrobble, read:private"}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -1862,6 +1916,8 @@ paths:
           content:
             application/json:
               schema: {"type":"object","required":["authorizations"],"properties":{"authorizations":{"type":"array","items":{"type":"object","required":["client_id","name","owner","scope","created_at"],"properties":{"client_id":{"type":"string"},"name":{"type":"string"},"owner":{"type":"string"},"scope":{"type":"string","description":"Space separated: scrobble, read:private"},"created_at":{"type":"integer"}}}}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -1979,8 +2035,15 @@ components:
         application/json:
           schema:
             "$ref": "#/components/schemas/Error"
+    NotModified:
+      description: The answer still has the ETag sent as If-None-Match
     RateLimited:
       description: Rate Limited
+      headers:
+        Retry-After:
+          description: Seconds to wait. Refused reads, streams, exports and uploads have it.
+          schema:
+            type: integer
       content:
         application/json:
           schema:

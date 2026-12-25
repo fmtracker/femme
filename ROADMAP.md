@@ -113,6 +113,13 @@ Done when: a user can move to another server with one file, and a wrong name can
 
 Done when: a now-playing widget updates by itself without polling.
 
+## 13. Cheap and predictable reads
+
+- [x] What is left of the limit, on every counted read
+- [x] No download when nothing changed
+
+Done when: an app can poll without guessing its limit or fetching the same data twice.
+
 ## Not scheduled
 
 - Website and mobile apps (separate projects)

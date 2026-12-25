@@ -209,8 +209,8 @@ pub const TestApp = struct {
         var incoming = try outgoing.receiveHead(&.{});
         const head = try arena.dupe(u8, incoming.head.bytes);
         const status: u16 = @backingInt(incoming.head.status);
-        // 204 and HEAD responses have no body to wait for.
-        if (status == 204 or method == .HEAD) return .{ .status = status, .head = head, .body = "" };
+        // 204, 304 and HEAD responses have no body to wait for.
+        if (status == 204 or status == 304 or method == .HEAD) return .{ .status = status, .head = head, .body = "" };
         const reader = incoming.reader(&.{});
         return .{ .status = status, .head = head, .body = try reader.allocRemaining(arena, .unlimited) };
     }

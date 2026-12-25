@@ -1,0 +1,12 @@
+Expect-fail: counted reads say what is left of the limit
+--- a/src/auth.zig
++++ b/src/auth.zig
+@@ -165,7 +165,7 @@
+         \\  window_start = case when r.window_start < now() - make_interval(secs => $2::int) then now() else r.window_start end,
+         \\  count = case when r.window_start < now() - make_interval(secs => $2::int) then 1 else r.count + 1 end
+         // A request that waited for the row can be older than the window it lands in.
+-        \\returning count, least($2::int, greatest(1, ceil($2::int - extract(epoch from now() - window_start))))::int
++        \\returning count, $2::int
+     , .{ bucket, window_seconds })).?;
+     const count = try row.get(i32, 0);
+     const reset_in = try row.get(i32, 1);

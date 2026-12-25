@@ -35,6 +35,7 @@ pub const Method = enum {
 };
 
 pub fn handle(call: Call, method: Method) !void {
+    call.context.is_read = true;
     const pool = call.context.app.pool;
     const key = try call.param("sk");
     var caller: ?auth.Identity = null;
@@ -44,9 +45,8 @@ pub fn handle(call: Call, method: Method) !void {
         caller = try auth.authenticate(conn, call.req.arena, text);
     }
     if (caller == null) {
-        const read = try call.context.countRead(call.req, try call.param("api_key"));
+        const read = try call.context.countRead(call.req, call.res, try call.param("api_key"));
         if (!read.allowed) {
-            call.res.header("Retry-After", "60");
             // multi-scrobbler retries only when the message says "rate limit".
             return call.fail(.rate_limited, "rate limit exceeded, try again in a minute");
         }

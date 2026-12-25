@@ -1,12 +1,12 @@
 Expect-fail: anonymous reads are limited, a key raises the limit and a signed-in user has none
 --- a/src/app.zig
 +++ b/src/app.zig
-@@ -109,7 +109,7 @@
+@@ -151,7 +151,7 @@
  
      /// Signed-in callers read freely; everyone else is counted. Answers the request itself when refused.
      fn admitRead(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !bool {
 -        if (try context.identify(req, "Bearer") != null) return true;
 +        if (req.header("authorization") != null) return true;
          const key = req.header("x-api-key") orelse (try req.query()).get("api_key");
-         const read = try context.countRead(req, key);
+         const read = try context.countRead(req, res, key);
          if (!read.allowed) {

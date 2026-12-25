@@ -53,11 +53,42 @@ pub const App = struct {
 
     pub fn dispatch(app: *App, action: httpz.Action(*RequestContext), req: *httpz.Request, res: *httpz.Response) !void {
         var context: RequestContext = .{ .app = app };
+        // A browser hides every other header from a page on another origin.
+        if (app.config.cors_origin != null) res.header("Access-Control-Expose-Headers", "ETag, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset-In");
         // Art is exempt: one page shows many images, and upstream fetches have their own cap.
         if (req.method == .GET and std.mem.startsWith(u8, req.url.path, "/v1/") and !std.mem.startsWith(u8, req.url.path, "/v1/art/")) {
+            context.is_read = true;
             if (!try context.admitRead(req, res)) return;
         }
         try action(&context, req, res);
+        if (context.is_read and req.method == .GET) try answerUnchanged(req, res);
+    }
+
+    /// Names the body with a hash, and leaves it out when the client already has that one.
+    fn answerUnchanged(req: *httpz.Request, res: *httpz.Response) !void {
+        // A stream or an export has already been sent.
+        if (res.written or res.chunked or res.status != 200) return;
+        const buffered = res.buffer.writer.buffered();
+        const body = if (buffered.len > 0) buffered else res.body;
+        // Weak, because a proxy may compress the body.
+        const tag = try std.fmt.allocPrint(res.arena, "W/\"{x:0>16}\"", .{std.hash.Wyhash.hash(0, body)});
+        res.header("ETag", tag);
+        // The answer can depend on the caller, and it is only good after asking again.
+        res.header("Cache-Control", "private, no-cache");
+        if (!matches(req.header("if-none-match") orelse return, tag)) return;
+        res.status = 304;
+        res.content_type = null;
+        res.clearWriter();
+        res.body = "";
+    }
+
+    fn matches(list: []const u8, tag: []const u8) bool {
+        var tags = std.mem.splitScalar(u8, list, ',');
+        while (tags.next()) |part| {
+            const known = std.mem.trim(u8, part, " \t");
+            if (std.mem.eql(u8, known, "*") or std.mem.eql(u8, std.mem.cutPrefix(u8, known, "W/") orelse known, tag[2..])) return true;
+        }
+        return false;
     }
 
     pub fn notFound(_: *App, _: *httpz.Request, res: *httpz.Response) !void {
@@ -87,6 +118,8 @@ pub const RequestContext = struct {
     app: *App,
     /// The `Bearer` caller once looked up.
     bearer: ??auth.Identity = null,
+    /// Whether the answer is data to be read, and not a token or the result of a change.
+    is_read: bool = false,
 
     /// Who the `Authorization: <scheme> <token>` header names, if it names anyone.
     pub fn identify(context: *RequestContext, req: *httpz.Request, scheme: []const u8) !?auth.Identity {
@@ -120,9 +153,8 @@ pub const RequestContext = struct {
     fn admitRead(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !bool {
         if (try context.identify(req, "Bearer") != null) return true;
         const key = req.header("x-api-key") orelse (try req.query()).get("api_key");
-        const read = try context.countRead(req, key);
+        const read = try context.countRead(req, res, key);
         if (!read.allowed) {
-            res.header("Retry-After", "60");
             try api.fail(res, .rate_limited, "too many requests, try again later");
             return false;
         }
@@ -135,7 +167,8 @@ pub const RequestContext = struct {
 
     /// Counts one read against the client's address, with a higher limit when a known API key is
     /// sent. Keys are public and free to make, so more of them from one address buy nothing.
-    pub fn countRead(context: *RequestContext, req: *httpz.Request, key: ?[]const u8) !struct { allowed: bool, known_key: bool } {
+    /// The response says how much is left.
+    pub fn countRead(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, key: ?[]const u8) !struct { allowed: bool, known_key: bool } {
         const config = context.app.config;
         const ip = try context.clientIp(req);
         const conn = try context.app.pool.acquire();
@@ -143,9 +176,17 @@ pub const RequestContext = struct {
         // Parsing first keeps bytes the database would reject out of the query.
         const known = if (key) |client_id| auth.parseSecret(client_id) != null and try oauth.appExists(conn, client_id) else false;
         const limit = if (known) config.key_rate else config.anon_rate;
+        if (limit == 0) return .{ .allowed = true, .known_key = known };
         const bucket = try std.fmt.allocPrint(req.arena, "{s}:{s}", .{ if (known) "key" else "read", ip });
         // Unknown keys are counted too, or guessing them would be free.
-        return .{ .allowed = limit == 0 or try auth.hit(conn, bucket, 60) <= limit, .known_key = known };
+        const hit = try auth.hitWindow(conn, bucket, 60);
+        const count: u32 = @intCast(hit.count); // starts at 1 and only grows
+        const reset_in = try std.fmt.allocPrint(res.arena, "{d}", .{hit.reset_in});
+        res.header("X-RateLimit-Limit", try std.fmt.allocPrint(res.arena, "{d}", .{limit}));
+        res.header("X-RateLimit-Remaining", try std.fmt.allocPrint(res.arena, "{d}", .{limit -| count}));
+        res.header("X-RateLimit-Reset-In", reset_in);
+        if (count > limit) res.header("Retry-After", reset_in);
+        return .{ .allowed = count <= limit, .known_key = known };
     }
 
     pub fn clientIp(context: *RequestContext, req: *httpz.Request) ![]const u8 {
@@ -208,7 +249,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     if (app.config.cors_origin) |origin| {
         middlewares[1] = try server.middleware(httpz.middleware.Cors, .{
             .origin = origin,
-            .headers = "Authorization, Content-Type, X-Api-Key",
+            .headers = "Authorization, Content-Type, If-None-Match, X-Api-Key",
             .methods = "GET, POST, PUT, PATCH, DELETE",
             .max_age = "86400",
         });
