@@ -486,6 +486,9 @@ test "files of the export tools for Last.fm are read, and loved tracks never bec
         "[{\"track\":[" ++ playing ++ "," ++ track ++ "],\"@attr\":{\"user\":\"q\",\"totalPages\":\"1\"}}]",
         "[{\"@attr\":{\"user\":\"q\"},\"track\":" ++ track ++ "}]",
         "[[" ++ playing ++ "," ++ track ++ "],[]]",
+        // mainstream.ghan.nl writes a page of one track as the track.
+        "[[" ++ playing ++ "]," ++ track ++ "]",
+        "[" ++ track ++ "]",
     }) |json| {
         const again = try import(t, user, json);
         try expectEqual(1, again.total);
@@ -497,12 +500,42 @@ test "files of the export tools for Last.fm are read, and loved tracks never bec
     try expectEqual(1, minutes.accepted);
     try expectEqual(1, minutes.duplicates);
 
+    // It drops the second that keeps repeats of an undated track apart. The first two are stored already.
+    const repeat = "Old,,Song,\"13 Feb 2005, 10:20\"\n";
+    const repeats = repeat ++ repeat ++ repeat;
+    const undated_minutes = try import(t, user, repeats);
+    try expectEqual(1, undated_minutes.accepted);
+    try expectEqual(2, undated_minutes.duplicates);
+    try expectEqual(3, (try import(t, user, repeats)).duplicates);
+    // Names that look like the start of JSON.
+    for ([_][]const u8{ "{proof}", "[] " }) |artist| try expectEqual(1, (try import(t, user, try std.fmt.allocPrint(t.arena.allocator(), "{s},,Song,\"10 Jun 2008, 08:00\"\n", .{artist}))).accepted);
+
     const plays = try t.count("select count(*) from scrobbles");
     try expectEqual(400, (try upload(t, user.token, header ++ "\"1213031760\",\"09 Jun 2008, 17:16\",\"Björk\",\"\",\"\",\"\",\"Hunter\",\"\"\r\n")).status);
     const loved = try import(t, user, "[{\"track\":[{\"artist\":{\"url\":\"\",\"name\":\"Björk\",\"mbid\":\"\"},\"date\":{\"uts\":\"1213031760\",\"#text\":\"\"},\"mbid\":\"\",\"url\":\"\",\"name\":\"Hunter\"}],\"@attr\":{\"user\":\"q\"}}]");
     try expectEqual(1, loved.accepted);
     try expectEqual(plays, try t.count("select count(*) from scrobbles"));
     try expectEqual(1, try t.count("select count(*) from loves l join tracks x on x.id = l.item_id where l.kind = 'tracks' and x.title = 'Hunter' and l.loved_at = to_timestamp(1213031760)"));
+}
+
+test "a file with too many entries is refused as such, in every format" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("rae");
+    const arena = t.arena.allocator();
+    for ([_][3][]const u8{
+        .{ "", "1700000000,,a,,b,,c,\n", "" },
+        .{ "", "a,b,c,\"10 Jun 2008, 08:00\"\n", "" },
+        .{ "", "{\"artist\":\"a\",\"title\":\"b\",\"listened_at\":1700000000}\n", "" },
+        .{ "[", "{\"artist\":\"a\",\"title\":\"b\",\"listened_at\":1700000000},", "{}]" },
+    }) |format| {
+        const rows = try arena.alloc(u8, format[1].len * 500_001);
+        for (0..500_001) |i| @memcpy(rows[i * format[1].len ..][0..format[1].len], format[1]);
+        const refused = try upload(t, user.token, try std.mem.concat(arena, u8, &.{ format[0], rows, format[2] }));
+        try expectEqual(413, refused.status);
+        try expect(std.mem.find(u8, refused.body, "500,000 entries") != null);
+    }
+    try expectEqual(0, try t.count("select count(*) from imports"));
 }
 
 test "a cover may come before its play" {

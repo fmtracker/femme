@@ -68,7 +68,8 @@ send plays with covers a few at a time.
 ## Your data
 
 `GET /v1/me/export` returns everything you have in one file, with one JSON object per line: your
-plays, loves, corrections and covers. `POST /v1/me/imports` takes a file of at most 32 MB back in:
+plays, loves, corrections and covers. `POST /v1/me/imports` takes a file of at most 32 MB and 500,000
+entries back in:
 
 | From | What to send |
 |---|---|
@@ -88,8 +89,8 @@ history as a file. We read what these write:
 
 - [lastfm.ghan.nl/export](https://lastfm.ghan.nl/export/) and
   [mainstream.ghan.nl](https://mainstream.ghan.nl/export.html), which keep the exact time. Pick
-  **Scrobbles** and **CSV**. For loved tracks pick **JSON**, because their CSV looks like plays and is
-  refused.
+  **Scrobbles** and **CSV**. For loved tracks pick **JSON**. Their CSV looks like a history without
+  any album, so a CSV file without one is refused. Such a history needs JSON too.
 - [lastfm-to-csv](https://benjaminbenben.com/lastfm-to-csv/), which keeps only the minute.
 
 Use the file of one tool, not of both. A large CSV file can be split like the one above. femme never
@@ -97,9 +98,9 @@ reads your history from Last.fm itself: the terms of its API do not allow keepin
 
 The answer has an `id`. `GET /v1/me/imports/{id}` shows how far the worker is, so `femme worker` must
 run. Sending a file again adds nothing. A play from another service within 30 seconds of another play of
-the same track counts as the same play, or within a minute when only the minute is known. From Spotify,
-plays under 30 seconds, podcasts and private sessions are left out. Covers in an export count against
-the limits under "Your own covers".
+the same track counts as the same play, or within a minute when the imported file has only the
+minute. From Spotify, plays under 30 seconds, podcasts and private sessions are left out. Covers in an
+export count against the limits under "Your own covers".
 
 Three ways to fix history, all with a session token:
 
