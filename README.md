@@ -63,11 +63,13 @@ Reads without a token are counted per address and minute. Each one says where yo
 | `X-RateLimit-Reset-In` | seconds until the count starts over |
 | `Retry-After` | on a refused read, seconds to wait |
 
-Reads with a user's token have no limit and no such headers. Cover art is not counted.
+Reads with a user's token have no limit and no such headers. A browser that read the same address
+without a token before can still show the old ones, so ignore them when you send a token. Cover art is
+not counted.
 
-A read of `/v1` or `/2.0/` also has an `ETag`. Send its value back as `If-None-Match`, and the answer is
-an empty `304` while nothing has changed. That saves the download, but it still counts as a read.
-Browsers do this by themselves.
+A successful `GET` of `/v1` or `/2.0/` also has an `ETag`, except for art, exports and streams. Send its
+value back as `If-None-Match`, and the answer is an empty `304` while nothing has changed. That saves the
+download, but it still counts as a read. Browsers do this by themselves.
 
 ## Live now playing
 

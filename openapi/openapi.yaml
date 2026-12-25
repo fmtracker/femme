@@ -2041,7 +2041,7 @@ components:
       description: Rate Limited
       headers:
         Retry-After:
-          description: Seconds to wait. Only refused reads and streams have it.
+          description: Seconds to wait. Refused reads, streams, exports and uploads have it.
           schema:
             type: integer
       content:

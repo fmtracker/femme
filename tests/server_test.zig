@@ -119,6 +119,9 @@ test "counted reads say what is left of the limit" {
     const late = try t.request(.GET, "/v1/users/gil", &.{}, null);
     const wait = try std.fmt.parseInt(u8, late.header("retry-after").?, 10);
     try std.testing.expect(wait > 10 and wait <= 20);
+    // As when another request started the window a moment later than this one began.
+    _ = try t.pool.exec("update rate_limits set window_start = now() + interval '5 seconds'", .{});
+    try std.testing.expectEqualStrings("60", (try t.request(.GET, "/v1/users/gil", &.{}, null)).header("retry-after").?);
 
     const own = try t.json(.GET, "/v1/users/gil", user.token, null);
     try std.testing.expectEqual(200, own.status);
