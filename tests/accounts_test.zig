@@ -308,6 +308,9 @@ test "IPv6 clients are rate limited by their /64" {
     const first = try femme.auth.clientIp(a, false, try std.Io.net.IpAddress.parseLiteral("[2001:db8:1:2::1]:1000"), null);
     const second = try femme.auth.clientIp(a, false, try std.Io.net.IpAddress.parseLiteral("[2001:db8:1:2:ffff::9]:2000"), null);
     const other = try femme.auth.clientIp(a, false, try std.Io.net.IpAddress.parseLiteral("[2001:db8:1:3::1]:1000"), null);
+    const mapped = try femme.auth.clientIp(a, false, try std.Io.net.IpAddress.parseLiteral("[::ffff:192.0.2.1]:1000"), null);
+    const plain = try femme.auth.clientIp(a, false, try std.Io.net.IpAddress.parseLiteral("192.0.2.1:2000"), null);
+    try std.testing.expectEqualStrings(plain, mapped);
     try expectString(first, second);
     try expect(!std.mem.eql(u8, first, other));
 }
