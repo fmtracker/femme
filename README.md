@@ -164,6 +164,13 @@ Three ways to fix history, all with a session token:
 - `DELETE /v1/scrobbles` deletes all plays that match a filter, such as `?artist=12` or
   `?source=import`.
 
+Artists with several names, such as "Ke$ha" and "Kesha", become one artist for everyone. femme joins
+them when both have the same MusicBrainz id, and MusicBrainz lists the other name as an alias or the
+names differ in punctuation only. Plays, loves and covers move to the name MusicBrainz uses. The old
+name and the old id go on finding the artist. A user cannot opt out of it, but can give the artist
+another name with a correction. If MusicBrainz was wrong, `femme split <old artist id>` takes the two
+apart for good. Plays sent under the old name since then stay where they are.
+
 ## Last.fm-compatible reads
 
 Reading is free for everyone and stays free. Apps written for Last.fm can read from `<base>/2.0/`

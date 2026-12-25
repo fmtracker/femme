@@ -173,7 +173,7 @@ fn artistArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
     const artist = blk: {
         const conn = try app.pool.acquire();
         defer app.pool.release(conn);
-        break :blk try db.one(Artist, conn, req.arena, "select name from artists where id = $1", .{id}) orelse
+        break :blk try db.one(Artist, conn, req.arena, "select a.name from artists x join artists a on a.id = coalesce(x.redirect_id, x.id) where x.id = $1", .{id}) orelse
             return api.fail(res, .not_found, "no such artist");
     };
     send(res, try fetch(app, res.arena, "liebe", try liebeUrl(res.arena, app.config.liebe_url, artist.name, null, size)));

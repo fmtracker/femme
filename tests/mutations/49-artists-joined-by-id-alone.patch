@@ -1,0 +1,12 @@
+Expect-fail: artists stay apart without both the id and the name
+--- a/src/redirects.zig
++++ b/src/redirects.zig
+@@ -15,7 +15,7 @@
+     const right = catalog.cleanText(name) orelse return;
+     const Artist = struct { id: i64, name: []const u8 };
+     const known = "select id, name from artists where mbid = $1 and redirect_id is null and not kept_apart" ++
+-        " and match_key(name) in (select match_key(n) from unnest($2::text || $3::text[]) as n)";
++        " and (match_key(name) is not null or name in (select match_key(n) from unnest($2::text || $3::text[]) as n))";
+     if ((try db.all(Artist, conn, arena, known, .{ mbid, right, aliases })).len < 2) return settle(conn, arena, right);
+ 
+     try conn.begin();

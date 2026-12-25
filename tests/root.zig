@@ -18,4 +18,5 @@ test {
     _ = @import("covers_test.zig");
     _ = @import("history_test.zig");
     _ = @import("live_test.zig");
+    _ = @import("redirects_test.zig");
 }

@@ -1,7 +1,7 @@
 Expect-fail: genres that arrive later reach users who only love the music
 --- a/src/enrich.zig
 +++ b/src/enrich.zig
-@@ -428,7 +428,7 @@ pub const Enricher = struct {
+@@ -457,7 +457,7 @@
              _ = try conn.exec("insert into track_genres select $1, genre_id, votes from artist_genres where artist_id = $2 on conflict do nothing", .{ track.id, track.artist_id });
          }
          _ = try conn.exec("update users set taste_dirty = true where id in (select user_id from scrobbles where track_id = $1" ++
@@ -10,7 +10,7 @@ Expect-fail: genres that arrive later reach users who only love the music
          try conn.commit();
      }
  
-@@ -538,9 +538,7 @@ pub const Enricher = struct {
+@@ -576,9 +576,7 @@
          _ = try conn.exec(
              \\update users set taste_dirty = true where id in (
              \\  select s.user_id from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1

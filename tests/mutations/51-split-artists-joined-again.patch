@@ -1,0 +1,12 @@
+Expect-fail: artists joined by mistake can be split for good
+--- a/src/redirects.zig
++++ b/src/redirects.zig
+@@ -101,7 +101,7 @@
+         return false;
+     };
+     // Looked up again for the genres.
+-    _ = try conn.exec("update artists set redirect_id = null, kept_apart = true, enrich_state = 'pending', enrich_after = now() where id = $1", .{id});
++    _ = try conn.exec("update artists set redirect_id = null, kept_apart = false, enrich_state = 'pending', enrich_after = now() where id = $1", .{id});
+     inline for (.{ "track", "album" }) |one| {
+         const table = one ++ "s";
+         _ = try conn.exec("insert into " ++ table ++ " (artist_id, title, title_key) select distinct on (text_key(title)) $1::bigint, title, text_key(title) from (" ++

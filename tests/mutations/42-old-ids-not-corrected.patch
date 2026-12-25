@@ -1,12 +1,12 @@
 Expect-fail: loves and covers follow corrections made before them, by name and by an old id
 --- a/src/corrections.zig
 +++ b/src/corrections.zig
-@@ -65,7 +65,7 @@
-         inline .albums, .tracks => |known| try db.one(Name, conn, arena, "select a.name, x.title from " ++ @tagName(known) ++ " x join artists a on a.id = x.artist_id where x.id = $1", .{id}),
+@@ -75,7 +75,7 @@
+         inline .albums, .tracks => |known| try db.one(Item, conn, arena, "select x.id, a.name, x.title from " ++ @tagName(known) ++ " x join artists a on a.id = x.artist_id where x.id = $1", .{id}),
      } orelse return null;
      const rules = try load(conn, arena, user_id);
--    if (!rules.any) return id;
-+    if (rules.version >= 0) return id;
+-    if (!rules.any) return name.id;
++    if (rules.version >= 0) return name.id;
      const album = kind == .albums;
      const out = try apply(conn, arena, user_id, rules, .{
          .artist = name.artist,

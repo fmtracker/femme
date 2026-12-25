@@ -31,7 +31,7 @@ fn itemId(conn: *pg.Conn, req: *httpz.Request, res: *httpz.Response, comptime ki
         .tracks => "track",
     };
     if (req.param("id")) |text| {
-        if (std.fmt.parseInt(i64, text, 10)) |id| return id else |_| {}
+        if (std.fmt.parseInt(i64, text, 10)) |id| return if (kind == .artists) try catalog.followArtist(conn, id) else id else |_| {}
         try api.fail(res, .not_found, missing);
         return null;
     }

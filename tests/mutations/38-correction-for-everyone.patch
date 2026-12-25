@@ -1,12 +1,12 @@
 Expect-fail: a corrected artist is right in the past, in new plays and for this user only
 --- a/src/corrections.zig
 +++ b/src/corrections.zig
-@@ -156,7 +156,7 @@
-         _ = try conn.exec("delete from scrobbles where id in (select id from (" ++
-             "select s.id, row_number() over (partition by coalesce(m.new, s.track_id), s.listened_at order by m.new nulls first, s.id) as n" ++
-             " from scrobbles s left join " ++ moves ++ " on m.old = s.track_id where s.user_id = $1 and s.track_id = any($2::bigint[] || $3::bigint[])) ranked where n > 1)", args);
--        _ = try conn.exec("update scrobbles s set track_id = m.new from " ++ moves ++ " where s.user_id = $1 and s.track_id = m.old", args);
-+        _ = try conn.exec("update scrobbles s set track_id = m.new from " ++ moves ++ " where s.user_id >= $1 and s.track_id = m.old", args);
-         _ = try conn.exec("update now_playing p set track_id = m.new from " ++ moves ++ " where p.user_id = $1 and p.track_id = m.old", args);
-         _ = try conn.exec("delete from covers where user_id = $1 and track_id in (select track_id from (" ++
-             "select c.track_id, row_number() over (partition by coalesce(m.new, c.track_id) order by m.new nulls first, c.track_id) as n" ++
+@@ -261,7 +261,7 @@
+ }
+ 
+ inline fn of(comptime whose: Whose, comptime row: []const u8) []const u8 {
+-    return if (whose == .one) row ++ ".user_id = $1" else "$1::bigint is null";
++    return if (whose == .one) row ++ ".user_id >= $1" else "$1::bigint is null";
+ }
+ 
+ /// `sql` gives the old and the new id of each.

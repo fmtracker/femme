@@ -217,7 +217,7 @@ pub fn delete(app: *App, user_id: i64, filter: Filter) !i64 {
         \\  and ($3::bigint is null or t.artist_id = $3) and ($4::bigint is null or s.album_id = $4) and ($5::bigint is null or s.track_id = $5)
         \\  and ($6::bigint is null or s.listened_at >= to_timestamp($6::bigint)) and ($7::bigint is null or s.listened_at < to_timestamp($7::bigint))
         \\  and ($8::text is null or s.source = $8)
-    , .{ user_id, filter.ids, filter.artist, filter.album, filter.track, filter.from, filter.to, if (filter.source) |source| @as(?[]const u8, @tagName(source)) else null });
+    , .{ user_id, filter.ids, if (filter.artist) |id| try catalog.followArtist(conn, id) else null, filter.album, filter.track, filter.from, filter.to, if (filter.source) |source| @as(?[]const u8, @tagName(source)) else null });
     if ((deleted orelse 0) == 0) {
         try conn.rollback();
         return 0;

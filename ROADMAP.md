@@ -103,6 +103,7 @@ Done when: an app can find any known artist, album or track and show the user's 
 - [x] Import of that file, ListenBrainz exports and Spotify's extended streaming history
 - [x] Import of the files that export tools for Last.fm write
 - [x] Editing a play, deleting many at once, and names that are always corrected
+- [x] One artist for all the names MusicBrainz knows it by
 
 Done when: a user can move to another server with one file, and a wrong name can be fixed once and for all.
 
