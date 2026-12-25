@@ -1,4 +1,8 @@
-{pkgs, ...}: {
+{
+  config,
+  pkgs,
+  ...
+}: {
   languages.zig.enable = true;
 
   packages = [pkgs.git pkgs.shellcheck pkgs.typos pkgs.postgresql_17];
@@ -10,6 +14,22 @@
     listen_addresses = "127.0.0.1";
     initialDatabases = [{name = "femme";}];
     initialScript = "CREATE ROLE femme SUPERUSER LOGIN;";
+  };
+
+  # devenv picks another port when 5432 is taken.
+  env.FEMME_DATABASE_URL = "postgresql://femme@127.0.0.1:${toString config.processes.postgres.ports.main.value}/femme";
+
+  tasks."femme:migrate" = {
+    exec = "zig build && zig-out/bin/femme migrate";
+    after = ["devenv:processes:postgres"];
+  };
+  processes.serve = {
+    exec = "exec zig-out/bin/femme serve";
+    after = ["femme:migrate"];
+  };
+  processes.worker = {
+    exec = "exec zig-out/bin/femme worker";
+    after = ["femme:migrate"];
   };
 
   # scripts/check.sh is the single gate; `check fast` is its cheap tier.
