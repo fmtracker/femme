@@ -52,6 +52,20 @@ Players: ListenBrainz-compatible ones take the server's base URL and an API toke
 `POST /v1/me/tokens`. Last.fm-compatible ones take `<base>/2.0/`. Every route is in
 `openapi/openapi.yaml`, served at `/openapi.yaml`.
 
+## Live now playing
+
+`GET /v1/users/{username}/now-playing` is a stream of server-sent events, so a widget needs no polling:
+
+```js
+const live = new EventSource("https://api.example.org/v1/users/ada/now-playing")
+live.addEventListener("now_playing", (event) => show(JSON.parse(event.data))) // null when nothing plays
+```
+
+The first event comes at once, and another within about a second of each change. Streams of a private
+profile need a token that may read it. One address can hold 50 streams, and all of them together at
+most 4000. Each stream is an open file: the server takes fewer when its limit (`ulimit -n`) is below 4700.
+A page on another website needs `FEMME_CORS_ORIGIN`.
+
 ## Your own covers
 
 A player can send an image for music no art source knows. Add `cover`, a base64 JPEG, PNG or WebP

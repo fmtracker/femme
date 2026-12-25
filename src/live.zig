@@ -1,0 +1,207 @@
+//! What users are playing: once, or as a stream of server-sent events.
+//!
+//! One task per process asks the database every second about everyone being watched and tells the
+//! listeners what changed. That also covers what no request announces: a track that ran out, a
+//! correction, a profile that became private, and changes made through another process.
+const std = @import("std");
+const httpz = @import("httpz");
+const pg = @import("pg");
+const App = @import("app.zig").App;
+const db = @import("db/db.zig");
+
+const linux = std.os.linux;
+const log = std.log.scoped(.live);
+const Allocator = std.mem.Allocator;
+
+pub const NowPlaying = struct {
+    artist: struct { id: i64, name: []const u8 },
+    track: struct { id: i64, title: []const u8 },
+    album: ?struct { id: i64, title: []const u8 },
+    client: ?[]const u8,
+    started_at: i64,
+    cover: ?[]const u8,
+};
+
+const Current = struct { user_id: i64, is_private: bool, now_playing: ?NowPlaying };
+
+/// What each of these users plays, leaving out users that are gone.
+pub fn current(conn: *pg.Conn, arena: Allocator, user_ids: []const i64) ![]const Current {
+    const Row = struct {
+        user_id: i64,
+        is_private: bool,
+        artist_id: ?i64,
+        artist: ?[]const u8,
+        track_id: ?i64,
+        title: ?[]const u8,
+        album_id: ?i64,
+        album: ?[]const u8,
+        client: ?[]const u8,
+        started_at: ?i64,
+        cover: ?[]const u8,
+    };
+    const rows = try db.all(Row, conn, arena,
+        \\select u.id, u.is_private, a.id, a.name, t.id, t.title, al.id, al.title, n.client, floor(extract(epoch from n.started_at))::bigint,
+        \\  (select '/v1/art/covers/' || c.key from covers c where c.user_id = n.user_id and c.track_id = n.track_id)
+        \\from users u
+        \\left join now_playing n on n.user_id = u.id and n.expires_at > now()
+        \\left join tracks t on t.id = n.track_id
+        \\left join artists a on a.id = t.artist_id
+        \\left join albums al on al.id = n.album_id
+        \\where u.id = any($1::bigint[])
+    , .{user_ids});
+    const found = try arena.alloc(Current, rows.len);
+    for (rows, found) |row, *out| out.* = .{
+        .user_id = row.user_id,
+        .is_private = row.is_private,
+        .now_playing = if (row.track_id) |track_id| .{
+            .artist = .{ .id = row.artist_id.?, .name = row.artist.? },
+            .track = .{ .id = track_id, .title = row.title.? },
+            .album = if (row.album_id) |id| .{ .id = id, .title = row.album.? } else null,
+            .client = row.client,
+            .started_at = row.started_at.?,
+            .cover = row.cover,
+        } else null,
+    };
+    return found;
+}
+
+pub const max_per_address = 50;
+const max_listeners = 4000;
+/// Open files kept for everything else: requests, the database and art.
+const reserved_files = 700;
+/// Proxies close a connection that stays silent for longer.
+const beat_seconds = 15;
+
+const Listener = struct {
+    stream: std.Io.net.Stream,
+    user_id: i64,
+    /// The token that may see this user even when private.
+    owner_token: ?i64,
+    /// Hashes of the client's address and of the last event.
+    address: u64,
+    sent: u64,
+
+    /// False when the client is gone or does not keep up. An event is far smaller than the send
+    /// buffer, so one that does not fit at once means that many went unread.
+    fn send(listener: Listener, bytes: []const u8) bool {
+        const sent = linux.sendto(listener.stream.socket.handle, bytes.ptr, bytes.len, linux.MSG.DONTWAIT | linux.MSG.NOSIGNAL, null, 0);
+        return linux.errno(sent) == .SUCCESS and sent == bytes.len;
+    }
+
+    fn hungUp(listener: Listener) bool {
+        var byte: [1]u8 = undefined;
+        return linux.recvfrom(listener.stream.socket.handle, &byte, 1, linux.MSG.DONTWAIT | linux.MSG.PEEK, null, null) == 0;
+    }
+};
+
+pub const Live = struct {
+    mutex: std.Io.Mutex = .init,
+    /// Requests only append. Only the task removes.
+    listeners: std.ArrayList(Listener) = .empty,
+    task: ?std.Io.Future(void) = null,
+
+    pub fn deinit(live: *Live, io: std.Io, allocator: Allocator) void {
+        if (live.task) |*task| task.cancel(io);
+        for (live.listeners.items) |listener| listener.stream.close(io);
+        live.listeners.deinit(allocator);
+    }
+
+    pub const Viewer = struct { user_id: i64, owner_token: ?i64, address: []const u8 };
+
+    /// Answers with a stream that starts with `now`. False when there are too many.
+    pub fn join(live: *Live, app: *App, res: *httpz.Response, viewer: Viewer, now: ?NowPlaying) !bool {
+        const first = try event(res.arena, now);
+        const address = std.hash.Wyhash.hash(0, viewer.address);
+        const files = try std.posix.getrlimit(.NOFILE);
+        try live.mutex.lock(app.io);
+        defer live.mutex.unlock(app.io);
+        if (live.listeners.items.len >= @min(max_listeners, files.cur -| reserved_files)) return false;
+        var same: usize = 0;
+        for (live.listeners.items) |listener| same += @intFromBool(listener.address == address);
+        if (same >= max_per_address) return false;
+        try live.listeners.ensureUnusedCapacity(app.allocator, 1);
+        if (live.task == null) live.task = try app.io.concurrent(run, .{ live, app });
+
+        const listener: Listener = .{
+            .stream = try res.startEventStreamSync(),
+            .user_id = viewer.user_id,
+            .owner_token = viewer.owner_token,
+            .address = address,
+            .sent = std.hash.Wyhash.hash(0, first),
+        };
+        if (listener.send(first)) live.listeners.appendAssumeCapacity(listener) else listener.stream.close(app.io);
+        return true;
+    }
+
+    fn run(live: *Live, app: *App) void {
+        var failing = false;
+        var seconds: u32 = 0;
+        while (true) {
+            app.io.sleep(.fromSeconds(1), .awake) catch return;
+            seconds = (seconds + 1) % beat_seconds;
+            if (live.update(app, seconds == 0)) {
+                failing = false;
+            } else |err| {
+                if (err == error.Canceled) return;
+                if (!failing) log.warn("updates stopped: {t}", .{err});
+                failing = true;
+            }
+        }
+    }
+
+    fn update(live: *Live, app: *App, beat: bool) !void {
+        var arena_state: std.heap.ArenaAllocator = .init(app.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+
+        var users: std.ArrayList(i64) = .empty;
+        var tokens: std.ArrayList(i64) = .empty;
+        {
+            try live.mutex.lock(app.io);
+            defer live.mutex.unlock(app.io);
+            for (live.listeners.items) |listener| {
+                try users.append(arena, listener.user_id);
+                if (listener.owner_token) |token| try tokens.append(arena, token);
+            }
+        }
+        if (users.items.len == 0) return;
+
+        const Seen = struct { is_private: bool, event: []const u8, hash: u64 };
+        var seen: std.AutoHashMapUnmanaged(i64, Seen) = .empty;
+        var valid: std.AutoHashMapUnmanaged(i64, void) = .empty;
+        {
+            const conn = try app.pool.acquire();
+            defer app.pool.release(conn);
+            for (try current(conn, arena, users.items)) |user| {
+                const text = try event(arena, user.now_playing);
+                try seen.put(arena, user.user_id, .{ .is_private = user.is_private, .event = text, .hash = std.hash.Wyhash.hash(0, text) });
+            }
+            const Token = struct { id: i64 };
+            if (tokens.items.len > 0) for (try db.all(Token, conn, arena, "select id from tokens where id = any($1::bigint[]) and (expires_at is null or expires_at > now())", .{tokens.items})) |token| {
+                try valid.put(arena, token.id, {});
+            };
+        }
+
+        try live.mutex.lock(app.io);
+        defer live.mutex.unlock(app.io);
+        // Later ones joined after the question was asked. Going down, a removal moves only listeners already served.
+        var i = users.items.len;
+        while (i > 0) {
+            i -= 1;
+            const listener = &live.listeners.items[i];
+            const stays = stays: {
+                const user = seen.get(listener.user_id) orelse break :stays false;
+                if (user.is_private and (listener.owner_token == null or !valid.contains(listener.owner_token.?))) break :stays false;
+                if (listener.hungUp()) break :stays false;
+                if (user.hash == listener.sent) break :stays !beat or listener.send(":\n\n");
+                listener.sent = user.hash;
+                break :stays listener.send(user.event);
+            };
+            if (!stays) live.listeners.swapRemove(i).stream.close(app.io);
+        }
+    }
+};
+
+fn event(arena: Allocator, now: ?NowPlaying) ![]const u8 {
+    return std.fmt.allocPrint(arena, "event: now_playing\ndata: {f}\n\n", .{std.json.fmt(now, .{})});
+}

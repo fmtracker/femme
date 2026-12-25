@@ -551,6 +551,29 @@ paths:
                 "$ref": "#/components/schemas/Profile"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/now-playing":
+    get:
+      operationId: streamNowPlaying
+      summary: What is playing, live
+      description: "Server-sent events, for EventSource in a browser. The first now_playing event says what is playing, and another follows within about a second of each change. Its data is a NowPlaying object, or null when nothing plays. A comment line every 15 seconds keeps the connection open. The stream ends when the profile turns private or the token stops working. One address can hold 50 streams."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Success
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
   "/v1/users/{username}/scrobbles":
     get:
       operationId: history

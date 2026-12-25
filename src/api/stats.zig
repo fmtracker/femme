@@ -4,12 +4,14 @@ const httpz = @import("httpz");
 const pg = @import("pg");
 const api = @import("common.zig");
 const db = @import("../db/db.zig");
+const live = @import("../live.zig");
 const stats = @import("../stats.zig");
 const users = @import("users.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
 pub fn routes(router: anytype) void {
     router.get("/v1/users/:username", profile, .{});
+    router.get("/v1/users/:username/now-playing", stream, .{});
     router.get("/v1/users/:username/stats/summary", summary, .{});
     router.get("/v1/users/:username/stats/activity", activity, .{});
     router.get("/v1/users/:username/top/:kind", top, .{});
@@ -41,56 +43,41 @@ fn range(req: *httpz.Request, res: *httpz.Response, conn: *pg.Conn) !?stats.Rang
     return out;
 }
 
-const Playing = struct {
-    artist_id: i64,
-    artist: []const u8,
-    track_id: i64,
-    title: []const u8,
-    album_id: ?i64,
-    album: ?[]const u8,
-    client: ?[]const u8,
-    started_at: i64,
-    cover: ?[]const u8,
-};
-
 fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const user = try users.loadVisibleUser(context, req, res) orelse return;
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
     const totals = try stats.totals(conn, req.arena, user.id, .{});
-    const playing = try db.one(Playing, conn, req.arena,
-        \\select a.id, a.name, t.id, t.title, al.id, al.title, n.client, floor(extract(epoch from n.started_at))::bigint,
-        \\  (select '/v1/art/covers/' || c.key from covers c where c.user_id = n.user_id and c.track_id = n.track_id)
-        \\from now_playing n
-        \\join tracks t on t.id = n.track_id
-        \\join artists a on a.id = t.artist_id
-        \\left join albums al on al.id = n.album_id
-        \\where n.user_id = $1 and n.expires_at > now()
-    , .{user.id});
-    const NowPlaying = struct {
-        artist: struct { id: i64, name: []const u8 },
-        track: struct { id: i64, title: []const u8 },
-        album: ?struct { id: i64, title: []const u8 },
-        client: ?[]const u8,
-        started_at: i64,
-        cover: ?[]const u8,
-    };
-    const now_playing: ?NowPlaying = if (playing) |row| .{
-        .artist = .{ .id = row.artist_id, .name = row.artist },
-        .track = .{ .id = row.track_id, .title = row.title },
-        .album = if (row.album_id) |id| .{ .id = id, .title = row.album.? } else null,
-        .client = row.client,
-        .started_at = row.started_at,
-        .cover = row.cover,
-    } else null;
+    const current = try live.current(conn, req.arena, &.{user.id});
     try res.json(.{
         .username = user.username,
         .created_at = user.created_at,
         .plays = totals.plays,
         .listening_ms = totals.listening_ms,
         .unknown_duration_plays = totals.unknown_duration_plays,
-        .now_playing = now_playing,
+        .now_playing = if (current.len > 0) current[0].now_playing else null,
     }, .{});
+}
+
+/// The first event says what is playing, and each later one what changed.
+fn stream(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const user = try users.loadVisibleUser(context, req, res) orelse return;
+    const caller = try context.identify(req, "Bearer");
+    const current = current: {
+        const conn = try context.app.pool.acquire();
+        defer context.app.pool.release(conn);
+        break :current try live.current(conn, req.arena, &.{user.id});
+    };
+    // nginx would hold events back otherwise.
+    res.header("X-Accel-Buffering", "no");
+    const viewer: live.Live.Viewer = .{
+        .user_id = user.id,
+        .owner_token = if (users.isOwner(user, caller)) caller.?.token_id else null,
+        .address = try context.clientIp(req),
+    };
+    if (try context.app.live.join(context.app, res, viewer, if (current.len > 0) current[0].now_playing else null)) return;
+    res.header("Retry-After", "60");
+    try api.fail(res, .rate_limited, "too many open streams, try again later");
 }
 
 fn summary(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {

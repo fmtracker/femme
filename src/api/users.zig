@@ -14,8 +14,13 @@ pub const PublicUser = struct { id: i64, username: []const u8, is_private: bool,
 pub fn findVisible(conn: *pg.Conn, arena: std.mem.Allocator, username: []const u8, caller: ?auth.Identity) !?PublicUser {
     if (!auth.validUsername(username)) return null;
     const user = try db.one(PublicUser, conn, arena, "select id, username, is_private, extract(epoch from created_at)::bigint from users where username_key = lower($1)", .{username}) orelse return null;
-    const own = if (caller) |identity| identity.user_id == user.id and (identity.kind != .app or identity.scopes.read_private) else false;
-    return if (!user.is_private or own) user else null;
+    return if (!user.is_private or isOwner(user, caller)) user else null;
+}
+
+/// Whether `caller` may see this user even when private.
+pub fn isOwner(user: PublicUser, caller: ?auth.Identity) bool {
+    const identity = caller orelse return false;
+    return identity.user_id == user.id and (identity.kind != .app or identity.scopes.read_private);
 }
 
 /// The `:username` of a `/v1/users/...` route. Without one to show, this has already answered 404
