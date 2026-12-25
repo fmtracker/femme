@@ -36,6 +36,10 @@ insert into scrobbles (user_id, track_id, album_id, listened_at, source)
 select u.id, t.id, al.id, to_timestamp(1600000000 + i * 75), 'native'
 from generate_series(1, 200000) i join users u on u.username = 'u' || (1 + i % 40)
 cross join albums al cross join lateral (select min(id) as id from tracks where artist_id = al.artist_id) t;
+-- 50,000 plays of the last 7 days by u1 to u40, for the charts.
+insert into scrobbles (user_id, track_id, listened_at, source)
+select u.id, 1 + (i * 11) % 20000, now() - make_interval(secs => i * 12), 'native'
+from generate_series(1, 50000) i join users u on u.username = 'u' || (1 + i % 40);
 insert into loves (user_id, kind, item_id) select u.id, 'tracks', t.id from users u join tracks t on t.id % 40 = 0 where u.username = 'u0';
 insert into tokens (user_id, kind, token_hash) select id, 'api', sha256('\x00000000000000000000000000000001') from users where username = 'u0';
 analyze;
@@ -58,6 +62,7 @@ status=0
 lastfm="/2.0/?api_key=x&format=json&user=u0&username=u1&method"
 hit="artist=artist%201&album=hit%20album&track=track%201000"
 for path in /v1/users/u0/{stats/summary,top/artists,"stats/activity?bucket=day",scrobbles,"loves?kind=tracks"} \
+  /v1/artists/1/top/tracks /v1/charts/artists /v1/albums/1/tracks \
   "/v1/search?q=tra" "/v1/search?q=a" "/v1/search?q=ist%20999&kind=artists" "/v1/tracks?artist=artist%201&title=track%201000" "/v1/artists/1" \
   "$lastfm=user.getInfo" "$lastfm=user.getRecentTracks&limit=200" "$lastfm=user.getRecentTracks&limit=200&page=1000" "$lastfm=user.getTopArtists" "${lastfm/user=u0/user=u1}=user.getTopAlbums" "$lastfm=user.getTopTracks" "$lastfm=user.getTopTags" \
   "$lastfm=artist.getInfo&$hit" "$lastfm=album.getInfo&$hit" "$lastfm=track.getInfo&$hit"; do

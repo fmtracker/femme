@@ -8,6 +8,7 @@ test {
     _ = @import("lastfm_test.zig");
     _ = @import("lastfm_reads_test.zig");
     _ = @import("stats_test.zig");
+    _ = @import("charts_test.zig");
     _ = @import("enrich_test.zig");
     _ = @import("discovery_test.zig");
     _ = @import("art_test.zig");

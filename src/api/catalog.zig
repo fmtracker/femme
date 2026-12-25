@@ -18,6 +18,11 @@ pub fn routes(router: anytype) void {
     router.get("/v1/albums", album, .{});
     router.get("/v1/tracks", track, .{});
     router.get("/v1/search", search, .{});
+    router.get("/v1/artists/:id/top/:kind", artistTop, .{});
+    router.get("/v1/albums/:id/tracks", albumTracks, .{});
+    router.get("/v1/artists/:id/listeners", listeners(.artists), .{});
+    router.get("/v1/albums/:id/listeners", listeners(.albums), .{});
+    router.get("/v1/tracks/:id/listeners", listeners(.tracks), .{});
 }
 
 const Genre = struct { id: i64, name: []const u8, votes: i64 };
@@ -164,6 +169,81 @@ fn search(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
         @field(out, @tagName(kind)) = found;
     };
     try res.json(out, .{ .emit_null_optional_fields = false });
+}
+
+/// The item in the path when it is there. Otherwise this has already answered 404 and returns null.
+fn existing(conn: *pg.Conn, req: *httpz.Request, res: *httpz.Response, comptime kind: Kind) !?i64 {
+    const id = try itemId(conn, req, res, kind) orelse return null;
+    const Found = struct { id: i64 };
+    if (try db.one(Found, conn, req.arena, "select id from " ++ @tagName(kind) ++ " where id = $1", .{id}) != null) return id;
+    try api.fail(res, .not_found, switch (kind) {
+        .artists => "no such artist",
+        .albums => "no such album",
+        .tracks => "no such track",
+    });
+    return null;
+}
+
+fn artistTop(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const Of = enum { tracks, albums };
+    const kind = std.meta.stringToEnum(Of, req.param("kind").?) orelse return api.fail(res, .not_found, "no such top list");
+    const query = try req.query();
+    const limit = api.intParam(u32, query.get("limit"), 50, 1, 200) catch return api.fail(res, .invalid_request, "limit is 1 to 200");
+    const offset = api.intParam(u32, query.get("offset"), 0, 0, 1_000_000_000) catch return api.fail(res, .invalid_request, "offset is 0 or more");
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    const id = try existing(conn, req, res, .artists) orelse return;
+    const Item = struct { id: i64, name: []const u8, plays: i64, listeners: i64 };
+    const sql: []const u8 = switch (kind) {
+        .tracks => "select t.id, t.title, " ++ totals ++ " from tracks t join scrobbles s on s.track_id = t.id" ++
+            " where t.artist_id = $1 group by t.id order by 3 desc, t.title_key, t.id limit $2 offset $3",
+        .albums => "select al.id, al.title, " ++ totals ++ " from albums al join scrobbles s on s.album_id = al.id" ++
+            " where al.artist_id = $1 group by al.id order by 3 desc, al.title_key, al.id limit $2 offset $3",
+    };
+    try res.json(.{ .items = try db.all(Item, conn, req.arena, sql, .{ id, limit, offset }) }, .{});
+}
+
+/// The tracks played from an album, most played first.
+fn albumTracks(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    const id = try existing(conn, req, res, .albums) orelse return;
+    const Row = struct { id: i64, title: []const u8, artist_id: i64, artist: []const u8, duration_ms: ?i32, plays: i64, listeners: i64 };
+    const rows = try db.all(Row, conn, req.arena, "select t.id, t.title, a.id, a.name, t.duration_ms, " ++ totals ++
+        " from scrobbles s join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id" ++
+        " where s.album_id = $1 group by t.id, a.id order by 6 desc, t.title_key, t.id limit 200", .{id});
+    const Item = struct { id: i64, title: []const u8, artist: Named, duration_ms: ?i32, plays: i64, listeners: i64 };
+    const items = try req.arena.alloc(Item, rows.len);
+    for (rows, items) |row, *item| item.* = .{
+        .id = row.id,
+        .title = row.title,
+        .artist = .{ .id = row.artist_id, .name = row.artist },
+        .duration_ms = row.duration_ms,
+        .plays = row.plays,
+        .listeners = row.listeners,
+    };
+    try res.json(.{ .items = items }, .{});
+}
+
+/// Who played an item most. Private users are never named.
+fn listeners(comptime kind: Kind) fn (*RequestContext, *httpz.Request, *httpz.Response) anyerror!void {
+    return struct {
+        fn handle(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) anyerror!void {
+            const query = try req.query();
+            const limit = api.intParam(u32, query.get("limit"), 10, 1, 50) catch return api.fail(res, .invalid_request, "limit is 1 to 50");
+            const conn = try context.app.pool.acquire();
+            defer context.app.pool.release(conn);
+            const id = try existing(conn, req, res, kind) orelse return;
+            const Item = struct { username: []const u8, plays: i64 };
+            const items = try db.all(Item, conn, req.arena, "select u.username, count(*) from scrobbles s" ++
+                " join users u on u.id = s.user_id and not u.is_private " ++ switch (kind) {
+                .artists => "join tracks t on t.id = s.track_id where t.artist_id = $1",
+                .albums => "where s.album_id = $1",
+                .tracks => "where s.track_id = $1",
+            } ++ " group by u.id order by 2 desc, u.username_key limit $2", .{ id, limit });
+            try res.json(.{ .items = items }, .{});
+        }
+    }.handle;
 }
 
 const Listened = struct { plays: i64, listeners: i64 };
