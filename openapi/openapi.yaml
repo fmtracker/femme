@@ -555,7 +555,7 @@ paths:
     get:
       operationId: streamNowPlaying
       summary: What is playing, live
-      description: "Server-sent events, for EventSource in a browser. The first now_playing event says what is playing, and another follows within about a second of each change. Its data is a NowPlaying object, or null when nothing plays. A comment line every 15 seconds keeps the connection open. The stream ends when the profile turns private or the token stops working. One address can hold 50 streams."
+      description: "Server-sent events, for EventSource in a browser. The first now_playing event says what is playing, and another follows within about a second of each change. Its data is a NowPlaying object, or null when nothing plays. A comment line every 15 seconds keeps the connection open. A private profile needs the Authorization header, which EventSource in a browser cannot send: use fetch and read the body as it arrives. The stream ends when the profile turns private or the token stops working. One address can hold 50 streams."
       security:
         - {}
         - bearer: []

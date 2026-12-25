@@ -98,12 +98,15 @@ pub const Live = struct {
     mutex: std.Io.Mutex = .init,
     /// Requests only append. Only the task removes.
     listeners: std.ArrayList(Listener) = .empty,
+    /// Addresses of streams that are being opened, which count against the limits.
+    opening: std.ArrayList(u64) = .empty,
     task: ?std.Io.Future(void) = null,
 
     pub fn deinit(live: *Live, io: std.Io, allocator: Allocator) void {
         if (live.task) |*task| task.cancel(io);
         for (live.listeners.items) |listener| listener.stream.close(io);
         live.listeners.deinit(allocator);
+        live.opening.deinit(allocator);
     }
 
     pub const Viewer = struct { user_id: i64, owner_token: ?i64, address: []const u8 };
@@ -112,24 +115,37 @@ pub const Live = struct {
     pub fn join(live: *Live, app: *App, res: *httpz.Response, viewer: Viewer, now: ?NowPlaying) !bool {
         const first = try event(res.arena, now);
         const address = std.hash.Wyhash.hash(0, viewer.address);
-        const files = try std.posix.getrlimit(.NOFILE);
-        try live.mutex.lock(app.io);
-        defer live.mutex.unlock(app.io);
-        if (live.listeners.items.len >= @min(max_listeners, files.cur -| reserved_files)) return false;
-        var same: usize = 0;
-        for (live.listeners.items) |listener| same += @intFromBool(listener.address == address);
-        if (same >= max_per_address) return false;
-        try live.listeners.ensureUnusedCapacity(app.allocator, 1);
-        if (live.task == null) live.task = try app.io.concurrent(run, .{ live, app });
+        if (!try live.reserve(app, address)) return false;
+        // A client that does not read can hold this up, so the lock is free meanwhile.
+        const opened = res.startEventStreamSync();
 
+        live.mutex.lockUncancelable(app.io);
+        defer live.mutex.unlock(app.io);
+        _ = live.opening.swapRemove(std.mem.findScalar(u64, live.opening.items, address).?);
         const listener: Listener = .{
-            .stream = try res.startEventStreamSync(),
+            .stream = try opened,
             .user_id = viewer.user_id,
             .owner_token = viewer.owner_token,
             .address = address,
             .sent = std.hash.Wyhash.hash(0, first),
         };
-        if (listener.send(first)) live.listeners.appendAssumeCapacity(listener) else listener.stream.close(app.io);
+        // The socket is ours now, so an error from here on would have httpz close it too.
+        const kept = listener.send(first) and if (live.listeners.append(app.allocator, listener)) true else |_| false;
+        if (!kept) listener.stream.close(app.io);
+        return true;
+    }
+
+    /// Takes a place for one more stream, if there is one.
+    fn reserve(live: *Live, app: *App, address: u64) !bool {
+        const files = try std.posix.getrlimit(.NOFILE);
+        try live.mutex.lock(app.io);
+        defer live.mutex.unlock(app.io);
+        if (live.listeners.items.len + live.opening.items.len >= @min(max_listeners, files.cur -| reserved_files)) return false;
+        var same = std.mem.countScalar(u64, live.opening.items, address);
+        for (live.listeners.items) |listener| same += @intFromBool(listener.address == address);
+        if (same >= max_per_address) return false;
+        if (live.task == null) live.task = try app.io.concurrent(run, .{ live, app });
+        try live.opening.append(app.allocator, address);
         return true;
     }
 

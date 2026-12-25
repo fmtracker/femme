@@ -61,10 +61,11 @@ const live = new EventSource("https://api.example.org/v1/users/ada/now-playing")
 live.addEventListener("now_playing", (event) => show(JSON.parse(event.data))) // null when nothing plays
 ```
 
-The first event comes at once, and another within about a second of each change. Streams of a private
-profile need a token that may read it. One address can hold 50 streams, and all of them together at
-most 4000. Each stream is an open file: the server takes fewer when its limit (`ulimit -n`) is below 4700.
-A page on another website needs `FEMME_CORS_ORIGIN`.
+The first event comes at once, and another within about a second of each change. A private
+profile needs an `Authorization` header with a token that may read it. The `EventSource` of a browser
+cannot send one, so use `fetch` there and read the body as it arrives, or a client on a server. One
+address can hold 50 streams, and all of them together at most 4000. Each stream is an open file, so the
+server takes fewer when its limit (`ulimit -n`) is below 4700. A page on another website needs `FEMME_CORS_ORIGIN`.
 
 ## Your own covers
 
