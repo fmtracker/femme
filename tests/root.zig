@@ -16,4 +16,5 @@ test {
     _ = @import("loves_test.zig");
     _ = @import("search_test.zig");
     _ = @import("covers_test.zig");
+    _ = @import("history_test.zig");
 }

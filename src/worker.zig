@@ -1,7 +1,8 @@
-//! `femme worker`: the only process that talks to MusicBrainz.
+//! `femme worker`: the only process that talks to MusicBrainz. It also stores imports.
 const std = @import("std");
 const App = @import("app.zig").App;
 const Enricher = @import("enrich.zig").Enricher;
+const imports = @import("imports.zig");
 const taste = @import("taste.zig");
 
 const log = std.log.scoped(.worker);
@@ -12,6 +13,17 @@ pub const Options = struct {
     /// Between attempts while another worker holds the lock.
     lock_retry: std.Io.Duration = .fromSeconds(30),
 };
+
+/// Stores waiting imports for a few seconds, then lets the other work have its turn.
+fn storeImports(app: *App) !bool {
+    const start = std.Io.Timestamp.now(app.io, .awake);
+    var stored = false;
+    while (try imports.storeNext(app)) {
+        stored = true;
+        if (start.untilNow(app.io, .awake).toMilliseconds() > 5000) break;
+    }
+    return stored;
+}
 
 /// Runs until canceled, or until the connection holding the lock drops.
 pub fn run(app: *App, options: Options) !void {
@@ -41,6 +53,12 @@ pub fn run(app: *App, options: Options) !void {
         } else |err| {
             if (err == error.Canceled) return error.Canceled;
             log.warn("taste refresh failed: {t}", .{err});
+        }
+        if (storeImports(app)) |stored| {
+            worked = worked or stored;
+        } else |err| {
+            if (err == error.Canceled) return error.Canceled;
+            log.warn("import failed: {t}", .{err});
         }
         if (!worked) try app.io.sleep(options.idle, .awake);
     }

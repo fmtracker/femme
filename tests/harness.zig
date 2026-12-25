@@ -195,6 +195,10 @@ pub const TestApp = struct {
             .keep_alive = false,
         });
         defer outgoing.deinit();
+        // After a failed write the client would use the broken connection again.
+        errdefer if (outgoing.connection) |connection| {
+            connection.closing = true;
+        };
         if (body) |bytes| {
             try outgoing.sendBodyComplete(try arena.dupe(u8, bytes));
         } else if (method.requestHasBody()) {

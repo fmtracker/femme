@@ -97,10 +97,18 @@ Done when: an app made for Last.fm shows a user's history and top lists from thi
 
 Done when: an app can find any known artist, album or track and show the user's own history with it.
 
+## 11. Taking data out and in, and fixing it
+
+- [x] One file with everything a user has
+- [x] Import of that file, ListenBrainz exports and Spotify's extended streaming history
+- [x] Editing a play, deleting many at once, and names that are always corrected
+
+Done when: a user can move to another server with one file, and a wrong name can be fixed once and for all.
+
 ## Not scheduled
 
 - Website and mobile apps (separate projects)
-- Importing history from Last.fm, ListenBrainz or Spotify
+- Importing directly from Last.fm, whose terms forbid keeping a copy of its API data
 - Password recovery, which needs an email address on the account
 - Following friends, comments and shared playlists
 

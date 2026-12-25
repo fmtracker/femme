@@ -124,7 +124,9 @@ test "the served OpenAPI document covers every route" {
         "/oauth/revoke",                       "/v1/me/authorizations",           "/v1/me/authorizations/{client_id}",
         "/v1/me/lastfm/authorize",             "/v1/me/loves/{kind}/{id}",        "/v1/users/{username}/loves",
         "/v1/art/covers/{key}",                "/v1/me/covers/{track}",           "/v1/search",
-        "/v1/artists",                         "/v1/albums",                      "/v1/tracks",
+        "/v1/me/corrections",                  "/v1/me/corrections/{id}",         "/v1/me/export",
+        "/v1/me/imports",                      "/v1/me/imports/{id}",             "/v1/artists",
+        "/v1/albums",                          "/v1/tracks",
     }) |path| {
         const key = try std.fmt.allocPrint(t.arena.allocator(), "\n  {s}:\n", .{path});
         const quoted = try std.fmt.allocPrint(t.arena.allocator(), "\n  \"{s}\":\n", .{path});

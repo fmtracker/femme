@@ -8,6 +8,7 @@ const api = @import("common.zig");
 const auth = @import("../auth.zig");
 const db = @import("../db/db.zig");
 const catalog = @import("../catalog.zig");
+const corrections = @import("../corrections.zig");
 const reads = @import("lastfm_reads.zig");
 const oauth = @import("oauth.zig");
 const scrobbles = @import("../scrobbles.zig");
@@ -379,7 +380,7 @@ fn updateNowPlaying(call: Call) !void {
     const user_id = try sessionUser(call) orelse return;
     const item = try submission(call, "", 0) orelse return call.fail(.missing_parameter, "artist and track are required");
     var outcome: scrobbles.Outcome = .accepted;
-    scrobbles.setNowPlaying(call.context.app, user_id, item) catch |err| switch (err) {
+    scrobbles.setNowPlaying(call.context.app, call.req.arena, user_id, item) catch |err| switch (err) {
         error.BadArtist => outcome = .bad_artist,
         error.BadTrack => outcome = .bad_track,
         else => return err,
@@ -401,12 +402,14 @@ fn love(call: Call, loved: bool) !void {
     const app = call.context.app;
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
+    // The love belongs with the plays, which are stored under the corrected name.
+    const item = try corrections.apply(conn, call.req.arena, user_id, try corrections.load(conn, call.req.arena, user_id), .{ .artist = artist.?, .title = title.?, .listened_at = 0 });
     // A track can be loved before anyone played it; one nobody knows cannot be loved already.
     const track_id: ?i64 = if (loved)
-        (try catalog.resolve(conn, .{ .artist = artist.?, .title = title.?, .listened_at = 0 })).track_id
+        try catalog.resolveItem(conn, .tracks, item.artist, item.title)
     else
-        try catalog.findByName(conn, .tracks, artist.?, title.?);
-    if (track_id) |id| _ = try loves.set(conn, user_id, .tracks, id, loved);
+        try catalog.findByName(conn, .tracks, item.artist, item.title);
+    if (track_id) |id| _ = try loves.set(conn, call.req.arena, user_id, .tracks, id, loved, null);
     try call.ok(@as(struct {}, .{}));
 }
 

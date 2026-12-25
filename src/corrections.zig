@@ -1,0 +1,260 @@
+//! The only writer of corrections: names a user wants replaced in everything they play.
+//!
+//! The rules of a user stay in a form where one pass gives the final name: no rule leads to a name
+//! that another rule replaces, and album and track rules use artist names that no artist rule
+//! replaces. What is stored for the user is always what that pass gives, for old plays and new ones.
+const std = @import("std");
+const pg = @import("pg");
+
+const log = std.log.scoped(.corrections);
+const App = @import("app.zig").App;
+const catalog = @import("catalog.zig");
+const db = @import("db/db.zig");
+const Submission = @import("scrobbles.zig").Submission;
+
+const Allocator = std.mem.Allocator;
+const Kind = catalog.Kind;
+
+pub const max_per_user = 1000;
+
+/// An artist, or an album or track by its artist. An artist has no title.
+pub const Name = struct {
+    artist: []const u8,
+    title: []const u8 = "",
+
+    /// The name as the catalog takes it, or null when it cannot name a `kind`.
+    pub fn clean(name: Name, kind: Kind) ?Name {
+        const artist = catalog.cleanText(name.artist) orelse return null;
+        if (kind == .artists) return if (name.title.len == 0) .{ .artist = artist } else null;
+        return .{ .artist = artist, .title = catalog.cleanText(name.title) orelse return null };
+    }
+};
+
+/// The user's rules at one moment. Names corrected with them may be stored only while `lock` agrees.
+pub const State = struct { version: i32, any: bool };
+
+pub fn load(conn: *pg.Conn, arena: Allocator, user_id: i64) !State {
+    return try db.one(State, conn, arena, "select corrections_version, exists(select 1 from corrections where user_id = $1) from users where id = $1", .{user_id}) orelse error.UserDeleted;
+}
+
+/// Takes the user's row for a write to their history, first in its transaction: this orders it
+/// against other writes and the taste refresh. False when the rules changed since `load`.
+pub fn lock(conn: *pg.Conn, user_id: i64, state: State) !bool {
+    return try conn.exec("update users set taste_dirty = true where id = $1 and corrections_version = $2", .{ user_id, state.version }) == 1;
+}
+
+/// Makes this user's corrections and a write that keeps losing to them take turns. Two numbers, so
+/// it never meets the locks of the worker.
+const turn = "(72180, hashint8($1::bigint))";
+
+/// Runs `attempt`, which gives null when the rules changed under it. New rules then wait for a second
+/// run, or a steady stream of them could hold up a large batch forever.
+pub fn retry(comptime T: type, conn: *pg.Conn, user_id: i64, comptime attempt: anytype, args: anytype) !T {
+    if (try @call(.auto, attempt, args)) |result| return result;
+    _ = try conn.exec("select pg_advisory_lock_shared" ++ turn, .{user_id});
+    // The pool keeps the session open, so the lock must be given back explicitly.
+    defer _ = conn.exec("select pg_advisory_unlock_shared" ++ turn, .{user_id}) catch |err| log.warn("unlock failed: {t}", .{err});
+    return try @call(.auto, attempt, args) orelse error.UserDeleted;
+}
+
+/// The item that `id` stands for under the user's rules, or null when there is none. Rules cannot
+/// change while the caller's transaction has the user's row, which it must take first.
+pub fn current(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, id: i64) !?i64 {
+    const name = switch (kind) {
+        .artists => try db.one(Name, conn, arena, "select name, '' from artists where id = $1", .{id}),
+        inline .albums, .tracks => |known| try db.one(Name, conn, arena, "select a.name, x.title from " ++ @tagName(known) ++ " x join artists a on a.id = x.artist_id where x.id = $1", .{id}),
+    } orelse return null;
+    const rules = try load(conn, arena, user_id);
+    if (!rules.any) return id;
+    const album = kind == .albums;
+    const out = try apply(conn, arena, user_id, rules, .{
+        .artist = name.artist,
+        .title = if (album) "" else name.title,
+        .album = if (album) name.title else null,
+        .listened_at = 0,
+    });
+    return try catalog.resolveItem(conn, kind, if (album) out.album_artist.? else out.artist, if (album) out.album.? else out.title);
+}
+
+/// The play under the names its user wants. An album keeps its artist when only the track changes.
+pub fn apply(conn: *pg.Conn, arena: Allocator, user_id: i64, state: State, item: Submission) !Submission {
+    if (!state.any) return item;
+    const Names = struct { artist: []const u8, title: []const u8, album: ?[]const u8, album_artist: ?[]const u8 };
+    const names = (try db.one(Names, conn, arena, "with n as (select coalesce(" ++ artistRule("text_key($2::text)") ++ ", $2::text) as artist," ++
+        " coalesce(" ++ artistRule("text_key($5::text)") ++ ", $5::text) as album_artist)" ++
+        " select coalesce(t.to_artist, n.artist), coalesce(t.to_title, $3::text), coalesce(al.to_title, $4::text), coalesce(al.to_artist, n.album_artist, n.artist)" ++
+        " from n left join corrections t on " ++ titleRule("t", "tracks", "n.artist", "text_key($3::text)") ++
+        " left join corrections al on " ++ titleRule("al", "albums", "coalesce(n.album_artist, n.artist)", "text_key($4::text)"), .{ user_id, item.artist, item.title, item.album, item.album_artist })).?;
+    var out = item;
+    out.artist = names.artist;
+    out.title = names.title;
+    out.album = names.album;
+    out.album_artist = names.album_artist;
+    // It identified the track by its old name.
+    if (!std.mem.eql(u8, item.artist, out.artist) or !std.mem.eql(u8, item.title, out.title)) out.recording_mbid = null;
+    return out;
+}
+
+/// What the user calls an artist, or null when no rule replaces the name.
+inline fn artistRule(comptime key: []const u8) []const u8 {
+    return "(select to_artist from corrections where user_id = $1 and kind = 'artists' and text_key(from_artist) = " ++ key ++ " and text_key(from_title) = '')";
+}
+
+inline fn titleRule(comptime rule: []const u8, comptime kind: []const u8, comptime artist: []const u8, comptime title_key: []const u8) []const u8 {
+    return rule ++ ".user_id = $1 and " ++ rule ++ ".kind = '" ++ kind ++ "' and text_key(" ++ rule ++ ".from_artist) = text_key(" ++ artist ++ ") and text_key(" ++ rule ++ ".from_title) = " ++ title_key;
+}
+
+pub const Outcome = union(enum) { added: i64, same_name, full };
+
+/// Replaces `from` with `to` in the user's past plays, loves and covers, and in every play to come.
+/// Both names passed `clean`.
+pub fn add(app: *App, arena: Allocator, user_id: i64, kind: Kind, from: Name, to: Name) !Outcome {
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    const outcome = try store(conn, arena, user_id, kind, from, to);
+    // The rule counts for new plays from here on. This is repeated by the next correction if cut short.
+    if (outcome == .added) try fixPast(conn, arena, user_id);
+    return outcome;
+}
+
+fn store(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, from: Name, to: Name) !Outcome {
+    try conn.begin();
+    errdefer db.rollback(conn);
+    // Before the user's row, which a write holding its turn still needs.
+    _ = try conn.exec("select pg_advisory_xact_lock" ++ turn, .{user_id});
+    _ = try conn.exec("update users set corrections_version = corrections_version + 1 where id = $1", .{user_id});
+    const Artists = struct { from: []const u8, to: []const u8, same: bool };
+    const artists = if (kind == .artists)
+        // The new name may have been replaced before, unless by this very artist.
+        (try db.one(Artists, conn, arena, "select $2::text, case when text_key(r.name) <> text_key($2::text) then r.name else $3::text end, text_key($2::text) = text_key($3::text)" ++
+            " from (select " ++ artistRule("text_key($3::text)") ++ " as name) r", .{ user_id, from.artist, to.artist })).?
+    else
+        (try db.one(Artists, conn, arena, "with n as (select coalesce(" ++ artistRule("text_key($2::text)") ++ ", $2::text) as old, coalesce(" ++ artistRule("text_key($3::text)") ++ ", $3::text) as new)" ++
+            " select old, new, text_key(old) = text_key(new) and text_key($4::text) = text_key($5::text) from n", .{ user_id, from.artist, to.artist, from.title, to.title })).?;
+    if (artists.same) {
+        try conn.rollback();
+        return .same_name;
+    }
+
+    // Going back takes the older rule's place. Any other rule for the new name still counts.
+    _ = try conn.exec("delete from corrections where user_id = $1 and kind = $2 and text_key(from_artist) = text_key($3) and text_key(from_title) = text_key($4)" ++
+        " and text_key(to_artist) = text_key($5) and text_key(to_title) = text_key($6)", .{ user_id, @tagName(kind), artists.to, to.title, artists.from, from.title });
+    const Row = struct { id: i64 };
+    const row = try db.one(Row, conn, arena,
+        \\insert into corrections (user_id, kind, from_artist, from_title, to_artist, to_title)
+        \\select $1, $2, $3, $4, $5, $6 where (select count(*) from corrections where user_id = $1) < $7::int
+        \\  or exists(select 1 from corrections where user_id = $1 and kind = $2 and text_key(from_artist) = text_key($3) and text_key(from_title) = text_key($4))
+        \\on conflict (user_id, kind, text_key(from_artist), text_key(from_title))
+        \\do update set to_artist = excluded.to_artist, to_title = excluded.to_title returning id
+    , .{ user_id, @tagName(kind), artists.from, from.title, artists.to, to.title, @as(i32, max_per_user) }) orelse {
+        try conn.rollback();
+        return .full;
+    };
+    if (kind == .artists) {
+        // Where both artists have a rule for the same title, the one of the right artist stays.
+        _ = try conn.exec(
+            \\delete from corrections r where user_id = $1 and kind <> 'artists' and text_key(from_artist) = text_key($2)
+            \\and exists(select 1 from corrections o where o.user_id = $1 and o.kind = r.kind and text_key(o.from_artist) = text_key($3) and text_key(o.from_title) = text_key(r.from_title))
+        , .{ user_id, artists.from, artists.to });
+        _ = try conn.exec("update corrections set from_artist = $3 where user_id = $1 and kind <> 'artists' and text_key(from_artist) = text_key($2)", .{ user_id, artists.from, artists.to });
+        _ = try conn.exec("update corrections set to_artist = $3 where user_id = $1 and kind <> 'artists' and text_key(to_artist) = text_key($2)", .{ user_id, artists.from, artists.to });
+    }
+    const next = "r.user_id = $1 and s.user_id = $1 and r.kind = s.kind and text_key(s.from_artist) = text_key(r.to_artist) and text_key(s.from_title) = text_key(r.to_title)";
+    // Each round halves the longest chain. What is left after ten goes in a circle.
+    for (0..10) |_| {
+        const unchanged = "r.user_id = $1 and text_key(r.from_artist) = text_key(r.to_artist) and text_key(r.from_title) = text_key(r.to_title)";
+        _ = try conn.exec("delete from corrections r where " ++ unchanged, .{user_id});
+        if (try conn.exec("update corrections r set to_artist = s.to_artist, to_title = s.to_title from corrections s where " ++ next, .{user_id}) == 0) break;
+    } else {
+        _ = try conn.exec("delete from corrections r using corrections s where " ++ next, .{user_id});
+    }
+    try conn.commit();
+    return .{ .added = row.id };
+}
+
+/// Ids to replace, and what with.
+const Moves = struct { old: []const i64, new: []const i64 };
+const moves = "unnest($2::bigint[], $3::bigint[]) as m(old, new)";
+
+/// Moves everything of the user that a rule renames. Nothing is left for a second run.
+fn fixPast(conn: *pg.Conn, arena: Allocator, user_id: i64) !void {
+    // Catalog rows come first and outside the transaction, as for scrobbles.
+    inline for (.{ Kind.tracks, Kind.albums }) |kind| try createRenamed(conn, user_id, kind);
+    _ = try conn.exec("insert into artists (name, name_key) select distinct on (text_key(name)) name, text_key(name) from (" ++ loved_artists ++ ") x order by text_key(name) on conflict do nothing", .{user_id});
+
+    try conn.begin();
+    errdefer db.rollback(conn);
+    _ = try conn.exec("update users set taste_dirty = true where id = $1", .{user_id});
+    const tracks = try findMoves(conn, arena, user_id, "select x.old, n.id from (" ++ renamed(.tracks) ++ ") x join artists a on a.name_key = text_key(x.artist) join tracks n on n.artist_id = a.id and n.title_key = text_key(x.title)");
+    const albums = try findMoves(conn, arena, user_id, "select x.old, n.id from (" ++ renamed(.albums) ++ ") x join artists a on a.name_key = text_key(x.artist) join albums n on n.artist_id = a.id and n.title_key = text_key(x.title)");
+    const artists = try findMoves(conn, arena, user_id, "select x.old, a.id from (" ++ loved_artists ++ ") x join artists a on a.name_key = text_key(x.name)");
+
+    if (tracks.old.len > 0) {
+        const args = .{ user_id, tracks.old, tracks.new };
+        // A play that exists under several of these names counts once.
+        _ = try conn.exec("delete from scrobbles where id in (select id from (" ++
+            "select s.id, row_number() over (partition by coalesce(m.new, s.track_id), s.listened_at order by m.new nulls first, s.id) as n" ++
+            " from scrobbles s left join " ++ moves ++ " on m.old = s.track_id where s.user_id = $1 and s.track_id = any($2::bigint[] || $3::bigint[])) ranked where n > 1)", args);
+        _ = try conn.exec("update scrobbles s set track_id = m.new from " ++ moves ++ " where s.user_id = $1 and s.track_id = m.old", args);
+        _ = try conn.exec("update now_playing p set track_id = m.new from " ++ moves ++ " where p.user_id = $1 and p.track_id = m.old", args);
+        _ = try conn.exec("delete from covers where user_id = $1 and track_id in (select track_id from (" ++
+            "select c.track_id, row_number() over (partition by coalesce(m.new, c.track_id) order by m.new nulls first, c.track_id) as n" ++
+            " from covers c left join " ++ moves ++ " on m.old = c.track_id where c.user_id = $1 and c.track_id = any($2::bigint[] || $3::bigint[])) ranked where n > 1)", args);
+        _ = try conn.exec("update covers c set track_id = m.new from " ++ moves ++ " where c.user_id = $1 and c.track_id = m.old", args);
+        try moveLoves(conn, "tracks", args);
+    }
+    if (albums.old.len > 0) {
+        const args = .{ user_id, albums.old, albums.new };
+        _ = try conn.exec("update scrobbles s set album_id = m.new from " ++ moves ++ " where s.user_id = $1 and s.album_id = m.old", args);
+        _ = try conn.exec("update now_playing p set album_id = m.new from " ++ moves ++ " where p.user_id = $1 and p.album_id = m.old", args);
+        try moveLoves(conn, "albums", args);
+    }
+    if (artists.old.len > 0) try moveLoves(conn, "artists", .{ user_id, artists.old, artists.new });
+    try conn.commit();
+}
+
+fn moveLoves(conn: *pg.Conn, comptime kind: []const u8, args: anytype) !void {
+    _ = try conn.exec("with gone as (delete from loves l using " ++ moves ++ " where l.user_id = $1 and l.kind = '" ++ kind ++ "' and l.item_id = m.old returning m.new, l.loved_at)" ++
+        " insert into loves (user_id, kind, item_id, loved_at) select $1, '" ++ kind ++ "', new, min(loved_at) from gone group by new" ++
+        " on conflict (user_id, kind, item_id) do update set loved_at = least(loves.loved_at, excluded.loved_at)", args);
+}
+
+fn findMoves(conn: *pg.Conn, arena: Allocator, user_id: i64, sql: []const u8) !Moves {
+    const Move = struct { old: i64, new: i64 };
+    const rows = try db.all(Move, conn, arena, sql, .{user_id});
+    const old = try arena.alloc(i64, rows.len);
+    const new = try arena.alloc(i64, rows.len);
+    for (rows, old, new) |row, *o, *n| {
+        o.* = row.old;
+        n.* = row.new;
+    }
+    return .{ .old = old, .new = new };
+}
+
+/// `(old, name)` of the loved artists of `$1` that a rule replaces.
+const loved_artists = "select a.id as old, c.to_artist as name from loves l join artists a on a.id = l.item_id" ++
+    " join corrections c on c.user_id = $1 and c.kind = 'artists' and text_key(c.from_artist) = a.name_key where l.user_id = $1 and l.kind = 'artists'";
+
+/// `(old, artist, title)` of everything of `$1` that a rule renames; the same pass as `apply`.
+inline fn renamed(comptime kind: Kind) []const u8 {
+    const table = @tagName(kind);
+    const id = if (kind == .albums) "album_id" else "track_id";
+    const covers = if (kind == .tracks) " or exists(select 1 from covers where user_id = $1 and track_id = x.id)" else "";
+    return "select i.id as old, coalesce(r.to_artist, i.artist) as artist, coalesce(r.to_title, i.title) as title from (" ++
+        // Only the artists of the rules can change. They are few, so this starts there and not at the history.
+        "select x.id, x.title, x.title_key, a.name_key, coalesce(" ++ artistRule("a.name_key") ++ ", a.name) as artist" ++
+        " from (select distinct text_key(from_artist) as name_key from corrections where user_id = $1) c" ++
+        " join artists a using (name_key) join " ++ table ++ " x on x.artist_id = a.id" ++
+        " where exists(select 1 from scrobbles where user_id = $1 and " ++ id ++ " = x.id)" ++
+        " or exists(select 1 from now_playing where user_id = $1 and " ++ id ++ " = x.id)" ++
+        " or exists(select 1 from loves where user_id = $1 and kind = '" ++ table ++ "' and item_id = x.id)" ++ covers ++ ") i" ++
+        " left join corrections r on " ++ titleRule("r", table, "i.artist", "i.title_key") ++
+        " where text_key(coalesce(r.to_artist, i.artist)) <> i.name_key or text_key(coalesce(r.to_title, i.title)) <> i.title_key";
+}
+
+/// Sorted, so two of these at once cannot deadlock.
+fn createRenamed(conn: *pg.Conn, user_id: i64, comptime kind: Kind) !void {
+    _ = try conn.exec("insert into artists (name, name_key) select distinct on (text_key(artist)) artist, text_key(artist) from (" ++ renamed(kind) ++ ") x order by text_key(artist) on conflict do nothing", .{user_id});
+    _ = try conn.exec("insert into " ++ @tagName(kind) ++ " (artist_id, title, title_key) select distinct on (a.id, text_key(x.title)) a.id, x.title, text_key(x.title) from (" ++ renamed(kind) ++
+        ") x join artists a on a.name_key = text_key(x.artist) order by a.id, text_key(x.title) on conflict do nothing", .{user_id});
+}

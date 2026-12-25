@@ -75,7 +75,7 @@ fn submitListens(context: *RequestContext, req: *httpz.Request, res: *httpz.Resp
     if (document.listen_type == .playing_now) {
         const listen = document.payload[0];
         if (listen.listened_at != null) return fail(res, 400, "playing_now takes no listened_at");
-        scrobbles.setNowPlaying(context.app, caller.user_id, listen.submission(0)) catch |err| switch (err) {
+        scrobbles.setNowPlaying(context.app, req.arena, caller.user_id, listen.submission(0)) catch |err| switch (err) {
             error.BadArtist, error.BadTrack => return fail(res, 400, "invalid artist_name or track_name"),
             else => return err,
         };

@@ -65,6 +65,37 @@ An image is at most 1 MB, one user's covers 100 MB, and a user can send 500 new 
 cover past these limits is refused and its play is stored. A request over 2 MB is refused whole, so
 send plays with covers a few at a time.
 
+## Your data
+
+`GET /v1/me/export` returns everything you have in one file, with one JSON object per line: your
+plays, loves, corrections and covers. `POST /v1/me/imports` takes a file of at most 32 MB back in:
+
+| From | What to send |
+|---|---|
+| femme | The export |
+| ListenBrainz | The files in `listens/` of the ZIP archive, joined: `cat listens/*/*.jsonl > history.jsonl` |
+| Spotify | Each `Streaming_History_Audio_*.json` of the extended streaming history |
+| Anything else | One JSON object per line with `artist`, `title` and `listened_at` in Unix seconds, and optionally `album`, `album_artist`, `duration_ms` and `played_ms` |
+
+```sh
+split -C 30M history.jsonl part-      # a larger file with one object per line
+curl -H "Authorization: Bearer $TOKEN" --data-binary @part-aa <base>/v1/me/imports
+```
+
+The answer has an `id`. `GET /v1/me/imports/{id}` shows how far the worker is, so `femme worker` must
+run. Sending a file again adds nothing. A play from ListenBrainz or Spotify within 30 seconds of another
+play of the same track counts as the same play. From Spotify, plays under 30 seconds, podcasts and
+private sessions are left out. Covers in an export count against the limits under "Your own covers".
+
+Three ways to fix history, all with a session token:
+
+- `PATCH /v1/scrobbles/{id}` gives one play other names. A name that a correction replaces is
+  replaced here too.
+- `POST /v1/me/corrections` always replaces the name of an artist, album or track, in past and new
+  plays. Deleting a correction does not bring the old names back.
+- `DELETE /v1/scrobbles` deletes all plays that match a filter, such as `?artist=12` or
+  `?source=import`.
+
 ## Last.fm-compatible reads
 
 Reading is free for everyone and stays free. Apps written for Last.fm can read from `<base>/2.0/`

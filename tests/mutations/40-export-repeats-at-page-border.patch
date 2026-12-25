@@ -1,0 +1,12 @@
+Expect-fail: an export brings everything to another account
+--- a/src/api/transfers.zig
++++ b/src/api/transfers.zig
+@@ -69,7 +69,7 @@
+     \\  'client', s.client, 'source', s.source))::text, s.listened_at, s.id
+     \\from scrobbles s join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
+     \\left join albums al on al.id = s.album_id left join artists aa on aa.id = al.artist_id
+-    \\where s.user_id = $1 and (s.listened_at, s.id) < (coalesce($2::timestamptz, 'infinity'), coalesce($3::bigint, 0))
++    \\where s.user_id = $1 and (s.listened_at, 0::bigint) < (coalesce($2::timestamptz, 'infinity'), coalesce($3::bigint, 0))
+     \\order by s.listened_at desc, s.id desc limit $4
+     },
+     .{ .sql = "select " ++ love ++ ", 'artist', x.name)::text, l.item_id, 0::bigint from loves l join artists x on x.id = l.item_id where l.kind = 'artists' and " ++ after("l.item_id", "l") },

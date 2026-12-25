@@ -1,0 +1,12 @@
+Expect-fail: plays are deleted by every filter given, and never by a mistyped one
+--- a/src/api/scrobbles.zig
++++ b/src/api/scrobbles.zig
+@@ -130,7 +130,7 @@
+     if (std.mem.countScalar(u8, req.url.query, '&') >= std.meta.fieldNames(scrobbles.Filter).len) return api.fail(res, .invalid_request, bad_filter);
+     var query = (try req.query()).iterator();
+     while (query.next()) |parameter| {
+-        const name = std.meta.stringToEnum(std.meta.FieldEnum(scrobbles.Filter), parameter.key) orelse return api.fail(res, .invalid_request, bad_filter);
++        const name = std.meta.stringToEnum(std.meta.FieldEnum(scrobbles.Filter), parameter.key) orelse continue;
+         if (given.contains(name)) return api.fail(res, .invalid_request, bad_filter);
+         given.insert(name);
+         setFilter(&filter, req.arena, name, parameter.value) catch |err| switch (err) {

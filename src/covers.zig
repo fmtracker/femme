@@ -5,6 +5,7 @@ const App = @import("app.zig").App;
 const art = @import("art.zig");
 const auth = @import("auth.zig");
 const catalog = @import("catalog.zig");
+const corrections = @import("corrections.zig");
 const db = @import("db/db.zig");
 
 const Allocator = std.mem.Allocator;
@@ -16,8 +17,9 @@ const max_per_hour = 500;
 
 pub const Outcome = enum { stored, no_track, not_image, too_large, full, too_many };
 
-/// Sets the user's cover for a track. The same image again keeps its address.
-pub fn set(app: *App, arena: Allocator, user_id: i64, track_id: i64, image: []const u8) !Outcome {
+/// Sets the user's cover for a track, or for what the user's corrections make of it. The same image
+/// again keeps its address.
+pub fn set(app: *App, arena: Allocator, user_id: i64, sent_id: i64, image: []const u8) !Outcome {
     if (image.len > max_image) return .too_large;
     if (art.imageType(image) == null) return .not_image;
     const key = std.fmt.bytesToHex(try auth.newSecret(app.io), .lower);
@@ -27,28 +29,29 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, track_id: i64, image: []co
     defer app.cover_slots.post(app.io);
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
-    // Players send the same image with every play.
-    const Known = struct { same: bool };
-    if ((try db.one(Known, conn, arena, "select exists(select 1 from covers where user_id = $1 and track_id = $2 and image = $3)", .{ user_id, track_id, image })).?.same) return .stored;
-
     try conn.begin();
     errdefer db.rollback(conn);
     // One writer per user at a time, so two uploads cannot both fit in the last free space.
     _ = try conn.exec("select 1 from users where id = $1 for update", .{user_id});
-    const State = struct { track: bool, used: i64 };
+    const track_id = try corrections.current(conn, arena, user_id, .tracks, sent_id) orelse {
+        try conn.rollback();
+        return .no_track;
+    };
+    const State = struct { same: bool, used: i64 };
     const state = (try db.one(State, conn, arena,
-        \\select exists(select 1 from tracks where id = $2),
+        \\select exists(select 1 from covers where user_id = $1 and track_id = $2 and image = $3),
         \\  (select coalesce(sum(octet_length(image)), 0)::bigint from covers where user_id = $1 and track_id <> $2)
-    , .{ user_id, track_id })).?;
-    const refused: ?Outcome = if (!state.track)
-        .no_track
+    , .{ user_id, track_id, image })).?;
+    // Players send the same image with every play.
+    const settled: ?Outcome = if (state.same)
+        .stored
     else if (state.used + @as(i64, @intCast(image.len)) > max_per_user) // at most 1 MB
         .full
     else if (try auth.hit(conn, try std.fmt.allocPrint(arena, "cover:{d}", .{user_id}), 60 * 60) > max_per_hour)
         .too_many
     else
         null;
-    if (refused) |outcome| {
+    if (settled) |outcome| {
         try conn.rollback();
         return outcome;
     }
@@ -60,7 +63,7 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, track_id: i64, image: []co
     return .stored;
 }
 
-/// Sets the cover a play came with. The track exists: its play has just been stored.
+/// Sets the cover a play came with. In an import the cover may come before its play.
 pub fn setEncoded(app: *App, arena: Allocator, user_id: i64, artist: []const u8, title: []const u8, base64: []const u8) !Outcome {
     const decoder = std.base64.standard.Decoder;
     const length = decoder.calcSizeForSlice(base64) catch return .not_image;
@@ -70,7 +73,12 @@ pub fn setEncoded(app: *App, arena: Allocator, user_id: i64, artist: []const u8,
     const track_id = track: {
         const conn = try app.pool.acquire();
         defer app.pool.release(conn);
-        break :track try catalog.findByName(conn, .tracks, catalog.cleanText(artist) orelse return .no_track, catalog.cleanText(title) orelse return .no_track);
+        const item = try corrections.apply(conn, arena, user_id, try corrections.load(conn, arena, user_id), .{
+            .artist = catalog.cleanText(artist) orelse return .no_track,
+            .title = catalog.cleanText(title) orelse return .no_track,
+            .listened_at = 0,
+        });
+        break :track try catalog.resolveItem(conn, .tracks, item.artist, item.title);
     };
-    return set(app, arena, user_id, track_id orelse return .no_track, image);
+    return set(app, arena, user_id, track_id, image);
 }

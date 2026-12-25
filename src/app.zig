@@ -12,6 +12,8 @@ const stats_api = @import("api/stats.zig");
 const catalog_api = @import("api/catalog.zig");
 const discovery = @import("api/discovery.zig");
 const loves_api = @import("api/loves.zig");
+const corrections_api = @import("api/corrections.zig");
+const transfers = @import("api/transfers.zig");
 const art = @import("art.zig");
 const oauth = @import("api/oauth.zig");
 const auth = @import("auth.zig");
@@ -27,6 +29,7 @@ pub const App = struct {
     password_slots: std.Io.Semaphore = .{ .permits = 4 },
     /// Cover uploads being stored, so that slow writes leave database connections for everything else.
     cover_slots: std.Io.Semaphore = .{ .permits = 4 },
+    transfers: transfers.Slots = .{},
     /// Upstream art fetches under way, and how long each may take.
     art_fetches: std.atomic.Value(u32) = .init(0),
     art_timeout: std.Io.Duration = .fromSeconds(5),
@@ -158,27 +161,55 @@ pub const RequestContext = struct {
 
 pub const Server = httpz.Server(*App);
 
+/// The largest body of every route but the upload of an import.
+const max_body = 2 * 1024 * 1024;
+
+/// httpz hands over larger bodies unread, for the one route that takes them.
+const BodyLimit = struct {
+    cors_origin: ?[]const u8,
+
+    pub const Config = struct { cors_origin: ?[]const u8 };
+
+    pub fn init(config: BodyLimit.Config) !BodyLimit {
+        return .{ .cors_origin = config.cors_origin };
+    }
+
+    pub fn execute(limit: *const BodyLimit, req: *httpz.Request, res: *httpz.Response, executor: anytype) !void {
+        // Reading the rest of a refused body would let a slow client keep the thread.
+        defer if (req.unread_body > 0) {
+            req.conn.handover = .close;
+        };
+        if (req.unread_body > 0 and !std.mem.eql(u8, req.url.path, transfers.upload_path)) {
+            // The CORS middleware comes after this one, and a browser hides an answer without its header.
+            if (limit.cors_origin) |origin| res.header("Access-Control-Allow-Origin", origin);
+            return api.fail(res, .too_large, "a request is at most 2 MB");
+        }
+        return executor.next();
+    }
+};
+
 /// Builds the server in place; `server` must not move afterwards.
 pub fn initServer(server: *Server, app: *App) !void {
     server.* = try Server.init(app.io, app.allocator, .{
         .address = .{ .ip = app.config.listen },
-        .request = .{ .max_body_size = 2 * 1024 * 1024, .max_form_count = 640, .buffer_size = 8192 },
+        .request = .{ .max_body_size = max_body, .lazy_read_size = max_body + 1, .max_form_count = 640, .buffer_size = 8192 },
         .workers = .{ .max_conn = 512 },
         .thread_pool = .{ .count = 32 },
         .timeout = .{ .request = 10, .keepalive = 60 },
     }, app);
     errdefer server.deinit();
 
-    var middlewares: [1]httpz.Middleware(*App) = undefined;
-    var count: usize = 0;
+    var middlewares: [2]httpz.Middleware(*App) = undefined;
+    middlewares[0] = try server.middleware(BodyLimit, .{ .cors_origin = app.config.cors_origin });
+    var count: usize = 1;
     if (app.config.cors_origin) |origin| {
-        middlewares[0] = try server.middleware(httpz.middleware.Cors, .{
+        middlewares[1] = try server.middleware(httpz.middleware.Cors, .{
             .origin = origin,
             .headers = "Authorization, Content-Type, X-Api-Key",
             .methods = "GET, POST, PUT, PATCH, DELETE",
             .max_age = "86400",
         });
-        count = 1;
+        count = 2;
     }
     const router = try server.router(.{ .middlewares = middlewares[0..count] });
     router.get("/healthz", healthz, .{});
@@ -191,6 +222,8 @@ pub fn initServer(server: *Server, app: *App) !void {
     catalog_api.routes(router);
     discovery.routes(router);
     loves_api.routes(router);
+    corrections_api.routes(router);
+    transfers.routes(router);
     art.routes(router);
     oauth.routes(router);
 }
