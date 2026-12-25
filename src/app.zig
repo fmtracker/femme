@@ -166,18 +166,24 @@ const max_body = 2 * 1024 * 1024;
 
 /// httpz hands over larger bodies unread, for the one route that takes them.
 const BodyLimit = struct {
-    pub const Config = struct {};
+    cors_origin: ?[]const u8,
 
-    pub fn init(_: BodyLimit.Config) !BodyLimit {
-        return .{};
+    pub const Config = struct { cors_origin: ?[]const u8 };
+
+    pub fn init(config: BodyLimit.Config) !BodyLimit {
+        return .{ .cors_origin = config.cors_origin };
     }
 
-    pub fn execute(_: *const BodyLimit, req: *httpz.Request, res: *httpz.Response, executor: anytype) !void {
+    pub fn execute(limit: *const BodyLimit, req: *httpz.Request, res: *httpz.Response, executor: anytype) !void {
         // Reading the rest of a refused body would let a slow client keep the thread.
         defer if (req.unread_body > 0) {
             req.conn.handover = .close;
         };
-        if (req.unread_body > 0 and !std.mem.eql(u8, req.url.path, transfers.upload_path)) return api.fail(res, .too_large, "a request is at most 2 MB");
+        if (req.unread_body > 0 and !std.mem.eql(u8, req.url.path, transfers.upload_path)) {
+            // The CORS middleware comes after this one, and a browser hides an answer without its header.
+            if (limit.cors_origin) |origin| res.header("Access-Control-Allow-Origin", origin);
+            return api.fail(res, .too_large, "a request is at most 2 MB");
+        }
         return executor.next();
     }
 };
@@ -194,7 +200,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     errdefer server.deinit();
 
     var middlewares: [2]httpz.Middleware(*App) = undefined;
-    middlewares[0] = try server.middleware(BodyLimit, .{});
+    middlewares[0] = try server.middleware(BodyLimit, .{ .cors_origin = app.config.cors_origin });
     var count: usize = 1;
     if (app.config.cors_origin) |origin| {
         middlewares[1] = try server.middleware(httpz.middleware.Cors, .{

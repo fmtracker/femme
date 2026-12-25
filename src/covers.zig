@@ -61,7 +61,7 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, track_id: i64, image: []co
     return .stored;
 }
 
-/// Sets the cover a play came with. The track exists: its play has just been stored.
+/// Sets the cover a play came with. In an import the cover may come before its play.
 pub fn setEncoded(app: *App, arena: Allocator, user_id: i64, artist: []const u8, title: []const u8, base64: []const u8) !Outcome {
     const decoder = std.base64.standard.Decoder;
     const length = decoder.calcSizeForSlice(base64) catch return .not_image;
@@ -71,12 +71,12 @@ pub fn setEncoded(app: *App, arena: Allocator, user_id: i64, artist: []const u8,
     const track_id = track: {
         const conn = try app.pool.acquire();
         defer app.pool.release(conn);
-        const item = try corrections.apply(conn, arena, user_id, .{
+        const item = try corrections.apply(conn, arena, user_id, try corrections.load(conn, arena, user_id), .{
             .artist = catalog.cleanText(artist) orelse return .no_track,
             .title = catalog.cleanText(title) orelse return .no_track,
             .listened_at = 0,
         });
-        break :track try catalog.findByName(conn, .tracks, item.artist, item.title);
+        break :track try catalog.resolveItem(conn, .tracks, item.artist, item.title);
     };
-    return set(app, arena, user_id, track_id orelse return .no_track, image);
+    return set(app, arena, user_id, track_id, image);
 }

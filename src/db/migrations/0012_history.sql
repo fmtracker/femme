@@ -15,6 +15,8 @@ create table corrections (
   created_at timestamptz not null default now()
 );
 create unique index corrections_from on corrections (user_id, kind, text_key(from_artist), text_key(from_title));
+-- Goes up with every correction, so a play named by older ones is not stored.
+alter table users add column corrections_version int not null default 0;
 
 -- Uploaded files, cut into parts that the worker stores one by one and deletes.
 create table imports (

@@ -89,7 +89,8 @@ private sessions are left out. Covers in an export count against the limits unde
 
 Three ways to fix history, all with a session token:
 
-- `PATCH /v1/scrobbles/{id}` gives one play other names.
+- `PATCH /v1/scrobbles/{id}` gives one play other names. A name that a correction replaces is
+  replaced here too.
 - `POST /v1/me/corrections` always replaces the name of an artist, album or track, in past and new
   plays. Deleting a correction does not bring the old names back.
 - `DELETE /v1/scrobbles` deletes all plays that match a filter, such as `?artist=12` or

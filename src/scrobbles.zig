@@ -91,14 +91,18 @@ pub fn rejection(app: *App, item: Submission) ?Outcome {
 
 /// Stores the plays of one batch in a single transaction and says what became of each, in order.
 pub fn submit(app: *App, arena: Allocator, user_id: i64, source: Source, items: []const Submission) ![]Outcome {
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    while (true) if (try submitOnce(app, conn, arena, user_id, source, items)) |outcomes| return outcomes;
+}
+
+/// Null when the user's corrections changed meanwhile and nothing was stored.
+fn submitOnce(app: *App, conn: *pg.Conn, arena: Allocator, user_id: i64, source: Source, items: []const Submission) !?[]Outcome {
     const outcomes = try arena.alloc(Outcome, items.len);
     const Pending = struct { index: usize, item: Submission, ids: catalog.Resolved };
     var pending: std.ArrayList(Pending) = .empty;
     const now = std.Io.Clock.real.now(app.io).toSeconds();
-
-    const conn = try app.pool.acquire();
-    defer app.pool.release(conn);
-    const correcting = try corrections.exist(conn, user_id);
+    const rules = try corrections.load(conn, arena, user_id);
     for (items, outcomes, 0..) |raw, *outcome, index| {
         const item = switch (clean(raw)) {
             .ok => |item| item,
@@ -111,15 +115,17 @@ pub fn submit(app: *App, arena: Allocator, user_id: i64, source: Source, items: 
             outcome.* = reason;
             continue;
         }
-        const corrected = if (correcting) try corrections.apply(conn, arena, user_id, item) else item;
+        const corrected = try corrections.apply(conn, arena, user_id, rules, item);
         try pending.append(arena, .{ .index = index, .item = corrected, .ids = try catalog.resolve(conn, corrected) });
     }
     if (pending.items.len == 0) return outcomes;
 
     try conn.begin();
     errdefer db.rollback(conn);
-    // Unconditional and first: the row lock orders this write against the taste refresh.
-    _ = try conn.exec("update users set taste_dirty = true where id = $1", .{user_id});
+    if (!try corrections.lock(conn, user_id, rules)) {
+        try conn.rollback();
+        return null;
+    }
     for (pending.items) |entry| {
         const inserted = try conn.exec(
             \\insert into scrobbles (user_id, track_id, album_id, listened_at, duration_ms, played_ms, client, source)
@@ -143,10 +149,16 @@ pub const Changes = struct {
 };
 pub const EditOutcome = enum { edited, no_play, bad_name, duplicate };
 
-/// Moves one play to other names. The player sending it again would store it again.
+/// Moves one play to other names, corrected like any play's. The player sending it again would store it again.
 pub fn edit(app: *App, arena: Allocator, user_id: i64, id: i64, changes: Changes) !EditOutcome {
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
+    while (true) if (try editOnce(conn, arena, user_id, id, changes)) |outcome| return outcome;
+}
+
+/// Null when the user's corrections changed meanwhile and nothing was stored.
+fn editOnce(conn: *pg.Conn, arena: Allocator, user_id: i64, id: i64, changes: Changes) !?EditOutcome {
+    const rules = try corrections.load(conn, arena, user_id);
     const Names = struct { artist: []const u8, title: []const u8, album: ?[]const u8, album_artist: ?[]const u8 };
     const old = try db.one(Names, conn, arena,
         \\select a.name, t.title, al.title, case when al.artist_id <> a.id then aa.name end
@@ -157,17 +169,20 @@ pub fn edit(app: *App, arena: Allocator, user_id: i64, id: i64, changes: Changes
     const album = changes.album orelse old.album;
     // A new album is by the artist unless told otherwise.
     const album_artist = changes.album_artist orelse if (changes.album == null) old.album_artist else null;
-    const ids = try catalog.resolve(conn, .{
+    const ids = try catalog.resolve(conn, try corrections.apply(conn, arena, user_id, rules, .{
         .artist = catalog.cleanText(changes.artist orelse old.artist) orelse return .bad_name,
         .title = catalog.cleanText(changes.title orelse old.title) orelse return .bad_name,
         .album = if (album) |name| if (name.len == 0) null else catalog.cleanText(name) orelse return .bad_name else null,
         .album_artist = if (album_artist) |name| catalog.cleanText(name) orelse return .bad_name else null,
         .listened_at = 0,
-    });
+    }));
 
     try conn.begin();
     errdefer db.rollback(conn);
-    _ = try conn.exec("update users set taste_dirty = true where id = $1", .{user_id});
+    if (!try corrections.lock(conn, user_id, rules)) {
+        try conn.rollback();
+        return null;
+    }
     const taken = try conn.exec("select 1 from scrobbles s join scrobbles o using (user_id, listened_at) where s.id = $1 and o.id <> s.id and o.user_id = $2 and o.track_id = $3", .{ id, user_id, ids.track_id });
     if ((taken orelse 0) > 0) {
         try conn.rollback();
@@ -221,14 +236,20 @@ pub fn setNowPlaying(app: *App, arena: Allocator, user_id: i64, item: Submission
     };
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
-    const ids = try catalog.resolve(conn, if (try corrections.exist(conn, user_id)) try corrections.apply(conn, arena, user_id, cleaned) else cleaned);
     const lifetime_ms: i32 = @min(cleaned.duration_ms orelse 10 * 60_000, 6 * 3_600_000);
-    _ = try conn.exec(
-        \\insert into now_playing (user_id, track_id, album_id, client, started_at, expires_at)
-        \\values ($1, $2, $3, $4, now(), now() + $5::int * interval '1 millisecond')
-        \\on conflict (user_id) do update set track_id = excluded.track_id, album_id = excluded.album_id,
-        \\  client = excluded.client, started_at = excluded.started_at, expires_at = excluded.expires_at
-    , .{ user_id, ids.track_id, ids.album_id, cleaned.client, lifetime_ms });
+    // Again when the user's corrections changed meanwhile.
+    var stored: ?i64 = 0;
+    while (stored != 1) {
+        const rules = try corrections.load(conn, arena, user_id);
+        const ids = try catalog.resolve(conn, try corrections.apply(conn, arena, user_id, rules, cleaned));
+        stored = try conn.exec(
+            \\insert into now_playing (user_id, track_id, album_id, client, started_at, expires_at)
+            \\select id, $2, $3, $4, now(), now() + $5::int * interval '1 millisecond'
+            \\from (select id from users where id = $1 and corrections_version = $6 for share) u
+            \\on conflict (user_id) do update set track_id = excluded.track_id, album_id = excluded.album_id,
+            \\  client = excluded.client, started_at = excluded.started_at, expires_at = excluded.expires_at
+        , .{ user_id, ids.track_id, ids.album_id, cleaned.client, lifetime_ms, rules.version });
+    }
 }
 
 pub fn clearNowPlaying(app: *App, user_id: i64) !void {

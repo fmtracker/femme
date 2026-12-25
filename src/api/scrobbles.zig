@@ -119,22 +119,26 @@ fn delete(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
     res.status = 204;
 }
 
-const bad_filter = "expected at least one of ids, artist, album, track, from, to and source, and nothing else";
+const bad_filter = "expected at least one of ids, artist, album, track, from, to and source, each once, and nothing else";
 
 fn deleteMany(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
     var filter: scrobbles.Filter = .{};
+    // Anything odd is refused: a filter with a typo must not delete more than was meant. httpz
+    // drops parameters past its limit without a word, so they are counted first.
+    var given: std.enums.EnumSet(std.meta.FieldEnum(scrobbles.Filter)) = .empty;
+    if (std.mem.countScalar(u8, req.url.query, '&') >= std.meta.fieldNames(scrobbles.Filter).len) return api.fail(res, .invalid_request, bad_filter);
     var query = (try req.query()).iterator();
-    // An unknown name is refused: a filter with a typo must not delete more than was meant.
-    var filters: usize = 0;
-    while (query.next()) |parameter| : (filters += 1) {
+    while (query.next()) |parameter| {
         const name = std.meta.stringToEnum(std.meta.FieldEnum(scrobbles.Filter), parameter.key) orelse return api.fail(res, .invalid_request, bad_filter);
+        if (given.contains(name)) return api.fail(res, .invalid_request, bad_filter);
+        given.insert(name);
         setFilter(&filter, req.arena, name, parameter.value) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => return api.fail(res, .invalid_request, "ids is a list of up to 1000 numbers; artist, album, track, from and to are numbers; source is native, listenbrainz, lastfm or import"),
         };
     }
-    if (filters == 0) return api.fail(res, .invalid_request, bad_filter);
+    if (given.count() == 0) return api.fail(res, .invalid_request, bad_filter);
     try res.json(.{ .deleted = try scrobbles.delete(context.app, caller.user_id, filter) }, .{});
 }
 

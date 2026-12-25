@@ -403,7 +403,7 @@ fn love(call: Call, loved: bool) !void {
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
     // The love belongs with the plays, which are stored under the corrected name.
-    const item = try corrections.apply(conn, call.req.arena, user_id, .{ .artist = artist.?, .title = title.?, .listened_at = 0 });
+    const item = try corrections.apply(conn, call.req.arena, user_id, try corrections.load(conn, call.req.arena, user_id), .{ .artist = artist.?, .title = title.?, .listened_at = 0 });
     // A track can be loved before anyone played it; one nobody knows cannot be loved already.
     const track_id: ?i64 = if (loved)
         try catalog.resolveItem(conn, .tracks, item.artist, item.title)

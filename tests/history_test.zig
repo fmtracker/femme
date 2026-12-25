@@ -89,7 +89,9 @@ test "plays are deleted by every filter given, and never by a mistyped one" {
     };
     try play(t, user, plays);
     try play(t, other, plays);
-    for ([_][]const u8{ "", "?", "?artist=1&form=0", "?artist=x", "?artist=", "?ids=1,x", "?source=spotify" }) |query| {
+    const many = "?from=0" ++ "&from=0&from=0&from=0&from=0&from=0&from=0&from=0&from=0" ++ "&from=0&from=0&from=0&from=0&from=0&from=0&from=0&from=0" ++
+        "&from=0&from=0&from=0&from=0&from=0&from=0&from=0&from=0" ++ "&from=0&from=0&from=0&from=0&from=0&from=0&from=0&from=0&artist=99";
+    for ([_][]const u8{ "", "?", "?artist=1&form=0", "?artist=x", "?artist=", "?ids=1,x", "?source=spotify", "?to=1&to=1800000000", many }) |query| {
         const path = try std.mem.concat(t.arena.allocator(), u8, &.{ "/v1/scrobbles", query });
         try expectEqual(400, (try t.json(.DELETE, path, user.token, null)).status);
     }
@@ -202,6 +204,108 @@ test "a corrected track or album leaves the rest alone, and corrections never ch
     }
 }
 
+/// What two plays under different names end up as.
+fn expectAlike(t: *TestApp, user: TestApp.User, sent: anytype, artist: []const u8, title: []const u8) !void {
+    try play(t, user, .{sent});
+    for (try history(t, user)) |entry| {
+        try expectString(artist, entry.artist.name);
+        try expectString(title, entry.track.title);
+        try expectString("Right LP", entry.album.?.title);
+    }
+}
+
+test "past and new plays end up under the same names whatever the order of corrections" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const Rule = struct { []const u8, []const u8, []const u8, []const u8, []const u8 };
+    const artist: Rule = .{ "artists", "A", "", "B", "" };
+    const cases = [_][3]Rule{
+        // The right artist's own rules count for plays that arrive under the wrong one.
+        .{ .{ "tracks", "B", "t", "B", "Right" }, .{ "albums", "B", "lp", "B", "Right LP" }, artist },
+        // Rules made for the wrong artist go along.
+        .{ .{ "tracks", "A", "t", "A", "Right" }, .{ "albums", "A", "lp", "A", "Right LP" }, artist },
+        // A rule may still use the name that was replaced before, on either side.
+        .{ artist, .{ "tracks", "A", "t", "A", "Right" }, .{ "albums", "A", "lp", "B", "Right LP" } },
+    };
+    for (cases, 0..) |rules, i| {
+        const user = try t.user(try std.fmt.allocPrint(t.arena.allocator(), "user{d}", .{i}));
+        const wrong = .{ .artist = "A", .title = "t", .album = "lp", .listened_at = 1_700_000_000 };
+        const right = .{ .artist = "B", .title = "t", .album = "lp", .listened_at = 1_700_001_000 };
+        try play(t, user, .{ wrong, right });
+        for (rules) |r| try correct(t, user, r[0], .{ .artist = r[1], .title = r[2] }, .{ .artist = r[3], .title = r[4] });
+        try expectAlike(t, user, .{ .artist = "A", .title = "t", .album = "lp", .listened_at = 1_700_002_000 }, "B", "Right");
+        try expectAlike(t, user, .{ .artist = "B", .title = "t", .album = "lp", .listened_at = 1_700_003_000 }, "B", "Right");
+        try expectEqual(4, (try history(t, user)).len);
+    }
+    // Either order of two corrections in a row leads to the last name.
+    for ([_][2][2][]const u8{ .{ .{ "X", "Y" }, .{ "Y", "Z" } }, .{ .{ "Y", "Z" }, .{ "X", "Y" } } }, 0..) |rules, i| {
+        const user = try t.user(try std.fmt.allocPrint(t.arena.allocator(), "chain{d}", .{i}));
+        try play(t, user, .{ .{ .artist = "X", .title = "t", .listened_at = 1_700_000_000 }, .{ .artist = "Y", .title = "t", .listened_at = 1_700_001_000 } });
+        for (rules) |r| try correct(t, user, "artists", .{ .artist = r[0] }, .{ .artist = r[1] });
+        try play(t, user, .{ .{ .artist = "X", .title = "t", .listened_at = 1_700_002_000 }, .{ .artist = "Y", .title = "t", .listened_at = 1_700_003_000 } });
+        for (try history(t, user)) |entry| try expectString("Z", entry.artist.name);
+    }
+    // Two rules that meet in a circle once their artists are one cancel out.
+    const user = try t.user("circle");
+    try correct(t, user, "tracks", .{ .artist = "A", .title = "x" }, .{ .artist = "A", .title = "y" });
+    try correct(t, user, "tracks", .{ .artist = "B", .title = "y" }, .{ .artist = "B", .title = "x" });
+    try correct(t, user, "artists", .{ .artist = "A" }, .{ .artist = "B" });
+    try expectEqual(1, try t.count("select count(*) from corrections c join users u on u.id = c.user_id where username = 'circle'"));
+}
+
+test "after any corrections one pass of the rules gives the names that are stored" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const arena = t.arena.allocator();
+    var random_state: std.Random.DefaultPrng = .init(12);
+    const random = random_state.random();
+    const artists = [_][]const u8{ "A", "B", "C", "D" };
+    const titles = [_][]const u8{ "t", "u", "v" };
+    for (0..12) |i| {
+        const user = try t.user(try std.fmt.allocPrint(arena, "any{d}", .{i}));
+        for (0..14) |step| {
+            var items: [12]femme.scrobbles.Submission = undefined;
+            for (&items, 0..) |*item, n| item.* = .{ .artist = artists[n / 3], .title = titles[n % 3], .album = titles[(n + step) % 3], .listened_at = 1_700_000_000 + @as(i64, @intCast(step * 1000 + n)) };
+            for (try femme.scrobbles.submit(&t.app, arena, user.id, .native, &items)) |outcome| try expectEqual(femme.scrobbles.Outcome.accepted, outcome);
+            const kind = random.enumValue(femme.catalog.Kind);
+            const from: femme.corrections.Name = .{ .artist = artists[random.uintLessThan(usize, 4)], .title = if (kind == .artists) "" else titles[random.uintLessThan(usize, 3)] };
+            const to: femme.corrections.Name = .{ .artist = artists[random.uintLessThan(usize, 4)], .title = if (kind == .artists) "" else titles[random.uintLessThan(usize, 3)] };
+            _ = try femme.corrections.add(&t.app, arena, user.id, kind, from, to);
+
+            // No rule leads to a replaced name, and titles go by artists that are not replaced.
+            try expectEqual(0, try t.count("select count(*) from corrections r join corrections s on r.user_id = s.user_id and r.kind = s.kind and r.to_artist = s.from_artist and r.to_title = s.from_title"));
+            try expectEqual(0, try t.count("select count(*) from corrections r join corrections s on r.user_id = s.user_id and r.kind <> 'artists' and s.kind = 'artists' and s.from_artist in (r.from_artist, r.to_artist)"));
+            // Nothing stored has a replaced name.
+            try expectEqual(0, try t.count("select count(*) from scrobbles p join tracks x on x.id = p.track_id join artists a on a.id = x.artist_id left join albums al on al.id = p.album_id left join artists aa on aa.id = al.artist_id join corrections c on c.user_id = p.user_id" ++
+                " and ((c.kind = 'artists' and c.from_artist in (a.name, aa.name)) or (c.kind = 'tracks' and c.from_artist = a.name and c.from_title = x.title) or (c.kind = 'albums' and c.from_artist = aa.name and c.from_title = al.title))"));
+        }
+        try expectEqual(14 * 12, (try history(t, user)).len);
+    }
+}
+
+test "a play sent while a correction is made does not escape it" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("rio");
+    // Holding the user's row stops the batch after it looked up its names.
+    const io = std.testing.io;
+    const holder = try t.pool.acquire();
+    defer t.pool.release(holder);
+    try holder.begin();
+    _ = try holder.exec("select 1 from users where id = $1 for update", .{user.id});
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const items = [_]femme.scrobbles.Submission{.{ .artist = "Old", .title = "T", .listened_at = 1_700_000_000 }};
+    var sending = try io.concurrent(femme.scrobbles.submit, .{ &t.app, arena_state.allocator(), user.id, .native, &items });
+    while (try t.count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'") == 0) try io.sleep(.fromMilliseconds(5), .awake);
+    // What `corrections.add` does while it has the row.
+    _ = try holder.exec("insert into corrections (user_id, kind, from_artist, from_title, to_artist, to_title) values ($1, 'artists', 'Old', '', 'New', '')", .{user.id});
+    _ = try holder.exec("update users set corrections_version = corrections_version + 1 where id = $1", .{user.id});
+    try holder.commit();
+    try expectEqual(femme.scrobbles.Outcome.accepted, (try sending.await(io))[0]);
+    try expectString("New", (try history(t, user))[0].artist.name);
+}
+
 test "an export brings everything to another account" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
@@ -282,6 +386,16 @@ test "ListenBrainz and Spotify files are read, without counting a play twice" {
     try expectEqual(1, listenbrainz.duplicates);
     try expectEqual(1, listenbrainz.ignored);
     try expectEqual(1, try t.count("select count(*) from tracks where mbid = '0f1bd5d1-8c5f-4c5b-9d5b-6d0e3f3f5a11' and duration_ms = 234000"));
+}
+
+test "a cover may come before its play" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("pam");
+    const cover = try import(t, user, "{\"type\":\"cover\",\"artist\":\"A\",\"title\":\"T\",\"image\":\"iVBORw0KGgo=\"}");
+    try expectEqual(1, cover.accepted);
+    try play(t, user, .{.{ .artist = "A", .title = "T", .listened_at = 1_700_000_000 }});
+    try expect((try history(t, user))[0].cover != null);
 }
 
 test "uploads have limits, belong to their user and can be stopped" {

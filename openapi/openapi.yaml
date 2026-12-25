@@ -461,7 +461,7 @@ paths:
     patch:
       operationId: editScrobble
       summary: "Give one play other names"
-      description: "Needs a session token. Fields left out stay as they are, and an empty album takes the play off its album. The player sending the play again would store it again under its old names; use a correction to change those too."
+      description: "Needs a session token. Fields left out stay as they are, and an empty album takes the play off its album. A name that a correction replaces is replaced here too. The player sending the play again would store it again under its old names; use a correction to change those too."
       security:
         - bearer: []
       parameters:
@@ -715,7 +715,7 @@ paths:
     post:
       operationId: addCorrection
       summary: "Always replace a name"
-      description: "Needs a session token. Replaces the name in the caller's past plays, loves and covers, and in every new play from any player. Other users are not affected. Past plays cannot be separated again. A user has at most 1000 corrections."
+      description: "Needs a session token. Replaces the name in the caller's past plays, loves and covers, and in every new play from any player. The answer shows the correction as stored: a name that another correction replaces is followed to its final name. Other users are not affected. Past plays cannot be separated again. A user has at most 1000 corrections."
       security:
         - bearer: []
       requestBody:
@@ -802,7 +802,7 @@ paths:
     post:
       operationId: startImport
       summary: "Import listening history from a file"
-      description: "Needs a session token. Takes a file of at most 32 MB: a femme export, the lines of a ListenBrainz export, Spotify's extended streaming history, or one JSON object per line with artist, title and listened_at. The worker stores it in the background. Sending a file again adds nothing. At most 5 imports wait at a time."
+      description: "Needs a session token. Takes a file of at most 32 MB, sent with a Content-Length: a femme export, the lines of a ListenBrainz export, Spotify's extended streaming history, or one JSON object per line with artist, title and listened_at. The worker stores it in the background. Sending a file again adds nothing. At most 5 imports wait at a time."
       security:
         - bearer: []
       requestBody:

@@ -13,7 +13,6 @@ const scrobbles = @import("scrobbles.zig");
 
 const log = std.log.scoped(.imports);
 const Allocator = std.mem.Allocator;
-const Value = std.json.Value;
 
 pub const max_file = 32 * 1024 * 1024;
 /// Unfinished imports one user may have.
@@ -32,7 +31,38 @@ const Entry = union(enum) {
     cover: struct { name: corrections.Name, image: []const u8 },
 };
 
-/// One object of any format we read. Fields whose type varies between writers stay a `Value`.
+/// A field whose type varies between writers: null when it is not a `T`. What it holds instead is
+/// skipped, not built, or a small file could fill the memory. Numbers may be written as `1700000000.0`.
+fn Loose(comptime T: type) type {
+    return struct {
+        value: ?T = null,
+
+        pub fn jsonParse(allocator: Allocator, source: anytype, options: std.json.ParseOptions) !@This() {
+            const expected: std.json.TokenType = switch (T) {
+                i64 => .number,
+                []const u8 => .string,
+                else => .object_begin,
+            };
+            if (try source.peekNextTokenType() != expected) {
+                try source.skipValue();
+                return .{};
+            }
+            if (T != i64) return .{ .value = try std.json.innerParse(T, allocator, source, options) };
+            const number = try std.json.innerParse(f64, allocator, source, options);
+            return .{ .value = if (@abs(number) < 1e15) @intFromFloat(number) else null }; // exact, and it fits
+        }
+    };
+}
+
+/// What ListenBrainz clients say about a listen.
+const Info = struct {
+    recording_mbid: Loose([]const u8) = .{},
+    duration_ms: Loose(i64) = .{},
+    duration: Loose(i64) = .{},
+    submission_client: Loose([]const u8) = .{},
+};
+
+/// One object of any format we read.
 const Raw = struct {
     // Ours, and the plain form anyone can write.
     type: ?[]const u8 = null,
@@ -41,12 +71,12 @@ const Raw = struct {
     album: ?[]const u8 = null,
     album_artist: ?[]const u8 = null,
     recording_mbid: ?[]const u8 = null,
-    listened_at: ?Value = null,
-    duration_ms: ?Value = null,
-    played_ms: ?Value = null,
+    listened_at: Loose(i64) = .{},
+    duration_ms: Loose(i64) = .{},
+    played_ms: Loose(i64) = .{},
     client: ?[]const u8 = null,
     kind: ?[]const u8 = null,
-    loved_at: ?Value = null,
+    loved_at: Loose(i64) = .{},
     from: ?corrections.Name = null,
     to: ?corrections.Name = null,
     image: ?[]const u8 = null,
@@ -55,11 +85,11 @@ const Raw = struct {
         artist_name: []const u8,
         track_name: []const u8,
         release_name: ?[]const u8 = null,
-        additional_info: ?Value = null,
+        additional_info: Loose(Info) = .{},
     } = null,
     // Spotify's extended streaming history
     ts: ?[]const u8 = null,
-    ms_played: ?Value = null,
+    ms_played: Loose(i64) = .{},
     master_metadata_track_name: ?[]const u8 = null,
     master_metadata_album_artist_name: ?[]const u8 = null,
     master_metadata_album_album_name: ?[]const u8 = null,
@@ -72,7 +102,7 @@ const Raw = struct {
             return switch (known) {
                 .user => null,
                 .scrobble => try raw.play(),
-                .love => .{ .love = .{ .kind = try raw.itemKind(), .name = try raw.name(), .loved_at = integer(raw.loved_at) } },
+                .love => .{ .love = .{ .kind = try raw.itemKind(), .name = try raw.name(), .loved_at = raw.loved_at.value } },
                 .correction => .{ .correction = .{ .kind = try raw.itemKind(), .from = raw.from orelse return error.Unusable, .to = raw.to orelse return error.Unusable } },
                 .cover => .{ .cover = .{ .name = try raw.name(), .image = raw.image orelse return error.Unusable } },
             };
@@ -97,9 +127,9 @@ const Raw = struct {
             .album = raw.album,
             .album_artist = raw.album_artist,
             .recording_mbid = raw.recording_mbid,
-            .listened_at = integer(raw.listened_at) orelse return error.Unusable,
-            .duration_ms = scrobbles.validDuration(integer(raw.duration_ms)),
-            .played_ms = scrobbles.validDuration(integer(raw.played_ms)),
+            .listened_at = raw.listened_at.value orelse return error.Unusable,
+            .duration_ms = scrobbles.validDuration(raw.duration_ms.value),
+            .played_ms = scrobbles.validDuration(raw.played_ms.value),
             .client = raw.client,
             .rule = .client,
         } };
@@ -107,25 +137,22 @@ const Raw = struct {
 
     fn listenBrainz(raw: Raw) !Entry {
         const metadata = raw.track_metadata.?;
-        const info: std.json.ObjectMap = if (metadata.additional_info) |value| if (value == .object) value.object else .empty else .empty;
-        const mbid = info.get("recording_mbid");
-        const client = info.get("submission_client");
-        const seconds = integer(info.get("duration"));
+        const info: Info = metadata.additional_info.value orelse .{};
         return .{ .play = .{
             .artist = metadata.artist_name,
             .title = metadata.track_name,
             .album = metadata.release_name,
-            .recording_mbid = if (mbid) |value| if (value == .string) value.string else null else null,
-            .listened_at = integer(raw.listened_at) orelse return error.Unusable,
-            .duration_ms = scrobbles.validDuration(integer(info.get("duration_ms")) orelse if (seconds) |s| s *| 1000 else null),
-            .client = if (client) |value| if (value == .string) value.string else null else null,
+            .recording_mbid = info.recording_mbid.value,
+            .listened_at = raw.listened_at.value orelse return error.Unusable,
+            .duration_ms = scrobbles.validDuration(info.duration_ms.value orelse if (info.duration.value) |seconds| seconds *| 1000 else null),
+            .client = info.submission_client.value,
             .rule = .client,
             .slack_s = slack,
         } };
     }
 
     fn spotify(raw: Raw) !Entry {
-        const played_ms = integer(raw.ms_played) orelse return error.Unusable;
+        const played_ms = raw.ms_played.value orelse return error.Unusable;
         // Spotify lists every start; it counts a play after 30 seconds. Podcasts have no track name.
         if (played_ms < 30_000) return error.Unusable;
         // A private session was not meant for a public profile.
@@ -143,15 +170,6 @@ const Raw = struct {
         } };
     }
 };
-
-/// ListenBrainz writes times as `1700000000.0`.
-fn integer(value: ?Value) ?i64 {
-    return switch (value orelse return null) {
-        .integer => |number| number,
-        .float => |number| if (@abs(number) < 1e15) @intFromFloat(number) else null, // so it fits
-        else => null,
-    };
-}
 
 /// Unix seconds of `2024-10-03T06:12:48Z`.
 fn utcSeconds(text: []const u8) ?i64 {
@@ -324,6 +342,19 @@ fn storeLove(app: *App, user_id: i64, kind: catalog.Kind, raw: corrections.Name,
     defer app.pool.release(conn);
     const id = try catalog.resolveItem(conn, kind, name.artist, name.title);
     return loves.set(conn, user_id, kind, id, true, if (loved_at) |at| if (at > 0 and at <= now) at else null else null);
+}
+
+test "a value of the wrong type is skipped, not built" {
+    var buffer: [128 * 1024]u8 = undefined;
+    var fixed: std.heap.FixedBufferAllocator = .init(&buffer);
+    const nested: [50_000]u8 = @splat('[');
+    const closed: [50_000]u8 = @splat(']');
+    for ([_][]const u8{ "listened_at", "duration_ms", "additional_info" }) |field| {
+        fixed.reset();
+        const file = try std.mem.concat(std.testing.allocator, u8, &.{ "{\"artist\":\"A\",\"title\":\"T\",\"", field, "\":", &nested, &closed, "}" });
+        defer std.testing.allocator.free(file);
+        try std.testing.expectError(error.NotAnImport, parse(fixed.allocator(), file));
+    }
 }
 
 test "Spotify's times are read as UTC" {
