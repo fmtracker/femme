@@ -5,11 +5,16 @@ fmtracker's api
 ## Running
 
 ```sh
-devenv up                                    # PostgreSQL with a database `femme`
-export FEMME_DATABASE_URL=postgresql://femme@127.0.0.1:5432/femme
-zig build run -- migrate                     # apply migrations; serve and worker refuse to start without
-zig build run -- serve                       # HTTP on 127.0.0.1:5882, TLS belongs to a reverse proxy
-zig build run -- worker                      # MusicBrainz metadata, taste and recommendations
+make dev    # PostgreSQL, migrations, serve and worker; needs devenv
+make        # list the other commands
+```
+
+On a server, set the variables below and run the parts yourself:
+
+```sh
+femme migrate    # apply migrations; serve and worker refuse to start without
+femme serve      # HTTP on 127.0.0.1:5882, TLS belongs to a reverse proxy
+femme worker     # MusicBrainz metadata, taste and recommendations
 ```
 
 Rate limits count by client address. Behind a reverse proxy without `FEMME_TRUST_PROXY=1`, every

@@ -47,12 +47,13 @@ pub fn build(b: *std.Build) void {
     });
 
     const test_step = b.step("test", "Run tests (needs TEST_DATABASE_URL, see scripts/with-postgres.sh)");
+    const filters = b.option([]const []const u8, "test-filter", "Run only tests with this in their name") orelse &.{};
     // Compile-only step: ZLS runs it on save for diagnostics, `check fast` runs it as the quick gate.
     const check_step = b.step("check", "Compile without installing or running");
     check_step.dependOn(&exe.step);
 
     for ([_]*std.Build.Module{ mod, exe.root_module, integration }) |module| {
-        const tests = b.addTest(.{ .root_module = module });
+        const tests = b.addTest(.{ .root_module = module, .filters = filters });
         check_step.dependOn(&tests.step);
         const run_tests = b.addRunArtifact(tests);
         // The database is an input the build graph cannot see, so never reuse a result.
