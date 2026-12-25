@@ -17,6 +17,7 @@ pub const art = @import("art.zig");
 pub const covers = @import("covers.zig");
 pub const corrections = @import("corrections.zig");
 pub const imports = @import("imports.zig");
+pub const live = @import("live.zig");
 
 pub const Command = enum { serve, migrate, worker };
 

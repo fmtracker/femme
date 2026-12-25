@@ -106,6 +106,13 @@ Done when: an app can find any known artist, album or track and show the user's 
 
 Done when: a user can move to another server with one file, and a wrong name can be fixed once and for all.
 
+## 12. Live updates
+
+- [x] A stream of what a user is playing
+- [ ] Webhooks, which need protection against calls into our own network
+
+Done when: a now-playing widget updates by itself without polling.
+
 ## Not scheduled
 
 - Website and mobile apps (separate projects)

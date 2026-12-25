@@ -16,6 +16,7 @@ const corrections_api = @import("api/corrections.zig");
 const transfers = @import("api/transfers.zig");
 const art = @import("art.zig");
 const oauth = @import("api/oauth.zig");
+const live = @import("live.zig");
 const auth = @import("auth.zig");
 
 const log = std.log.scoped(.app);
@@ -30,6 +31,7 @@ pub const App = struct {
     /// Cover uploads being stored, so that slow writes leave database connections for everything else.
     cover_slots: std.Io.Semaphore = .{ .permits = 4 },
     transfers: transfers.Slots = .{},
+    live: live.Live = .{},
     /// Upstream art fetches under way, and how long each may take.
     art_fetches: std.atomic.Value(u32) = .init(0),
     art_timeout: std.Io.Duration = .fromSeconds(5),
@@ -45,6 +47,7 @@ pub const App = struct {
     }
 
     pub fn deinit(app: *App) void {
+        app.live.deinit(app.io, app.allocator);
         app.http_client.deinit();
     }
 

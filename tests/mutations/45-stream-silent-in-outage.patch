@@ -1,0 +1,12 @@
+Expect-fail: a stream stays open while the database fails, and goes on after
+--- a/src/live.zig
++++ b/src/live.zig
+@@ -196,7 +196,7 @@
+             const stays = stays: {
+                 if (listener.hungUp()) break :stays false;
+                 // Without the database nothing is known to have changed, but the stream must not fall silent.
+-                const known = answer catch break :stays !beat or listener.send(":\n\n");
++                const known = answer catch break :stays true;
+                 const user = known.seen.get(listener.user_id) orelse break :stays false;
+                 if (user.is_private and (listener.owner_token == null or !known.valid.contains(listener.owner_token.?))) break :stays false;
+                 if (user.hash == listener.sent) break :stays !beat or listener.send(":\n\n");

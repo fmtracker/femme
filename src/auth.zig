@@ -250,6 +250,11 @@ pub fn clientIp(arena: Allocator, trust_proxy: bool, address: std.Io.net.IpAddre
         const last = std.mem.trim(u8, list[start..], " ");
         if (last.len > 0) client = std.Io.net.IpAddress.parse(last, 0) catch return last;
     };
+    // A socket that listens on [::] sees IPv4 clients as ::ffff:a.b.c.d, which all share one /64.
+    if (client == .ip6 and std.mem.startsWith(u8, &client.ip6.bytes, &(@as([10]u8, @splat(0)) ++ [_]u8{ 0xff, 0xff }))) {
+        const bytes = client.ip6.bytes[12..16].*;
+        client = .{ .ip4 = .{ .bytes = bytes, .port = 0 } };
+    }
     switch (client) {
         .ip4 => |*ip| ip.port = 0,
         .ip6 => |*ip| {
