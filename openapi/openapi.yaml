@@ -541,6 +541,277 @@ paths:
           description: Done
         "401":
           "$ref": "#/components/responses/Unauthorized"
+  /v1/users:
+    get:
+      operationId: searchUsers
+      summary: Public users by the start of their name
+      description: "Private users never appear. Text that no name can start with finds nobody."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["users"]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      type: object
+                      required: ["username", "created_at"]
+                      properties:
+                        username:
+                          type: string
+                        created_at:
+                          type: integer
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+  "/v1/charts/{kind}":
+    get:
+      operationId: chart
+      summary: What everyone played in the last days
+      description: "Ordered by listeners, then plays. Totals count private users."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums", "tracks"]
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/ChartItem"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/artists/{id}/top/{kind}":
+    get:
+      operationId: artistTop
+      summary: An artist's most played tracks or albums
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["tracks", "albums"]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/ItemPlays"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/albums/{id}/tracks":
+    get:
+      operationId: albumTracks
+      summary: Tracks played from an album
+      description: "Most played first, at most 200."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/AlbumTrack"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/artists/{id}/listeners":
+    get:
+      operationId: artistListeners
+      summary: Who played an artist most
+      description: "Private users never appear."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Listeners"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/albums/{id}/listeners":
+    get:
+      operationId: albumListeners
+      summary: Who played an album most
+      description: "Private users never appear."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Listeners"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/tracks/{id}/listeners":
+    get:
+      operationId: trackListeners
+      summary: Who played a track most
+      description: "Private users never appear."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Listeners"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/users/{username}":
     get:
       operationId: getProfile
@@ -2366,6 +2637,69 @@ components:
           type: integer
         current_streak_days:
           type: integer
+    ChartItem:
+      type: object
+      required: ["id", "name", "plays", "listeners"]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        artist:
+          type: string
+          description: "Left out for artists"
+        plays:
+          type: integer
+        listeners:
+          type: integer
+    ItemPlays:
+      type: object
+      required: ["id", "name", "plays", "listeners"]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        plays:
+          type: integer
+        listeners:
+          type: integer
+    AlbumTrack:
+      type: object
+      required: ["id", "title", "artist", "duration_ms", "plays", "listeners"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        artist:
+          type: object
+          required: ["id", "name"]
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+        duration_ms:
+          type: ["integer", "null"]
+        plays:
+          type: integer
+        listeners:
+          type: integer
+    Listeners:
+      type: object
+      required: ["items"]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: ["username", "plays"]
+            properties:
+              username:
+                type: string
+              plays:
+                type: integer
     TopItem:
       type: object
       required: ["name", "plays", "listening_ms", "unknown_duration_plays"]

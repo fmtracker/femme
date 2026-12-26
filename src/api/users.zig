@@ -7,6 +7,32 @@ const auth = @import("../auth.zig");
 const db = @import("../db/db.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
+pub fn routes(router: anytype) void {
+    router.get("/v1/users", search, .{});
+}
+
+/// Public users whose name starts with `q`. Text no name can start with finds nobody.
+fn search(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    const query = try req.query();
+    const limit = api.intParam(u32, query.get("limit"), 10, 1, 50) catch return api.fail(res, .invalid_request, "limit is 1 to 50");
+    const q = query.get("q") orelse "";
+    const Row = struct { username: []const u8, created_at: i64 };
+    var found: []const Row = &.{};
+    if (startsName(q)) {
+        const conn = try context.app.pool.acquire();
+        defer context.app.pool.release(conn);
+        found = try db.all(Row, conn, req.arena, "select username, extract(epoch from created_at)::bigint from users" ++
+            " where not is_private and starts_with(username_key, lower($1)) order by length(username_key), username_key limit $2", .{ q, limit });
+    }
+    try res.json(.{ .users = found }, .{});
+}
+
+fn startsName(q: []const u8) bool {
+    if (q.len == 0 or q.len > 32) return false;
+    for (q) |c| if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '-') return false;
+    return true;
+}
+
 pub const PublicUser = struct { id: i64, username: []const u8, is_private: bool, created_at: i64 };
 
 /// The user, or null when there is none or `caller` may not know there is one: a private profile
