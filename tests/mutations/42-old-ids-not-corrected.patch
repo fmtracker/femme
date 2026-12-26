@@ -1,12 +1,12 @@
 Expect-fail: loves and covers follow corrections made before them, by name and by an old id
 --- a/src/corrections.zig
 +++ b/src/corrections.zig
-@@ -75,7 +75,7 @@
-         inline .albums, .tracks => |known| try db.one(Item, conn, arena, "select x.id, a.name, x.title from " ++ @tagName(known) ++ " x join artists a on a.id = x.artist_id where x.id = $1", .{id}),
-     } orelse return null;
-     const rules = try load(conn, arena, user_id);
--    if (!rules.any) return name.id;
-+    if (rules.version >= 0) return name.id;
-     const album = kind == .albums;
-     const out = try apply(conn, arena, user_id, rules, .{
-         .artist = name.artist,
+@@ -107,7 +107,7 @@
+     });
+     const artist = if (album) out.album_artist orelse out.artist else out.artist;
+     const title = if (album) out.album.? else out.title;
+-    var found = if (rules.any) try catalog.resolveItem(conn, kind, artist, title) else name.id;
++    var found = if (rules.version < 0) try catalog.resolveItem(conn, kind, artist, title) else name.id;
+     // Its artist was joined to another meanwhile. The same names lead there now.
+     while (!try holdItem(conn, kind, found)) found = try catalog.resolveItem(conn, kind, artist, title);
+     return found;

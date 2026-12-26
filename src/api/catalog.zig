@@ -7,6 +7,7 @@ const catalog = @import("../catalog.zig");
 const db = @import("../db/db.zig");
 const scrobbles = @import("../scrobbles.zig");
 const searching = @import("../search.zig");
+const public_plays = @import("../stats.zig").public_plays;
 const Kind = catalog.Kind;
 const RequestContext = @import("../app.zig").RequestContext;
 
@@ -70,7 +71,7 @@ fn personal(context: *RequestContext, conn: *pg.Conn, req: *httpz.Request, compt
     } ++ " and s.user_id = $1", .{ caller.user_id, id });
 }
 
-/// Totals over everyone, private users included: they name nobody.
+/// Totals over every public user.
 const totals = "count(*), count(distinct s.user_id)";
 
 fn artist(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
@@ -81,7 +82,7 @@ fn artist(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
     const info = try db.one(Info, conn, req.arena, "select id, name, mbid::text, country::text from artists where id = $1", .{id}) orelse
         return api.fail(res, .not_found, "no such artist");
     const genres = try db.all(Genre, conn, req.arena, "select g.id, g.name, ag.votes::bigint from artist_genres ag join genres g on g.id = ag.genre_id where ag.artist_id = $1 order by ag.votes desc, g.name", .{id});
-    const counts = try listened(conn, req, "select " ++ totals ++ " from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1", id);
+    const counts = try listened(conn, req, "select " ++ totals ++ " from scrobbles s" ++ public_plays ++ "join tracks t on t.id = s.track_id where t.artist_id = $1", id);
     try res.json(.{
         .id = info.id,
         .name = info.name,
@@ -109,7 +110,7 @@ fn album(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !v
         \\where tg.track_id in (select track_id from scrobbles where album_id = $1)
         \\group by g.id order by 3 desc, g.name limit 10
     , .{id});
-    const counts = try listened(conn, req, "select " ++ totals ++ " from scrobbles s where s.album_id = $1", id);
+    const counts = try listened(conn, req, "select " ++ totals ++ " from scrobbles s" ++ public_plays ++ "where s.album_id = $1", id);
     try res.json(.{
         .id = info.id,
         .title = info.title,
@@ -131,7 +132,7 @@ fn track(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !v
     const info = try db.one(Info, conn, req.arena, "select t.id, t.title, a.id, a.name, t.mbid::text, t.duration_ms, t.release_year from tracks t join artists a on a.id = t.artist_id where t.id = $1", .{id}) orelse
         return api.fail(res, .not_found, "no such track");
     const genres = try db.all(Genre, conn, req.arena, "select g.id, g.name, tg.votes::bigint from track_genres tg join genres g on g.id = tg.genre_id where tg.track_id = $1 order by tg.votes desc, g.name", .{id});
-    const counts = try listened(conn, req, "select " ++ totals ++ " from scrobbles s where s.track_id = $1", id);
+    const counts = try listened(conn, req, "select " ++ totals ++ " from scrobbles s" ++ public_plays ++ "where s.track_id = $1", id);
     try res.json(.{
         .id = info.id,
         .title = info.title,
@@ -195,10 +196,10 @@ fn artistTop(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
     const id = try existing(conn, req, res, .artists) orelse return;
     const Item = struct { id: i64, name: []const u8, plays: i64, listeners: i64 };
     const sql: []const u8 = switch (kind) {
-        .tracks => "select t.id, t.title, " ++ totals ++ " from tracks t join scrobbles s on s.track_id = t.id" ++
-            " where t.artist_id = $1 group by t.id order by 3 desc, t.title_key, t.id limit $2 offset $3",
-        .albums => "select al.id, al.title, " ++ totals ++ " from albums al join scrobbles s on s.album_id = al.id" ++
-            " where al.artist_id = $1 group by al.id order by 3 desc, al.title_key, al.id limit $2 offset $3",
+        .tracks => "select t.id, t.title, " ++ totals ++ " from tracks t join scrobbles s on s.track_id = t.id" ++ public_plays ++
+            "where t.artist_id = $1 group by t.id order by 3 desc, t.title_key, t.id limit $2 offset $3",
+        .albums => "select al.id, al.title, " ++ totals ++ " from albums al join scrobbles s on s.album_id = al.id" ++ public_plays ++
+            "where al.artist_id = $1 group by al.id order by 3 desc, al.title_key, al.id limit $2 offset $3",
     };
     try res.json(.{ .items = try db.all(Item, conn, req.arena, sql, .{ id, limit, offset }) }, .{});
 }
@@ -210,7 +211,7 @@ fn albumTracks(context: *RequestContext, req: *httpz.Request, res: *httpz.Respon
     const id = try existing(conn, req, res, .albums) orelse return;
     const Row = struct { id: i64, title: []const u8, artist_id: i64, artist: []const u8, duration_ms: ?i32, plays: i64, listeners: i64 };
     const rows = try db.all(Row, conn, req.arena, "select t.id, t.title, a.id, a.name, t.duration_ms, " ++ totals ++
-        " from scrobbles s join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id" ++
+        " from scrobbles s" ++ public_plays ++ "join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id" ++
         " where s.album_id = $1 group by t.id, a.id order by 6 desc, t.title_key, t.id limit 200", .{id});
     const Item = struct { id: i64, title: []const u8, artist: Named, duration_ms: ?i32, plays: i64, listeners: i64 };
     const items = try req.arena.alloc(Item, rows.len);
@@ -235,8 +236,7 @@ fn listeners(comptime kind: Kind) fn (*RequestContext, *httpz.Request, *httpz.Re
             defer context.app.pool.release(conn);
             const id = try existing(conn, req, res, kind) orelse return;
             const Item = struct { username: []const u8, plays: i64 };
-            const items = try db.all(Item, conn, req.arena, "select u.username, count(*) from scrobbles s" ++
-                " join users u on u.id = s.user_id and not u.is_private " ++ switch (kind) {
+            const items = try db.all(Item, conn, req.arena, "select u.username, count(*) from scrobbles s" ++ public_plays ++ switch (kind) {
                 .artists => "join tracks t on t.id = s.track_id where t.artist_id = $1",
                 .albums => "where s.album_id = $1",
                 .tracks => "where s.track_id = $1",

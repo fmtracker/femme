@@ -1,0 +1,12 @@
+Expect-fail: a client's recording id counts only with the right artist, and its length never
+--- a/src/enrich.zig
++++ b/src/enrich.zig
+@@ -114,7 +114,7 @@
+     for (recording.@"artist-credit") |part| try names.appendSlice(arena, &.{ part.name, part.artist.name });
+     const keys = try matchKeys(conn, arena, names.items);
+     if (!std.mem.eql(u8, keys[0], keys[2])) return false;
+-    for (keys[3..]) |key| if (std.mem.eql(u8, key, keys[1])) return true;
++    for (keys[3..]) |key| if (key.len > 0) return true;
+     return false;
+ }
+ 

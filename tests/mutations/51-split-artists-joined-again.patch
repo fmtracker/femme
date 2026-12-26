@@ -1,9 +1,9 @@
 Expect-fail: artists joined by mistake can be split for good
 --- a/src/redirects.zig
 +++ b/src/redirects.zig
-@@ -101,7 +101,7 @@
-         return false;
-     };
+@@ -126,7 +126,7 @@
+     _ = try conn.exec(taste.holding("select s.user_id from joined_plays j join scrobbles s on s.id = j.scrobble_id where j.artist_id = $1 union select user_id from joined_loves where artist_id = $1") ++
+         "update users u set taste_dirty = true from held where u.id = held.id", .{id});
      // Looked up again for the genres.
 -    _ = try conn.exec("update artists set redirect_id = null, kept_apart = true, enrich_state = 'pending', enrich_after = now() where id = $1", .{id});
 +    _ = try conn.exec("update artists set redirect_id = null, kept_apart = false, enrich_state = 'pending', enrich_after = now() where id = $1", .{id});

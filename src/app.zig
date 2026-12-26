@@ -35,7 +35,7 @@ pub const App = struct {
     transfers: transfers.Slots = .{},
     live: live.Live = .{},
     /// Upstream art fetches under way, and how long each may take.
-    art_fetches: std.atomic.Value(u32) = .init(0),
+    art_fetches: art.Fetches = .{},
     art_timeout: std.Io.Duration = .fromSeconds(5),
 
     pub fn init(io: std.Io, allocator: std.mem.Allocator, pool: *pg.Pool, config: Config) App {
@@ -57,7 +57,7 @@ pub const App = struct {
         var context: RequestContext = .{ .app = app };
         // A browser hides every other header from a page on another origin.
         if (app.config.cors_origin != null) res.header("Access-Control-Expose-Headers", "ETag, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset-In");
-        // Art is exempt: one page shows many images, and upstream fetches have their own cap.
+        // Art is exempt: one page shows many images, and upstream fetches have their own cap per address.
         if (req.method == .GET and std.mem.startsWith(u8, req.url.path, "/v1/") and !std.mem.startsWith(u8, req.url.path, "/v1/art/")) {
             context.is_read = true;
             if (!try context.admitRead(req, res)) return;

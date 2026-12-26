@@ -1,12 +1,12 @@
 Expect-fail: a play named before its artist was joined is named again
---- a/src/corrections.zig
-+++ b/src/corrections.zig
-@@ -63,7 +63,7 @@
- /// everyone. Waits for those having their turn. First in its transaction.
- pub fn lockEveryone(conn: *pg.Conn) !void {
-     _ = try conn.exec("select pg_advisory_xact_lock(72181)", .{});
--    _ = try conn.exec("update users set corrections_version = corrections_version + 1", .{});
-+    _ = try conn.exec("update users set corrections_version = corrections_version + 0", .{});
- }
- 
- /// The item that `id` stands for under the user's rules, or null when there is none. Rules cannot
+--- a/src/redirects.zig
++++ b/src/redirects.zig
+@@ -43,7 +43,7 @@
+         \\union select l.user_id from loves l join albums al on al.id = l.item_id where l.kind = 'albums' and al.artist_id = any($1::bigint[])
+         \\union select l.user_id from loves l join tracks t on t.id = l.item_id where l.kind = 'tracks' and t.artist_id = any($1::bigint[])
+         \\union
+-    ++ " " ++ ruled) ++ "update users u set taste_dirty = true, corrections_version = u.corrections_version + 1 from held where u.id = held.id", .{ old.items, named });
++    ++ " " ++ ruled) ++ "update users u set taste_dirty = true, corrections_version = u.corrections_version + 0 from held where u.id = held.id", .{ old.items, named });
+     // It may be here under its other names only.
+     _ = try conn.exec("insert into artists (name, name_key, mbid, enrich_state) values ($1, text_key($1), $2, 'pending') on conflict do nothing", .{ right, mbid });
+     // Another artist can have the name. Then nothing is joined.

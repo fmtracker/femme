@@ -120,12 +120,17 @@ test "a full house answers at once, unknown things are 404" {
     defer t.deinit();
     const ids = try catalogue(t);
 
-    t.app.art_fetches.store(8, .monotonic);
-    try expectPlaceholder(try art(t, ids.artist));
+    t.app.art_fetches.addresses = @splat(1);
+    for ([_][]const u8{ ids.artist, ids.album }) |path| {
+        const full = try art(t, path);
+        try expectString("placeholder", full.header("x-art-source").?);
+        // A browser that kept it would go on showing it instead of the real image.
+        try expectString("no-store", full.header("cache-control").?);
+    }
     try expectEqual(0, liebe.requests().len);
-    t.app.art_fetches.store(7, .monotonic);
-    try expectString("liebe", (try art(t, ids.artist)).header("x-art-source").?);
-    try expectEqual(7, t.app.art_fetches.load(.monotonic));
+    // Each gives its place back.
+    t.app.art_fetches.addresses[3] = null;
+    for ([_][]const u8{ ids.artist, ids.album }) |path| try expectString("liebe", (try art(t, path)).header("x-art-source").?);
 
     for ([_][]const u8{ "/v1/art/albums/999999", "/v1/art/artists/x" }) |path| {
         try expectEqual(404, (try t.request(.GET, path, &.{}, null)).status);

@@ -9,6 +9,7 @@ const catalog = @import("catalog.zig");
 const db = @import("db/db.zig");
 const redirects = @import("redirects.zig");
 const scrobbles = @import("scrobbles.zig");
+const taste = @import("taste.zig");
 const musicbrainz = @import("musicbrainz.zig");
 const upstream = @import("upstream.zig");
 
@@ -65,7 +66,7 @@ fn onAlbum(wanted: Wanted, candidate: Candidate) bool {
 
 fn closeDuration(wanted: Wanted, candidate: Candidate) bool {
     const ours = wanted.duration_ms orelse return false;
-    const theirs = candidate.duration_ms orelse return false;
+    const theirs = scrobbles.validDuration(candidate.duration_ms) orelse return false;
     return @abs(theirs - ours) <= 5000;
 }
 
@@ -95,19 +96,36 @@ fn matchKeys(conn: *pg.Conn, arena: Allocator, names: []const []const u8) ![]con
     return keys;
 }
 
+/// The artists as the recording names them together.
+fn creditText(arena: Allocator, recording: Recording) ![]const u8 {
+    var credit: std.ArrayList(u8) = .empty;
+    for (recording.@"artist-credit") |part| {
+        try credit.appendSlice(arena, part.name);
+        try credit.appendSlice(arena, part.joinphrase);
+    }
+    return credit.items;
+}
+
+/// Whether `recording` has our title and one of its artists, or all together, is ours. This also
+/// knows the artists' own names, since a credit can use another.
+fn isOurs(conn: *pg.Conn, arena: Allocator, track: Enricher.DueTrack, recording: Recording) !bool {
+    var names: std.ArrayList([]const u8) = .empty;
+    try names.appendSlice(arena, &.{ track.title, track.artist, recording.title, try creditText(arena, recording) });
+    for (recording.@"artist-credit") |part| try names.appendSlice(arena, &.{ part.name, part.artist.name });
+    const keys = try matchKeys(conn, arena, names.items);
+    if (!std.mem.eql(u8, keys[0], keys[2])) return false;
+    for (keys[3..]) |key| if (std.mem.eql(u8, key, keys[1])) return true;
+    return false;
+}
+
 /// `pickRecording` for raw names and search results.
 pub fn pickFrom(conn: *pg.Conn, arena: Allocator, wanted: Wanted, recordings: []const Recording) !?usize {
     // All names go to the database in one call: ours, then title, credit, first artist and albums of each result.
     var names: std.ArrayList([]const u8) = .empty;
     try names.appendSlice(arena, &.{ wanted.title, wanted.artist, wanted.album orelse "" });
     for (recordings) |recording| {
-        var credit: std.ArrayList(u8) = .empty;
-        for (recording.@"artist-credit") |part| {
-            try credit.appendSlice(arena, part.name);
-            try credit.appendSlice(arena, part.joinphrase);
-        }
         const first = if (recording.@"artist-credit".len > 0) recording.@"artist-credit"[0].name else "";
-        try names.appendSlice(arena, &.{ recording.title, credit.items, first });
+        try names.appendSlice(arena, &.{ recording.title, try creditText(arena, recording), first });
         for (recording.releases) |release| try names.append(arena, if (release.@"release-group") |group| group.title else "");
     }
     const keys = try matchKeys(conn, arena, names.items);
@@ -209,6 +227,8 @@ pub const Enricher = struct {
     client: musicbrainz.Client,
     /// Genre work that failed is not retried before this.
     genres_after: ?std.Io.Timestamp = null,
+    /// Finding the next genre to seed reads every play, so it waits until this.
+    seed_after: ?std.Io.Timestamp = null,
     /// Where an interrupted import of the genre list continues.
     genre_offset: usize = 0,
     /// Lookups that failed because MusicBrainz was busy or unreachable, since the last report.
@@ -230,19 +250,20 @@ pub const Enricher = struct {
     pub fn tick(enricher: *Enricher, arena: Allocator) !bool {
         enricher.reportOutage();
         var worked = false;
-        if (enricher.genresAllowed()) {
+        if (enricher.reached(enricher.genres_after)) {
             worked = enricher.syncGenres(arena) catch |err| try enricher.delayGenres(err);
         }
         if (try enricher.enrichTrack(arena)) worked = true;
         if (try enricher.enrichArtist(arena)) worked = true;
-        if (enricher.genresAllowed()) {
+        if (enricher.reached(enricher.genres_after) and enricher.reached(enricher.seed_after)) {
+            enricher.seed_after = std.Io.Timestamp.now(enricher.app.io, .awake).addDuration(.fromSeconds(60));
             if (enricher.seedGenre(arena) catch |err| try enricher.delayGenres(err)) worked = true;
         }
         return worked;
     }
 
-    fn genresAllowed(enricher: *Enricher) bool {
-        const after = enricher.genres_after orelse return true;
+    fn reached(enricher: *Enricher, time: ?std.Io.Timestamp) bool {
+        const after = time orelse return true;
         return after.untilNow(enricher.app.io, .awake).nanoseconds >= 0;
     }
 
@@ -373,6 +394,7 @@ pub const Enricher = struct {
         title: []const u8,
         artist_id: i64,
         artist: []const u8,
+        /// What most of its plays say.
         duration_ms: ?i32,
         mbid: ?[]const u8,
         album_id: ?i64,
@@ -387,7 +409,7 @@ pub const Enricher = struct {
             const conn = try app.pool.acquire();
             defer app.pool.release(conn);
             break :blk try db.one(DueTrack, conn, arena,
-                \\select t.id, t.title, a.id, a.name, t.duration_ms, t.mbid::text, al.id, al.title
+                \\select t.id, t.title, a.id, a.name, (select mode() within group (order by duration_ms) from scrobbles where track_id = t.id), t.mbid::text, al.id, al.title
                 \\from tracks t
                 \\join artists a on a.id = t.artist_id
                 \\left join lateral (
@@ -409,7 +431,7 @@ pub const Enricher = struct {
         const app = enricher.app;
         const wanted: Wanted = .{ .title = track.title, .artist = track.artist, .album = track.album, .duration_ms = track.duration_ms };
         if (track.mbid) |mbid| {
-            // A client's recording id is trusted only when its title agrees with ours.
+            // A client's recording id is trusted only when its names agree with ours.
             const found = enricher.getJson(Recording, arena, try lookupPath(arena, "recording", mbid, recording_includes)) catch |err| switch (err) {
                 error.NotFound => null,
                 else => return err,
@@ -417,8 +439,7 @@ pub const Enricher = struct {
             if (found) |recording| {
                 const conn = try app.pool.acquire();
                 defer app.pool.release(conn);
-                const keys = try matchKeys(conn, arena, &.{ recording.title, track.title });
-                if (std.mem.eql(u8, keys[0], keys[1])) return .{ .recording = recording, .date = recording.@"first-release-date" };
+                if (try isOurs(conn, arena, track, recording)) return .{ .recording = recording, .date = recording.@"first-release-date" };
             }
         }
         var albums: [2]?[]const u8 = .{ track.album, null };
@@ -450,14 +471,17 @@ pub const Enricher = struct {
         defer enricher.app.pool.release(conn);
         try conn.begin();
         errdefer db.rollback(conn);
+        // The users first, as in every write.
+        _ = try conn.exec(taste.holding("select user_id from scrobbles where track_id = $1 union select user_id from loves where kind = 'tracks' and item_id = $1") ++
+            "update users u set taste_dirty = true from held where u.id = held.id", .{track.id});
         if (found) |match| {
             try storeMatch(conn, arena, track, match);
         } else {
-            _ = try conn.exec("update tracks set enrich_state = 'no_match', enrich_attempts = 0, enrich_after = now() + interval '90 days' where id = $1", .{track.id});
+            // What an earlier lookup or a client said was wrong.
+            _ = try conn.exec("delete from track_genres where track_id = $1", .{track.id});
+            _ = try conn.exec("update tracks set enrich_state = 'no_match', mbid = null, duration_ms = null, release_year = null, enrich_attempts = 0, enrich_after = now() + interval '90 days' where id = $1", .{track.id});
             _ = try conn.exec("insert into track_genres select $1, genre_id, votes from artist_genres where artist_id = $2 on conflict do nothing", .{ track.id, track.artist_id });
         }
-        _ = try conn.exec("update users set taste_dirty = true where id in (select user_id from scrobbles where track_id = $1" ++
-            " union select user_id from loves where kind = 'tracks' and item_id = $1)", .{track.id});
         try conn.commit();
     }
 
@@ -484,9 +508,9 @@ pub const Enricher = struct {
             date = group.@"first-release-date";
         };
         _ = try conn.exec(
-            \\update tracks set mbid = $2, duration_ms = coalesce(duration_ms, $3), release_year = $4,
+            \\update tracks set mbid = $2, duration_ms = $3, release_year = $4,
             \\  enrich_state = 'done', enrich_attempts = 0 where id = $1
-        , .{ track.id, recording.id, validLength(recording.length), year(date) });
+        , .{ track.id, recording.id, scrobbles.validDuration(recording.length), year(date) });
         if (album_group) |group| {
             _ = try conn.exec("update albums set mbid = $2, release_year = coalesce($3, release_year) where id = $1", .{ track.album_id.?, group.id, year(group.@"first-release-date") });
         }
@@ -520,11 +544,6 @@ pub const Enricher = struct {
         } else {
             _ = try conn.exec("insert into track_genres select $1, genre_id, votes from artist_genres where artist_id = $2", .{ track.id, track.artist_id });
         }
-    }
-
-    fn validLength(length: ?i64) ?i32 {
-        const ms = length orelse return null;
-        return if (ms > 0 and ms <= 86_400_000) @intCast(ms) else null; // fits: bounded above
     }
 
     fn enrichArtist(enricher: *Enricher, arena: Allocator) !bool {
@@ -565,6 +584,13 @@ pub const Enricher = struct {
 
         try conn.begin();
         errdefer db.rollback(conn);
+        // The users first, as in every write.
+        _ = try conn.exec(taste.holding(
+            \\select s.user_id from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1
+            \\union select user_id from loves where kind = 'artists' and item_id = $1
+            \\union select l.user_id from loves l join albums al on al.id = l.item_id where l.kind = 'albums' and al.artist_id = $1
+            \\union select l.user_id from loves l join tracks t on t.id = l.item_id where l.kind = 'tracks' and t.artist_id = $1
+        ) ++ "update users u set taste_dirty = true from held where u.id = held.id", .{id});
         _ = try conn.exec("update artists set country = $2, enrich_state = 'done', enrich_attempts = 0 where id = $1", .{ id, info.countryCode() });
         _ = try conn.exec("delete from artist_genres where artist_id = $1", .{id});
         try storeGenres(conn, arena, "artist_genres", id, info.genres);
@@ -572,13 +598,6 @@ pub const Enricher = struct {
             \\insert into track_genres
             \\select t.id, ag.genre_id, ag.votes from tracks t join artist_genres ag on ag.artist_id = t.artist_id
             \\where t.artist_id = $1 and not exists (select 1 from track_genres tg where tg.track_id = t.id)
-        , .{id});
-        _ = try conn.exec(
-            \\update users set taste_dirty = true where id in (
-            \\  select s.user_id from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1
-            \\  union select user_id from loves where kind = 'artists' and item_id = $1
-            \\  union select l.user_id from loves l join albums al on al.id = l.item_id where l.kind = 'albums' and al.artist_id = $1
-            \\  union select l.user_id from loves l join tracks t on t.id = l.item_id where l.kind = 'tracks' and t.artist_id = $1)
         , .{id});
         try conn.commit();
     }

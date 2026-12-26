@@ -78,6 +78,9 @@ test "candidates are ranked by album, duration, disambiguation, date and score" 
     close.duration_ms = 205_000;
     var far = base;
     far.duration_ms = 205_001;
+    var absurd = close;
+    absurd.duration_ms = std.math.minInt(i64);
+    try expectEqual(1, femme.enrich.pickRecording(wanted, &.{ absurd, close }));
     var plain = base;
     var noted = base;
     noted.disambiguation = "live";
@@ -139,6 +142,32 @@ test "a scrobble gains its year, duration, country and genres" {
     const genres = (try t.parse(Top, try t.json(.GET, try std.fmt.allocPrint(t.arena.allocator(), "/v1/users/{s}/top/genres", .{user.name}), null, null))).items;
     try expect(genres.len > 0);
     for (genres) |genre| try expectEqual(1, genre.plays);
+}
+
+test "a client's recording id counts only with the right artist, and its length never" {
+    const theirs = "0f1bd5d1-8c5f-4c5b-9d5b-6d0e3f3f5a11";
+    const routes = [_]fake.Route{.{ .match = "/ws/2/recording/" ++ theirs, .body = "{\"id\":\"" ++ theirs ++ "\",\"title\":\"Roads\",\"length\":1000,\"artist-credit\":[{\"name\":\"Somebody Else\",\"artist\":{\"id\":\"" ++ theirs ++ "\",\"name\":\"Somebody Else\"}}],\"genres\":[{\"name\":\"polka\",\"count\":9}]}" }} ++ roads;
+    const upstream = try Fake.start(allocator, &routes);
+    defer upstream.deinit();
+    const t = try TestApp.start(allocator, .{ .mb_public_url = upstream.url });
+    defer t.deinit();
+    const user = try t.user("mel");
+    _ = try femme.scrobbles.submit(&t.app, t.arena.allocator(), user.id, .native, &.{
+        .{ .artist = "Portishead", .title = "Roads", .album = "Dummy", .listened_at = 1_700_000_000, .duration_ms = 86_400_000, .recording_mbid = theirs },
+    });
+    var enricher: Enricher = .init(&t.app);
+    try settle(t, &enricher);
+    try expectEqual(1, try upstream.count("/ws/2/recording/" ++ theirs));
+    const right = "select count(*) from tracks where mbid = '8a49dba0-253a-4535-b87f-78bb035336ce' and duration_ms = 305173";
+    try expectEqual(1, try t.count(right));
+    try expectEqual(0, try t.count("select count(*) from genres where name = 'polka'"));
+
+    // The right id is taken without a search, and puts a wrong length right.
+    _ = try t.pool.exec("update tracks set enrich_state = 'pending', enrich_after = now(), duration_ms = 86400000", .{});
+    const searches = try upstream.count("/ws/2/recording?");
+    try settle(t, &enricher);
+    try expectEqual(searches, try upstream.count("/ws/2/recording?"));
+    try expectEqual(1, try t.count(right));
 }
 
 test "genres that arrive later reach users who only love the music" {

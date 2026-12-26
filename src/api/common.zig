@@ -1,6 +1,7 @@
 //! The `/v1` error shape and body parsing shared by the handlers.
 const std = @import("std");
 const httpz = @import("httpz");
+const pg = @import("pg");
 
 pub const Code = enum {
     invalid_request,
@@ -26,6 +27,12 @@ pub const Code = enum {
         };
     }
 };
+
+/// The answer when the caller's token stopped working during the request.
+pub fn signedOut(res: *httpz.Response, conn: *pg.Conn) !void {
+    try conn.rollback();
+    return fail(res, .unauthorized, "missing or invalid token");
+}
 
 pub fn fail(res: *httpz.Response, code: Code, message: []const u8) !void {
     res.status = code.status();

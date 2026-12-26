@@ -94,12 +94,15 @@ test "artist top lists and album tracks add up the hand-worked history" {
     try expectEqual(2, on_x[1].listeners);
 }
 
-test "private listeners are counted but never named" {
+test "private listeners are neither counted nor named" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
     _ = try history(t);
     const eve = try t.user("eve");
     try listen(t, eve, "A", "One", "X", 5, 60_000);
+    try listen(t, eve, "Hidden", "Alone", "Secret", 4, 70_000);
+    _ = try t.pool.exec("insert into genres (name) values ('rock')", .{});
+    _ = try t.pool.exec("insert into artist_genres select a.id, g.id, 1 from artists a, genres g where a.name in ('A', 'Hidden')", .{});
     _ = try t.pool.exec("update users set is_private = true where username = 'eve'", .{});
 
     const Case = struct { kind: []const u8, sql: []const u8, ann: i64, bob: i64 };
@@ -115,9 +118,45 @@ test "private listeners are counted but never named" {
         try expectEqual(case.ann, named[0].plays);
         try expectString("bob", named[1].username);
         try expectEqual(case.bob, named[1].plays);
-        const totals = try get(t, struct { listeners: i64 }, try path(t, "/v1/{s}/{d}", .{ case.kind, id }));
-        try expectEqual(3, totals.listeners);
+        const totals = try get(t, struct { plays: i64, listeners: i64 }, try path(t, "/v1/{s}/{d}", .{ case.kind, id }));
+        try expectEqual(case.ann + case.bob, totals.plays);
+        try expectEqual(2, totals.listeners);
+        for ((try get(t, Items, try path(t, "/v1/charts/{s}?days=30", .{case.kind}))).items) |item| {
+            for ([_][]const u8{ "Hidden", "Secret", "Alone" }) |name| try std.testing.expect(!std.mem.eql(u8, name, item.name));
+            try std.testing.expect(item.listeners <= 2);
+        }
     }
+
+    const hidden = try t.count("select id from artists where name = 'Hidden'");
+    const secret = try t.count("select id from albums where title = 'Secret'");
+    for ([_][]const u8{
+        try path(t, "/v1/artists/{d}/top/tracks", .{hidden}),
+        try path(t, "/v1/artists/{d}/top/albums", .{hidden}),
+        try path(t, "/v1/albums/{d}/tracks", .{secret}),
+    }) |url| try expectEqual(0, (try get(t, Items, url)).items.len);
+    const Genre = struct { top_artists: []const struct { name: []const u8, plays: i64 } };
+    for ((try get(t, Genre, try path(t, "/v1/genres/{d}", .{try t.count("select id from genres")}))).top_artists) |artist| {
+        try expectEqual(@as(i64, if (std.mem.eql(u8, artist.name, "A")) 8 else 0), artist.plays);
+    }
+
+    // On Last.fm's API too, where the user still reads their own count.
+    const Info = struct { track: struct { playcount: []const u8, listeners: []const u8, userplaycount: ?[]const u8 = null } };
+    const info = "/2.0/?api_key=any&format=json&method=track.getInfo&artist=Hidden&track=Alone";
+    const stranger = (try get(t, Info, info)).track;
+    try expectString("0", stranger.playcount);
+    try expectString("0", stranger.listeners);
+    const own = (try get(t, Info, try path(t, "{s}&username=eve&sk={s}", .{ info, eve.token }))).track;
+    try expectString("0", own.playcount);
+    try expectString("4", own.userplaycount.?);
+
+    // Nor does the order of anything tell: one public play goes before four private ones.
+    const ann = try t.count("select id from users where username = 'ann'");
+    try listen(t, .{ .id = ann, .name = "ann", .token = "" }, "Zed", "Alone", null, 1, 80_000);
+    const Found = struct { tracks: []const struct { artist: struct { name: []const u8 } } };
+    try expectString("Zed", (try get(t, Found, "/v1/search?q=alone&kind=tracks")).tracks[0].artist.name);
+    try listen(t, .{ .id = ann, .name = "ann", .token = "" }, "Hidden", "Alone", "Public", 1, 90_000);
+    const On = struct { track: struct { album: struct { title: []const u8 } } };
+    try expectString("Public", (try get(t, On, info)).track.album.title);
 }
 
 test "charts put listeners before plays and keep to their days" {

@@ -438,11 +438,12 @@ fn search(call: Call, conn: *pg.Conn, comptime kind: Kind) !void {
 
 const Counts = struct { playcount: []const u8, listeners: []const u8, userplaycount: ?[]const u8 };
 
-/// Plays by everyone, and by `username` when the request names one. Null when it has answered already.
+/// Plays by every public user, and by `username` when the request names one the caller may see, even
+/// a private one. Null when it has answered already.
 fn playCounts(call: Call, conn: *pg.Conn, caller: ?auth.Identity, comptime kind: Kind, id: i64) !?Counts {
     const user_id: ?i64 = if (try call.param("username")) |name| (try visibleUser(call, conn, caller, name) orelse return null).id else null;
-    return try db.one(Counts, conn, call.req.arena, "select count(*)::text, count(distinct s.user_id)::text," ++
-        " case when $2::bigint is not null then count(*) filter (where s.user_id = $2::bigint) end::text from scrobbles s " ++ switch (kind) {
+    return try db.one(Counts, conn, call.req.arena, "select count(*) filter (where not u.is_private)::text, count(distinct s.user_id) filter (where not u.is_private)::text," ++
+        " case when $2::bigint is not null then count(*) filter (where s.user_id = $2::bigint) end::text from scrobbles s join users u on u.id = s.user_id " ++ switch (kind) {
         .artist => "join tracks t on t.id = s.track_id where t.artist_id = $1",
         .album => "where s.album_id = $1",
         .track => "where s.track_id = $1",
@@ -505,10 +506,11 @@ fn trackInfo(call: Call, conn: *pg.Conn, caller: ?auth.Identity) !void {
     const row = (try db.one(Row, conn, arena, "select t.title, coalesce(t.mbid::text, ''), coalesce(t.duration_ms, 0)::text, a.id, a.name, coalesce(a.mbid::text, '')" ++
         " from tracks t join artists a on a.id = t.artist_id where t.id = $1", .{id})).?;
     const AlbumRow = struct { id: i64, title: []const u8, artist_id: i64, artist: []const u8 };
-    // The one it is played from most.
+    // The one public users play it from most.
     const on = try db.one(AlbumRow, conn, arena,
         \\select al.id, al.title, a.id, a.name
-        \\from (select album_id from scrobbles where track_id = $1 and album_id is not null group by album_id order by count(*) desc, album_id limit 1) s
+        \\from (select s.album_id from scrobbles s join users u on u.id = s.user_id where s.track_id = $1 and s.album_id is not null
+        \\  group by s.album_id order by count(*) filter (where not u.is_private) desc, s.album_id limit 1) s
         \\join albums al on al.id = s.album_id join artists a on a.id = al.artist_id
     , .{id});
     // `playCounts` has checked that the caller may see this user.

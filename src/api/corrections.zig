@@ -68,6 +68,8 @@ fn list(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !vo
 fn remove(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
     const id = std.fmt.parseInt(i64, req.param("id").?, 10) catch return api.fail(res, .not_found, "no such correction");
-    if (try context.app.pool.exec("delete from corrections where id = $1 and user_id = $2", .{ id, caller.user_id }) != 1) return api.fail(res, .not_found, "no such correction");
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    if (!try corrections.remove(conn, caller.user_id, id)) return api.fail(res, .not_found, "no such correction");
     res.status = 204;
 }

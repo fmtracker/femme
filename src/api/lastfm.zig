@@ -510,8 +510,14 @@ fn authorizeCallback(context: *RequestContext, req: *httpz.Request, res: *httpz.
     if (!validApiKey(body.api_key)) return api.fail(res, .invalid_request, "invalid api_key");
     const secret = try auth.newSecret(context.app.io);
     _ = try context.app.pool.exec("delete from lastfm_requests where expires_at < now() - interval '1 day'", .{});
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    if (!try auth.holdToken(conn, caller)) return api.signedOut(res, conn);
     // Approved from the start. The app exchanges it as soon as the browser arrives, so it is short-lived.
-    _ = try context.app.pool.exec("insert into lastfm_requests (token_hash, api_key, user_id, expires_at) values ($1, $2, $3, now() + interval '2 minutes')", .{ &auth.tokenHash(secret), body.api_key, caller.user_id });
+    _ = try conn.exec("insert into lastfm_requests (token_hash, api_key, user_id, expires_at) values ($1, $2, $3, now() + interval '2 minutes')", .{ &auth.tokenHash(secret), body.api_key, caller.user_id });
+    try conn.commit();
     const token = std.fmt.bytesToHex(secret, .lower);
     try res.json(.{ .redirect_to = try oauth.withParams(req.arena, body.callback, &.{.{ "token", &token }}) }, .{});
 }
@@ -520,7 +526,13 @@ fn approve(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
     const caller = try context.require(req, res, .session) orelse return;
     const body = api.parseBody(struct { token: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected token");
     const secret = auth.parseSecret(body.token) orelse return api.fail(res, .not_found, "no such token");
-    const updated = try context.app.pool.exec("update lastfm_requests set user_id = $1 where token_hash = $2 and user_id is null and expires_at > now()", .{ caller.user_id, &auth.tokenHash(secret) });
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    if (!try auth.holdToken(conn, caller)) return api.signedOut(res, conn);
+    const updated = try conn.exec("update lastfm_requests set user_id = $1 where token_hash = $2 and user_id is null and expires_at > now()", .{ caller.user_id, &auth.tokenHash(secret) });
+    try conn.commit();
     if (updated != 1) return api.fail(res, .not_found, "no such token");
     res.status = 204;
 }

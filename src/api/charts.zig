@@ -5,13 +5,13 @@ const api = @import("common.zig");
 const db = @import("../db/db.zig");
 const Kind = @import("../catalog.zig").Kind;
 const RequestContext = @import("../app.zig").RequestContext;
+const public_plays = @import("../stats.zig").public_plays;
 
 pub fn routes(router: anytype) void {
     router.get("/v1/charts/:kind", chart, .{});
 }
 
-/// Totals count private users, who are not named by them.
-const counts = "count(*), count(distinct s.user_id) from scrobbles s join tracks t on t.id = s.track_id";
+const counts = "count(*), count(distinct s.user_id) from scrobbles s" ++ public_plays ++ "join tracks t on t.id = s.track_id";
 const window = " where s.listened_at >= now() - make_interval(days => $1)";
 /// Listeners come first, so that one heavy listener cannot own the chart.
 const order = " order by 5 desc, 4 desc, ";

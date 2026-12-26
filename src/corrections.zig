@@ -38,9 +38,33 @@ pub fn load(conn: *pg.Conn, arena: Allocator, user_id: i64) !State {
 }
 
 /// Takes the user's row for a write to their history, first in its transaction: this orders it
-/// against other writes and the taste refresh. False when the rules changed since `load`.
-pub fn lock(conn: *pg.Conn, user_id: i64, state: State) !bool {
-    return try conn.exec("update users set taste_dirty = true where id = $1 and corrections_version = $2", .{ user_id, state.version }) == 1;
+/// against other writes and the taste refresh. `artists` are those of what is about to be stored.
+/// False when the rules changed since `load`, or one of the artists became another name of one.
+pub fn lock(conn: *pg.Conn, user_id: i64, state: State, artists: []const i64) !bool {
+    return try conn.exec("update users set taste_dirty = true where id = $1 and corrections_version = $2", .{ user_id, state.version }) == 1 and
+        try holdArtists(conn, artists);
+}
+
+/// Keeps `artists` from being joined to others until the transaction ends. Comes after the user's
+/// row. False when one was joined already, so its tracks and albums may be gone.
+pub fn holdArtists(conn: *pg.Conn, artists: []const i64) !bool {
+    // Only `redirects.join` takes a lock that this one meets.
+    return try isTrue(conn, "select coalesce(bool_and(redirect_id is null), true) from (select redirect_id from artists where id = any($1::bigint[]) order by id for key share) held", .{artists});
+}
+
+/// `holdArtists` for the artist of one item. False also when the item is gone.
+fn holdItem(conn: *pg.Conn, kind: Kind, id: i64) !bool {
+    return switch (kind) {
+        .artists => isTrue(conn, "select redirect_id is null from artists where id = $1 for key share", .{id}),
+        inline .albums, .tracks => |known| isTrue(conn, "select a.redirect_id is null from " ++ @tagName(known) ++ " x join artists a on a.id = x.artist_id where x.id = $1 for key share of a", .{id}),
+    };
+}
+
+fn isTrue(conn: *pg.Conn, sql: []const u8, args: anytype) !bool {
+    var row = try conn.row(sql, args) orelse return false;
+    const value = try row.get(bool, 0);
+    try row.deinit();
+    return value;
 }
 
 /// Makes this user's corrections and a write that keeps losing to them take turns. Two numbers, so
@@ -59,11 +83,10 @@ pub fn retry(comptime T: type, conn: *pg.Conn, user_id: i64, comptime attempt: a
     return try @call(.auto, attempt, args) orelse error.UserDeleted;
 }
 
-/// Makes every write that has read its rules already start over, for a change that concerns
-/// everyone. Waits for those having their turn. First in its transaction.
-pub fn lockEveryone(conn: *pg.Conn) !void {
+/// Keeps everyone's rules as they are while artists are joined or split, and waits for the writes
+/// having their turn. Other writes go on. First in its transaction.
+pub fn lockRules(conn: *pg.Conn) !void {
     _ = try conn.exec("select pg_advisory_xact_lock(72181)", .{});
-    _ = try conn.exec("update users set corrections_version = corrections_version + 1", .{});
 }
 
 /// The item that `id` stands for under the user's rules, or null when there is none. Rules cannot
@@ -75,7 +98,6 @@ pub fn current(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, id: i
         inline .albums, .tracks => |known| try db.one(Item, conn, arena, "select x.id, a.name, x.title from " ++ @tagName(known) ++ " x join artists a on a.id = x.artist_id where x.id = $1", .{id}),
     } orelse return null;
     const rules = try load(conn, arena, user_id);
-    if (!rules.any) return name.id;
     const album = kind == .albums;
     const out = try apply(conn, arena, user_id, rules, .{
         .artist = name.artist,
@@ -83,7 +105,12 @@ pub fn current(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, id: i
         .album = if (album) name.title else null,
         .listened_at = 0,
     });
-    return try catalog.resolveItem(conn, kind, if (album) out.album_artist.? else out.artist, if (album) out.album.? else out.title);
+    const artist = if (album) out.album_artist orelse out.artist else out.artist;
+    const title = if (album) out.album.? else out.title;
+    var found = if (rules.any) try catalog.resolveItem(conn, kind, artist, title) else name.id;
+    // Its artist was joined to another meanwhile. The same names lead there now.
+    while (!try holdItem(conn, kind, found)) found = try catalog.resolveItem(conn, kind, artist, title);
+    return found;
 }
 
 /// The play under the names its user wants. An album keeps its artist when only the track changes.
@@ -130,6 +157,8 @@ pub fn add(app: *App, arena: Allocator, user_id: i64, kind: Kind, from: Name, to
 fn store(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, sent_from: Name, sent_to: Name) !Outcome {
     try conn.begin();
     errdefer db.rollback(conn);
+    // Joining artists rewrites rules too.
+    _ = try conn.exec("select pg_advisory_xact_lock_shared(72181)", .{});
     // Before the user's row, which a write holding its turn still needs.
     _ = try conn.exec("select pg_advisory_xact_lock" ++ turn, .{user_id});
     _ = try conn.exec("update users set corrections_version = corrections_version + 1 where id = $1", .{user_id});
@@ -168,6 +197,21 @@ fn store(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, sent_from: 
     try unchain(conn, user_id);
     try conn.commit();
     return .{ .added = row.id };
+}
+
+/// Forgets one rule. What it renamed keeps its name. False when the user has no such rule.
+pub fn remove(conn: *pg.Conn, user_id: i64, id: i64) !bool {
+    try conn.begin();
+    errdefer db.rollback(conn);
+    // As in `store`: a play that read this rule already is named again.
+    _ = try conn.exec("select pg_advisory_xact_lock" ++ turn, .{user_id});
+    _ = try conn.exec("update users set corrections_version = corrections_version + 1 where id = $1", .{user_id});
+    if (try conn.exec("delete from corrections where id = $1 and user_id = $2", .{ id, user_id }) != 1) {
+        try conn.rollback();
+        return false;
+    }
+    try conn.commit();
+    return true;
 }
 
 /// Album and track rules use the name that an artist rule gives.
@@ -221,6 +265,8 @@ pub fn fixPast(conn: *pg.Conn, arena: Allocator, user_id: i64) !void {
 
     try conn.begin();
     errdefer db.rollback(conn);
+    // Joining artists moves the same plays.
+    _ = try conn.exec("select pg_advisory_xact_lock_shared(72181)", .{});
     _ = try conn.exec("update users set taste_dirty = true where id = $1", .{user_id});
     const tracks = try findMoves(conn, arena, "select x.old, n.id from (" ++ renamed(.tracks) ++ ") x join artists a on a.name_key = text_key(x.artist) join tracks n on n.artist_id = a.id and n.title_key = text_key(x.title)", .{user_id});
     const albums = try findMoves(conn, arena, "select x.old, n.id from (" ++ renamed(.albums) ++ ") x join artists a on a.name_key = text_key(x.artist) join albums n on n.artist_id = a.id and n.title_key = text_key(x.title)", .{user_id});

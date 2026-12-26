@@ -48,6 +48,9 @@ const Item = struct {
     }
 };
 
+/// Each cover costs several queries and a transaction of its own.
+const max_covers = 50;
+
 fn submit(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .scrobble) orelse return;
     const body = api.parseBody(struct { scrobbles: []const Item }, req) catch
@@ -67,8 +70,10 @@ fn submit(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
     };
     // A bad cover never costs the play it came with.
     var refused: usize = 0;
+    var sent: usize = 0;
     for (body.scrobbles, results) |item, result| if (item.cover) |cover| {
-        const stored = (result == .accepted or result == .duplicate) and
+        sent += 1;
+        const stored = sent <= max_covers and (result == .accepted or result == .duplicate) and
             try covers.setEncoded(context.app, req.arena, caller.user_id, item.artist, item.title, cover) == .stored;
         if (!stored) refused += 1;
     };

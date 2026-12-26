@@ -1,23 +1,22 @@
 Expect-fail: genres that arrive later reach users who only love the music
 --- a/src/enrich.zig
 +++ b/src/enrich.zig
-@@ -457,7 +457,7 @@
-             _ = try conn.exec("insert into track_genres select $1, genre_id, votes from artist_genres where artist_id = $2 on conflict do nothing", .{ track.id, track.artist_id });
-         }
-         _ = try conn.exec("update users set taste_dirty = true where id in (select user_id from scrobbles where track_id = $1" ++
--            " union select user_id from loves where kind = 'tracks' and item_id = $1)", .{track.id});
-+            ")", .{track.id});
-         try conn.commit();
-     }
- 
-@@ -576,9 +576,7 @@
-         _ = try conn.exec(
-             \\update users set taste_dirty = true where id in (
-             \\  select s.user_id from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1
--            \\  union select user_id from loves where kind = 'artists' and item_id = $1
--            \\  union select l.user_id from loves l join albums al on al.id = l.item_id where l.kind = 'albums' and al.artist_id = $1
--            \\  union select l.user_id from loves l join tracks t on t.id = l.item_id where l.kind = 'tracks' and t.artist_id = $1)
-+            \\)
-         , .{id});
-         try conn.commit();
-     }
+@@ -472,7 +472,7 @@
+         try conn.begin();
+         errdefer db.rollback(conn);
+         // The users first, as in every write.
+-        _ = try conn.exec(taste.holding("select user_id from scrobbles where track_id = $1 union select user_id from loves where kind = 'tracks' and item_id = $1") ++
++        _ = try conn.exec(taste.holding("select user_id from scrobbles where track_id = $1") ++
+             "update users u set taste_dirty = true from held where u.id = held.id", .{track.id});
+         if (found) |match| {
+             try storeMatch(conn, arena, track, match);
+@@ -587,9 +587,6 @@
+         // The users first, as in every write.
+         _ = try conn.exec(taste.holding(
+             \\select s.user_id from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1
+-            \\union select user_id from loves where kind = 'artists' and item_id = $1
+-            \\union select l.user_id from loves l join albums al on al.id = l.item_id where l.kind = 'albums' and al.artist_id = $1
+-            \\union select l.user_id from loves l join tracks t on t.id = l.item_id where l.kind = 'tracks' and t.artist_id = $1
+         ) ++ "update users u set taste_dirty = true from held where u.id = held.id", .{id});
+         _ = try conn.exec("update artists set country = $2, enrich_state = 'done', enrich_attempts = 0 where id = $1", .{ id, info.countryCode() });
+         _ = try conn.exec("delete from artist_genres where artist_id = $1", .{id});

@@ -266,6 +266,27 @@ test "the worker seeds a played genre with artists and leaves known ones alone" 
     try expectEqual(1, try t.count("select count(*) from genres where seeded_at is not null"));
 }
 
+test "the worker looks for a genre to seed at most once a minute" {
+    const upstream = try fake.Fake.start(allocator, &.{
+        .{ .match = "/ws/2/genre/all", .body = "{\"genres\":[],\"genre-count\":0}" },
+        .{ .match = "/ws/2/artist?", .body = "{\"artists\":[]}" },
+    });
+    defer upstream.deinit();
+    const t = try TestApp.start(allocator, .{ .mb_public_url = upstream.url });
+    defer t.deinit();
+    try catalogue(t, "One", "rock");
+    try catalogue(t, "Two", "jazz");
+    try listen(t, try t.user("jon"), &.{ "One", "Two" }, 1);
+    _ = try t.pool.exec("update tracks set enrich_state = 'done'", .{});
+
+    var enricher: femme.enrich.Enricher = .init(&t.app);
+    for (0..3) |_| _ = try enricher.tick(t.arena.allocator());
+    try expectEqual(1, try upstream.count("/ws/2/artist?"));
+    enricher.seed_after = .now(t.app.io, .awake);
+    _ = try enricher.tick(t.arena.allocator());
+    try expectEqual(2, try upstream.count("/ws/2/artist?"));
+}
+
 test "turning private withdraws one's plays from other people's recommendations at once" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
