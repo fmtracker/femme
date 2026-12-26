@@ -20,35 +20,57 @@ pub fn routes(router: anytype) void {
 }
 
 /// Exports and uploads under way. Each occupies a request thread for as long as its client is slow,
-/// so there are few, and one per user.
+/// so there are few, one per user and two per address: accounts are free to make.
 pub const Slots = struct {
     mutex: std.Io.Mutex = .init,
-    users: [4]?i64 = @splat(null),
+    taken: [4]?Holder = @splat(null),
 
-    fn take(slots: *Slots, io: std.Io, user_id: i64) !bool {
+    /// `address` is a hash of the client's.
+    const Holder = struct { user_id: i64, address: u64 };
+
+    fn take(slots: *Slots, io: std.Io, user_id: i64, address: u64) !bool {
         try slots.mutex.lock(io);
         defer slots.mutex.unlock(io);
-        var free: ?*?i64 = null;
-        for (&slots.users) |*user| {
-            if (user.* == user_id) return false;
-            if (user.* == null) free = user;
-        }
-        (free orelse return false).* = user_id;
+        var free: ?*?Holder = null;
+        var same: usize = 0;
+        for (&slots.taken) |*slot| if (slot.*) |holder| {
+            if (holder.user_id == user_id) return false;
+            same += @intFromBool(holder.address == address);
+        } else {
+            free = slot;
+        };
+        if (same >= 2) return false;
+        (free orelse return false).* = .{ .user_id = user_id, .address = address };
         return true;
     }
 
     fn give(slots: *Slots, io: std.Io, user_id: i64) void {
         slots.mutex.lockUncancelable(io);
         defer slots.mutex.unlock(io);
-        for (&slots.users) |*user| if (user.* == user_id) {
-            user.* = null;
+        for (&slots.taken) |*slot| if (slot.*) |holder| {
+            if (holder.user_id == user_id) slot.* = null;
         };
     }
 };
 
+test "one address leaves transfer slots for others" {
+    const io = std.testing.io;
+    var slots: Slots = .{};
+    try std.testing.expectEqual(true, try slots.take(io, 1, 100));
+    try std.testing.expectEqual(false, try slots.take(io, 1, 200));
+    try std.testing.expectEqual(true, try slots.take(io, 2, 100));
+    try std.testing.expectEqual(false, try slots.take(io, 3, 100));
+    try std.testing.expectEqual(true, try slots.take(io, 4, 200));
+    try std.testing.expectEqual(true, try slots.take(io, 5, 300));
+    try std.testing.expectEqual(false, try slots.take(io, 6, 400));
+    slots.give(io, 1);
+    try std.testing.expectEqual(true, try slots.take(io, 3, 100));
+}
+
 /// Answers the request itself when the user has to wait.
-fn takeSlot(app: *App, res: *httpz.Response, user_id: i64) !bool {
-    if (try app.transfers.take(app.io, user_id)) return true;
+fn takeSlot(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, user_id: i64) !bool {
+    const address = std.hash.Wyhash.hash(0, try context.clientIp(req));
+    if (try context.app.transfers.take(context.app.io, user_id, address)) return true;
     res.header("Retry-After", "60");
     try api.fail(res, .rate_limited, "another export or upload is running, try again later");
     return false;
@@ -91,7 +113,7 @@ fn after(comptime id: []const u8, comptime table: []const u8) []const u8 {
 fn exportAll(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .private) orelse return;
     const app = context.app;
-    if (!try takeSlot(app, res, caller.user_id)) return;
+    if (!try takeSlot(context, req, res, caller.user_id)) return;
     defer app.transfers.give(app.io, caller.user_id);
 
     res.header("Content-Type", "application/x-ndjson");
@@ -147,7 +169,7 @@ const import_columns = "id, extract(epoch from created_at)::bigint, extract(epoc
 fn startImport(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
     const app = context.app;
-    if (!try takeSlot(app, res, caller.user_id)) return;
+    if (!try takeSlot(context, req, res, caller.user_id)) return;
     defer app.transfers.give(app.io, caller.user_id);
     if (req.body_len > imports.max_file) {
         discard(app, req) catch |err| log.info("upload refused: {t}", .{err});
