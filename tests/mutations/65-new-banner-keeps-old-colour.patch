@@ -1,0 +1,12 @@
+Expect-fail: the accent is the site's own, the banner's or a chosen colour
+--- a/src/profiles.zig
++++ b/src/profiles.zig
+@@ -107,7 +107,7 @@ pub fn set(app: *App, arena: std.mem.Allocator, user_id: i64, picture: Picture,
+     errdefer db.rollback(conn);
+     _ = try conn.exec(
+         \\insert into profile_images (user_id, kind, key, image, digest) values ($1, $2, $3, $4, $5)
+-        \\on conflict (user_id, kind) do update set key = excluded.key, image = excluded.image, digest = excluded.digest, color = null
++        \\on conflict (user_id, kind) do update set key = excluded.key, image = excluded.image, digest = excluded.digest
+     , .{ user_id, @tagName(picture), &key, in_row, &digest });
+     if (in_row == null) try objects.claim(conn, arena, .profile_images, &key);
+     try conn.commit();

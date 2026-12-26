@@ -110,6 +110,14 @@ paths:
                 about:
                   type: string
                   description: "Up to 10000 characters, kept as typed. Empty for none"
+                accent:
+                  type: string
+                  pattern: "^(default|banner|#[0-9A-Fa-f]{6})$"
+                  description: "The color of the profile: default for the site's own, banner for that of the banner, or a color. Not #000000 or #ffffff"
+                banner_color:
+                  type: string
+                  pattern: "^#[0-9A-Fa-f]{6}$"
+                  description: "The color of the current banner, as the app worked it out. Not #000000 or #ffffff. A new banner starts without one"
       responses:
         "200":
           description: Success
@@ -3100,7 +3108,7 @@ components:
           description: "8 to 128 bytes"
     User:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "is_private", "created_at"]
+      required: ["username", "display_name", "avatar", "banner", "accent", "banner_color", "is_private", "created_at"]
       properties:
         username:
           type: string
@@ -3112,6 +3120,11 @@ components:
         banner:
           type: ["string", "null"]
           description: "Path of the image on this server"
+        accent:
+          type: ["string", "null"]
+          description: "banner, a color, or null for the site's own"
+        banner_color:
+          type: ["string", "null"]
         is_private:
           type: boolean
         created_at:
@@ -3351,7 +3364,7 @@ components:
           type: integer
     Profile:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "about", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing"]
+      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing"]
       properties:
         username:
           type: string
@@ -3366,6 +3379,9 @@ components:
         about:
           type: ["string", "null"]
           description: "Markdown and HTML exactly as the user typed it. Sanitize it before showing it as HTML."
+        accent_color:
+          type: ["string", "null"]
+          description: "The color of the profile, such as #ffb454. Null for the site's own"
         created_at:
           type: integer
         plays:

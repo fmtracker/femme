@@ -51,6 +51,18 @@ test "a display name is 1 to 50 visible characters" {
     for ([_][]const u8{ "", "  ", std.mem.sliceAsBytes(&long), "a\nb", "evil\u{202e}moc", "a\u{200b}da", "\xff" }) |bad| try std.testing.expectEqual(null, cleanName(bad));
 }
 
+/// SQL for the colour of a user's banner, or null when there is no banner or its colour is not known.
+pub const banner_color = "(select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner')";
+
+/// `#rrggbb` in lowercase, or null for anything else and for pure black and white, on which either
+/// the page or the text would vanish.
+pub fn cleanColor(arena: std.mem.Allocator, raw: []const u8) !?[]const u8 {
+    if (raw.len != 7 or raw[0] != '#') return null;
+    for (raw[1..]) |c| if (!std.ascii.isHex(c)) return null;
+    const color = try std.ascii.allocLowerString(arena, raw);
+    return if (std.mem.eql(u8, color, "#000000") or std.mem.eql(u8, color, "#ffffff")) null else color;
+}
+
 pub const max_about = 10_000;
 
 /// The trimmed text, or null unless it is at most `max` characters. Line breaks and tabs are the only
@@ -95,7 +107,7 @@ pub fn set(app: *App, arena: std.mem.Allocator, user_id: i64, picture: Picture, 
     errdefer db.rollback(conn);
     _ = try conn.exec(
         \\insert into profile_images (user_id, kind, key, image, digest) values ($1, $2, $3, $4, $5)
-        \\on conflict (user_id, kind) do update set key = excluded.key, image = excluded.image, digest = excluded.digest
+        \\on conflict (user_id, kind) do update set key = excluded.key, image = excluded.image, digest = excluded.digest, color = null
     , .{ user_id, @tagName(picture), &key, in_row, &digest });
     if (in_row == null) try objects.claim(conn, arena, .profile_images, &key);
     try conn.commit();

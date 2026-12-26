@@ -73,6 +73,49 @@ test "about is kept as typed, for the profile only" {
     try expectEqual(null, (try t.parse(About, try t.json(.GET, "/v1/users/ada", null, null))).about);
 }
 
+test "the accent is the site's own, the banner's or a chosen colour" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("ada");
+    const Me = struct { accent: ?[]const u8, banner_color: ?[]const u8 };
+    const Look = struct { accent_color: ?[]const u8 };
+    const shown = struct {
+        fn get(app: *TestApp) !?[]const u8 {
+            return (try app.parse(Look, try app.json(.GET, "/v1/users/ada", null, null))).accent_color;
+        }
+    }.get;
+    try expectEqual(null, try shown(t));
+    try expectString("#ffb454", (try t.parse(Me, try change(t, user.token, .{ .accent = "#FFB454" }))).accent.?);
+    try expectString("#ffb454", (try shown(t)).?);
+    for ([_][]const u8{ "#000000", "#ffffff", "#FFFFFF", "", "red", "#fff", "#12345g", "ffb4540", "#ffb454;" }) |bad| {
+        try expectEqual(400, (try change(t, user.token, .{ .accent = bad })).status);
+        try expectEqual(400, (try change(t, user.token, .{ .banner_color = bad })).status);
+    }
+    try expectEqual(400, (try change(t, user.token, .{ .banner_color = "banner" })).status);
+    try expectString("#ffb454", (try shown(t)).?);
+
+    // Without a banner, or while its colour is not known, the site's own shows.
+    try expectString("banner", (try t.parse(Me, try change(t, user.token, .{ .accent = "banner", .banner_color = "#112233" }))).accent.?);
+    try expectEqual(null, try shown(t));
+    try expectEqual(204, try put(t, "/v1/me/banner", user.token, png));
+    try expectEqual(null, try shown(t));
+    try expectString("#112233", (try t.parse(Me, try change(t, user.token, .{ .banner_color = "#112233" }))).banner_color.?);
+    try expectString("#112233", (try shown(t)).?);
+    // The same banner keeps its colour, and another has none yet.
+    try expectEqual(204, try put(t, "/v1/me/banner", user.token, png));
+    try expectString("#112233", (try shown(t)).?);
+    try expectEqual(204, try put(t, "/v1/me/banner", user.token, jpeg));
+    try expectEqual(null, try shown(t));
+    try expectEqual(200, (try change(t, user.token, .{ .banner_color = "#445566" })).status);
+    try expectEqual(204, (try t.json(.DELETE, "/v1/me/banner", user.token, null)).status);
+    try expectEqual(null, try shown(t));
+
+    try expectEqual(200, (try change(t, user.token, .{ .accent = "#010101" })).status);
+    try expect(std.mem.find(u8, (try t.json(.GET, "/v1/me/export", user.token, null)).body, "#010101") != null);
+    try expectEqual(null, (try t.parse(Me, try change(t, user.token, .{ .accent = "default" }))).accent);
+    try expectEqual(null, try shown(t));
+}
+
 test "a username changes to a free one, and the session, tokens and plays stay" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
