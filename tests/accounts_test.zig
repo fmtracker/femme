@@ -222,7 +222,9 @@ test "API tokens are shown once, listed without secrets and revocable only by th
     try expectString("player", listed.tokens[0].name.?);
     try expectEqual(null, listed.tokens[0].token);
 
-    // Player tokens cannot manage the account.
+    // A player can check its token, but not manage the account.
+    try expectString("mona", (try t.parse(User, try t.json(.GET, "/v1/me", api.token.?, null))).username);
+    try expectEqual(403, (try t.json(.PATCH, "/v1/me", api.token.?, .{ .is_private = true })).status);
     try expectEqual(403, (try t.json(.GET, "/v1/me/tokens", api.token.?, null)).status);
     try expectEqual(403, (try t.json(.POST, "/v1/auth/logout", api.token.?, null)).status);
     try expectEqual(403, (try t.json(.DELETE, "/v1/me", api.token.?, .{ .password = password })).status);

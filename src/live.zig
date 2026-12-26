@@ -65,7 +65,7 @@ pub fn current(conn: *pg.Conn, arena: Allocator, user_ids: []const i64) ![]const
     return found;
 }
 
-pub const max_per_address = 20;
+pub const max_per_address = 50;
 const max_listeners = 4000;
 /// Open files kept for everything else: requests, the database and art.
 const reserved_files = 700;
