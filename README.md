@@ -50,7 +50,23 @@ one address, so all its users share one limit. More keys from one address do not
 | `FEMME_LIEBE_URL` | `http://127.0.0.1:8080` |
 | `FEMME_CAA_URL` | `https://coverartarchive.org` |
 | `FEMME_ANON_RATE` | `120` reads per minute and address without a token; `0` is no limit |
+| `FEMME_S3_ENDPOINT` | unset; an S3-compatible service for images users send, see [below](#images-in-a-bucket) |
+| `FEMME_S3_BUCKET` | unset |
+| `FEMME_S3_REGION` | `us-east-1`; some services want `auto` or their own name |
+| `FEMME_S3_ACCESS_KEY_ID` | unset |
+| `FEMME_S3_SECRET_ACCESS_KEY` | unset |
 | `FEMME_KEY_RATE` | `600` reads per minute and address with an API key; `0` is no limit |
+
+## Images in a bucket
+
+Avatars, banners and the covers users set are kept in the database, or in a bucket when the
+`FEMME_S3_` variables are set. Give `serve` and `worker` the same values. Set all of them but the
+region, or femme does not start. The bucket can stay private: femme reads the images itself, and their
+addresses are the same either way. The key needs to read, write and delete objects.
+
+The worker moves images that are already in the database to the bucket, and deletes objects nothing uses
+any more, so it must run. There is no way back built in: once images are in the bucket, femme needs it to
+show them. Back it up along with the database.
 
 ## Third-party apps
 
@@ -123,10 +139,26 @@ An image is at most 1 MB, one user's covers 100 MB, and a user can send 500 new 
 cover past these limits is refused and its play is stored. So is every cover after the first 50 of a
 request. A request over 2 MB is refused whole, so send plays with covers a few at a time.
 
+## Profiles
+
+`PATCH /v1/me` sets a display name and changes the username. Tokens, plays and everything else stay.
+The old username is free for anyone at once, and links to it stop working. A username can change 5
+times a day.
+
+It also sets `about`, up to 10,000 characters that the profile returns exactly as they were typed. It is
+meant for Markdown with HTML in it. **femme does not make it safe**: an app that shows it as HTML must
+sanitize it first.
+
+`PUT /v1/me/avatar` and `PUT /v1/me/banner` take a JPEG, PNG or WebP image of at most 1 MB as the body.
+
+Signed-in users can leave shouts of up to 1000 characters on a profile, 30 an hour. The writer and
+the owner of the profile can delete them. A private user cannot shout at others, and what they wrote
+before turning private is hidden while they are.
+
 ## Your data
 
 `GET /v1/me/export` returns everything you have in one file, with one JSON object per line: your
-plays, loves, corrections and covers. `POST /v1/me/imports` takes a file of at most 32 MB and 500,000
+plays, loves, corrections, covers, pictures and the shouts you wrote. An import skips the last two. `POST /v1/me/imports` takes a file of at most 32 MB and 500,000
 entries back in:
 
 | From | What to send |

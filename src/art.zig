@@ -1,6 +1,6 @@
 //! Cover art from liebe, then the Cover Art Archive, then a placeholder: a known album or artist
 //! always has an image. Nothing of it is stored here; liebe caches. Covers users supplied for their
-//! own plays are served from the database.
+//! own plays and profiles come from where `objects` keeps them.
 const std = @import("std");
 const httpz = @import("httpz");
 const api = @import("api/common.zig");
@@ -8,6 +8,7 @@ const auth = @import("auth.zig");
 const corrections = @import("corrections.zig");
 const covers = @import("covers.zig");
 const db = @import("db/db.zig");
+const objects = @import("objects.zig");
 const upstream = @import("upstream.zig");
 const App = @import("app.zig").App;
 const RequestContext = @import("app.zig").RequestContext;
@@ -62,7 +63,8 @@ const placeholder = @embedFile("placeholder.svg");
 pub fn routes(router: anytype) void {
     router.get("/v1/art/albums/:id", albumArt, .{});
     router.get("/v1/art/artists/:id", artistArt, .{});
-    router.get("/v1/art/covers/:key", coverArt, .{});
+    router.get("/v1/art/covers/:key", userImage(.covers), .{});
+    router.get("/v1/art/profiles/:key", userImage(.profile_images), .{});
     router.put("/v1/me/covers/:track", setCover, .{});
     router.delete("/v1/me/covers/:track", removeCover, .{});
 }
@@ -180,15 +182,25 @@ fn albumArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
 }
 
 /// Whoever has the address may see it: pages load images without a token.
-fn coverArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-    const key = req.param("key").?;
-    if (auth.parseSecret(key) == null) return api.fail(res, .not_found, "no such cover");
-    const Cover = struct { image: []const u8 };
-    const conn = try context.app.pool.acquire();
-    defer context.app.pool.release(conn);
-    const cover = try db.one(Cover, conn, res.arena, "select image from covers where key = $1", .{key}) orelse
-        return api.fail(res, .not_found, "no such cover");
-    send(res, .{ .source = "user", .content_type = imageType(cover.image) orelse return error.NotAnImage, .body = cover.image });
+fn userImage(comptime table: objects.Table) fn (*RequestContext, *httpz.Request, *httpz.Response) anyerror!void {
+    return struct {
+        fn handle(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) anyerror!void {
+            const key = req.param("key").?;
+            if (auth.parseSecret(key) == null) return api.fail(res, .not_found, "no such image");
+            const Stored = struct { key: []const u8, image: ?[]const u8 };
+            const stored = found: {
+                const conn = try context.app.pool.acquire();
+                defer context.app.pool.release(conn);
+                break :found try db.one(Stored, conn, res.arena, "select key, image from " ++ @tagName(table) ++ " where key = $1", .{key}) orelse
+                    return api.fail(res, .not_found, "no such image");
+            };
+            const image = objects.load(context.app, res.arena, table, stored.key, stored.image) catch |err| {
+                if (!objects.isOutage(err)) return err;
+                return api.fail(res, .internal, "this image cannot be read right now");
+            };
+            send(res, .{ .source = "user", .content_type = imageType(image) orelse return error.NotAnImage, .body = image });
+        }
+    }.handle;
 }
 
 /// The body is the image itself.
@@ -201,6 +213,7 @@ fn setCover(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
         .not_image => try api.fail(res, .invalid_request, "send a JPEG, PNG or WebP image"),
         .too_large => try api.fail(res, .invalid_request, "a cover is at most 1 MB"),
         .full => try api.fail(res, .invalid_request, "your covers use all of their 100 MB, remove some first"),
+        .unavailable => try api.fail(res, .internal, "images cannot be stored right now, try again later"),
         .too_many => try api.fail(res, .rate_limited, "at most 500 new covers an hour, try again later"),
     }
 }

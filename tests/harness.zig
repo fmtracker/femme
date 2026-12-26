@@ -95,6 +95,7 @@ pub const TestApp = struct {
         caa_url: []const u8 = "http://127.0.0.1:1",
         anon_rate: u32 = 120,
         key_rate: u32 = 600,
+        s3: ?femme.s3.Bucket = null,
     };
 
     pub fn start(allocator: Allocator, options: Options) !*TestApp {

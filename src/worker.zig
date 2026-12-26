@@ -1,8 +1,10 @@
-//! `femme worker`: the only process that talks to MusicBrainz. It also stores imports.
+//! `femme worker`: the only process that talks to MusicBrainz. It also stores imports and
+//! looks after the bucket.
 const std = @import("std");
 const App = @import("app.zig").App;
 const Enricher = @import("enrich.zig").Enricher;
 const imports = @import("imports.zig");
+const objects = @import("objects.zig");
 const taste = @import("taste.zig");
 
 const log = std.log.scoped(.worker);
@@ -41,6 +43,7 @@ pub fn run(app: *App, options: Options) !void {
     defer _ = lock.exec("select pg_advisory_unlock(72178)", .{}) catch |err| log.warn("unlock failed: {t}", .{err});
 
     var enricher: Enricher = .init(app);
+    var tidier: objects.Tidier = .{};
     var arena: std.heap.ArenaAllocator = .init(app.allocator);
     defer arena.deinit();
     while (true) {
@@ -59,6 +62,12 @@ pub fn run(app: *App, options: Options) !void {
         } else |err| {
             if (err == error.Canceled) return error.Canceled;
             log.warn("import failed: {t}", .{err});
+        }
+        if (tidier.tick(app, arena.allocator())) |tidied| {
+            worked = worked or tidied;
+        } else |err| {
+            if (err == error.Canceled) return error.Canceled;
+            log.warn("bucket: {t}", .{err});
         }
         if (!worked) try app.io.sleep(options.idle, .awake);
     }

@@ -5,6 +5,7 @@ const pg = @import("pg");
 const api = @import("common.zig");
 const db = @import("../db/db.zig");
 const live = @import("../live.zig");
+const profiles = @import("../profiles.zig");
 const stats = @import("../stats.zig");
 const users = @import("users.zig");
 const RequestContext = @import("../app.zig").RequestContext;
@@ -49,8 +50,15 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
     defer context.app.pool.release(conn);
     const totals = try stats.totals(conn, req.arena, user.id, .{});
     const current = try live.current(conn, req.arena, &.{user.id});
+    const Look = struct { display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, about: ?[]const u8 };
+    const look = try db.one(Look, conn, req.arena, "select display_name, " ++ profiles.address(.avatar, "users.id") ++ ", " ++
+        profiles.address(.banner, "users.id") ++ ", about from users where id = $1", .{user.id}) orelse return api.fail(res, .not_found, "no such user");
     try res.json(.{
         .username = user.username,
+        .display_name = look.display_name,
+        .avatar = look.avatar,
+        .banner = look.banner,
+        .about = look.about,
         .created_at = user.created_at,
         .plays = totals.plays,
         .listening_ms = totals.listening_ms,

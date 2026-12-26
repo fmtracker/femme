@@ -1,0 +1,12 @@
+Expect-fail: a private user's shouts show to nobody else, and a private profile takes none
+--- a/src/api/profiles.zig
++++ b/src/api/profiles.zig
+@@ -78,7 +78,7 @@
+     defer context.app.pool.release(conn);
+     // One extra row tells whether another page exists.
+     var rows = try db.all(Row, conn, req.arena, "select " ++ row_columns ++ " from shouts s join users u on u.id = s.author_id" ++
+-        " where s.profile_id = $1 and (not u.is_private or u.id = $2::bigint) and s.id < $3 order by s.id desc limit $4", .{ user.id, viewer, before, limit + 1 });
++        " where s.profile_id = $1 and (not u.is_private or u.id = $2::bigint or true) and s.id < $3 order by s.id desc limit $4", .{ user.id, viewer, before, limit + 1 });
+     var next: ?i64 = null;
+     if (rows.len > limit) {
+         rows = rows[0..limit];

@@ -12,6 +12,7 @@ const stats_api = @import("api/stats.zig");
 const catalog_api = @import("api/catalog.zig");
 const discovery = @import("api/discovery.zig");
 const users_api = @import("api/users.zig");
+const profiles_api = @import("api/profiles.zig");
 const charts = @import("api/charts.zig");
 const loves_api = @import("api/loves.zig");
 const corrections_api = @import("api/corrections.zig");
@@ -263,6 +264,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     router.get("/openapi.yaml", openapi, .{});
     accounts.routes(router);
     users_api.routes(router);
+    profiles_api.routes(router);
     scrobble_api.routes(router);
     listenbrainz.routes(router);
     lastfm.routes(router);

@@ -105,9 +105,10 @@ const Raw = struct {
     /// Null for a line that holds nothing to import and is not a mistake either.
     fn entry(raw: Raw) error{Unusable}!?Entry {
         if (raw.type) |label| {
-            const known = std.meta.stringToEnum(enum { user, scrobble, love, correction, cover }, label) orelse return error.Unusable;
+            const known = std.meta.stringToEnum(enum { user, scrobble, love, correction, cover, picture, shout }, label) orelse return error.Unusable;
             return switch (known) {
-                .user => null,
+                // Who someone is stays with the account.
+                .user, .picture, .shout => null,
                 .scrobble => try raw.play(),
                 .love => .{ .love = .{ .kind = try raw.itemKind(), .name = try raw.name(), .loved_at = raw.loved_at.value } },
                 .correction => .{ .correction = .{ .kind = try raw.itemKind(), .from = raw.from orelse return error.Unusable, .to = raw.to orelse return error.Unusable } },
@@ -539,7 +540,12 @@ fn storeEntries(app: *App, arena: Allocator, user_id: i64, data: []const u8) !Co
                 const to = c.to.clean(c.kind) orelse break :stored false;
                 break :stored try corrections.add(app, arena, user_id, c.kind, from, to) == .added;
             },
-            .cover => |cover| try covers.setEncoded(app, arena, user_id, cover.name.artist, cover.name.title, cover.image) == .stored,
+            .cover => |cover| switch (try covers.setEncoded(app, arena, user_id, cover.name.artist, cover.name.title, cover.image)) {
+                .stored => true,
+                // The part is tried again later.
+                .unavailable => return error.BucketUnavailable,
+                else => false,
+            },
         };
         if (stored) counts.accepted += 1 else counts.ignored += 1;
     }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const s3 = @import("s3.zig");
 const Environ = std.process.Environ;
 
 pub const Config = struct {
@@ -18,6 +19,8 @@ pub const Config = struct {
     /// Reads per minute from one address without a token, and with an API key; 0 is no limit.
     anon_rate: u32 = 120,
     key_rate: u32 = 600,
+    /// Where images users sent are kept; without one they stay in the database.
+    s3: ?s3.Bucket = null,
 
     pub const Error = error{ MissingFemmeDatabaseUrl, InvalidValue };
 
@@ -43,7 +46,28 @@ pub const Config = struct {
         if (get(map, "FEMME_MB_PUBLIC_URL")) |v| config.mb_public_url = v;
         if (get(map, "FEMME_LIEBE_URL")) |v| config.liebe_url = v;
         if (get(map, "FEMME_CAA_URL")) |v| config.caa_url = v;
+        config.s3 = try bucketFrom(map);
         return config;
+    }
+
+    /// All of it or nothing: with a part missing, images would quietly go to the database.
+    fn bucketFrom(map: *const Environ.Map) Error!?s3.Bucket {
+        const endpoint = get(map, "FEMME_S3_ENDPOINT");
+        const name = get(map, "FEMME_S3_BUCKET");
+        const access_key = get(map, "FEMME_S3_ACCESS_KEY_ID");
+        const secret_key = get(map, "FEMME_S3_SECRET_ACCESS_KEY");
+        if (endpoint == null and name == null and access_key == null and secret_key == null) return null;
+        var bucket: s3.Bucket = .{
+            .endpoint = std.mem.trimEnd(u8, endpoint orelse return error.InvalidValue, "/"),
+            .name = name orelse return error.InvalidValue,
+            .access_key = access_key orelse return error.InvalidValue,
+            .secret_key = secret_key orelse return error.InvalidValue,
+        };
+        if (get(map, "FEMME_S3_REGION")) |region| bucket.region = region;
+        const uri = std.Uri.parse(bucket.endpoint) catch return error.InvalidValue;
+        if (uri.host == null or uri.query != null or !(std.mem.eql(u8, uri.scheme, "https") or std.mem.eql(u8, uri.scheme, "http"))) return error.InvalidValue;
+        for (bucket.name) |c| if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '-') return error.InvalidValue;
+        return bucket;
     }
 
     fn get(map: *const Environ.Map, key: []const u8) ?[]const u8 {
@@ -70,6 +94,23 @@ test "only FEMME_DATABASE_URL is required and the rest has defaults" {
     try std.testing.expectEqualStrings("https://musicbrainz.org", config.mb_public_url);
     try std.testing.expectEqualStrings("http://127.0.0.1:8080", config.liebe_url);
     try std.testing.expectEqualStrings("https://coverartarchive.org", config.caa_url);
+}
+
+test "a bucket needs all of its variables but the region" {
+    var map = Environ.Map.init(std.testing.allocator);
+    defer map.deinit();
+    try map.put("FEMME_DATABASE_URL", "postgresql://x");
+    try std.testing.expectEqual(null, (try Config.fromEnv(&map)).s3);
+    for ([_][2][]const u8{ .{ "FEMME_S3_ENDPOINT", "https://s3.example/" }, .{ "FEMME_S3_BUCKET", "femme" }, .{ "FEMME_S3_ACCESS_KEY_ID", "id" } }) |pair| {
+        try map.put(pair[0], pair[1]);
+        try std.testing.expectError(error.InvalidValue, Config.fromEnv(&map));
+    }
+    try map.put("FEMME_S3_SECRET_ACCESS_KEY", "secret");
+    const bucket = (try Config.fromEnv(&map)).s3.?;
+    try std.testing.expectEqualStrings("https://s3.example", bucket.endpoint);
+    try std.testing.expectEqualStrings("us-east-1", bucket.region);
+    try map.put("FEMME_S3_ENDPOINT", "s3.example");
+    try std.testing.expectError(error.InvalidValue, Config.fromEnv(&map));
 }
 
 test "variables override the defaults and bad values are rejected" {

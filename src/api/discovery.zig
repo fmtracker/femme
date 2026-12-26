@@ -3,6 +3,7 @@ const std = @import("std");
 const httpz = @import("httpz");
 const api = @import("common.zig");
 const db = @import("../db/db.zig");
+const profiles = @import("../profiles.zig");
 const taste = @import("../taste.zig");
 const users = @import("users.zig");
 const RequestContext = @import("../app.zig").RequestContext;
@@ -26,10 +27,10 @@ fn neighbours(context: *RequestContext, req: *httpz.Request, res: *httpz.Respons
     const caller = try context.require(req, res, .private) orelse return;
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
-    const Row = struct { username: []const u8, shared_taste: f64, shared_artists: [][]const u8, shared_genres: [][]const u8 };
+    const Row = struct { username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, shared_taste: f64, shared_artists: [][]const u8, shared_genres: [][]const u8 };
     // Privacy is filtered here too, so turning private takes effect before any refresh.
-    const rows = try db.all(Row, conn, req.arena,
-        \\select u.username, round(n.score::numeric, 1)::float8,
+    const rows = try db.all(Row, conn, req.arena, "select " ++ profiles.person("u") ++
+        \\, round(n.score::numeric, 1)::float8,
         \\  array(select a.name from user_artist_taste m join user_artist_taste o using (artist_id) join artists a on a.id = m.artist_id
         \\    where m.user_id = n.user_id and o.user_id = n.neighbour_id order by m.weight * o.weight desc, a.name_key limit 5),
         \\  array(select g.name from user_genre_taste m join user_genre_taste o using (genre_id) join genres g on g.id = m.genre_id
