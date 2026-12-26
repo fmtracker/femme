@@ -9,6 +9,7 @@ pub fn log(comptime level: std.log.Level, comptime scope: @EnumLiteral(), compti
 
 /// Where the system always uses huge pages, each thread's stack can take 2 MB for the few KB it needs.
 pub fn avoidHugePages() void {
+    if (@import("builtin").os.tag != .linux) return;
     const linux = std.os.linux;
     // An old kernel may refuse, which only costs memory.
     _ = linux.prctl(@backingInt(linux.PR.SET_THP_DISABLE), 1, 0, 0, 0);
