@@ -1,0 +1,12 @@
+Expect-fail: joined artists take their tracks along in playlists, each once
+--- a/src/corrections.zig
++++ b/src/corrections.zig
+@@ -306,7 +306,7 @@
+         // A track that is there under several names keeps the first place.
+         _ = try conn.exec("delete from playlist_tracks p using (select x.playlist_id, x.track_id, row_number() over (partition by x.playlist_id, coalesce(m.new, x.track_id) order by x.position, x.track_id) as n" ++
+             " from playlist_tracks x left join " ++ joined ++ " on m.old = x.track_id where x.track_id = any($1::bigint[] || $2::bigint[])) twice" ++
+-            " where p.playlist_id = twice.playlist_id and p.track_id = twice.track_id and twice.n > 1", names);
++            " where p.playlist_id = twice.playlist_id and p.track_id = twice.track_id and twice.n > 2", names);
+         _ = try conn.exec("update playlist_tracks p set track_id = m.new from " ++ joined ++ " where p.track_id = m.old", names);
+     }
+     if (kind != .artists) {

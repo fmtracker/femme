@@ -105,10 +105,10 @@ const Raw = struct {
     /// Null for a line that holds nothing to import and is not a mistake either.
     fn entry(raw: Raw) error{Unusable}!?Entry {
         if (raw.type) |label| {
-            const known = std.meta.stringToEnum(enum { user, scrobble, love, correction, cover, picture, shout }, label) orelse return error.Unusable;
+            const known = std.meta.stringToEnum(enum { user, scrobble, love, correction, cover, picture, shout, follow, playlist }, label) orelse return error.Unusable;
             return switch (known) {
-                // Who someone is stays with the account.
-                .user, .picture, .shout => null,
+                // Who someone is and knows stays with the account.
+                .user, .picture, .shout, .follow, .playlist => null,
                 .scrobble => try raw.play(),
                 .love => .{ .love = .{ .kind = try raw.itemKind(), .name = try raw.name(), .loved_at = raw.loved_at.value } },
                 .correction => .{ .correction = .{ .kind = try raw.itemKind(), .from = raw.from orelse return error.Unusable, .to = raw.to orelse return error.Unusable } },

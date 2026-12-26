@@ -3,7 +3,7 @@
 We are building an open, non-commercial listening tracker: record what you play,
 see complete statistics, and find music and people that match your taste.
 
-`femme` is the working name of this API. The product name and logo are undecided.
+`femme` is the API of [fmtracker](https://fm.elisiei.cc). The website is a separate project.
 
 A milestone is done when its "Done when" line is true and the full check passes.
 
@@ -44,7 +44,7 @@ Done when: every number matches a history worked out by hand.
 ## 4. Music metadata
 
 - [x] Genres, release year, country and duration from MusicBrainz
-- [ ] Our own MusicBrainz mirror, with the public service as fallback
+- [x] A cache of MusicBrainz in place of our own mirror, with the public service as fallback
 - [x] Top genres
 
 Done when: metadata fills in by itself after a scrobble and recovers from MusicBrainz outages.
@@ -128,14 +128,14 @@ Done when: an app can poll without guessing its limit or fetching the same data 
 
 Done when: a user can make a profile their own, and remove what others write on it.
 
+## 15. People and playlists
+
+- [x] Following others, and what they play now or played last
+- [x] Playlists, which others join through an invitation and change together
+
+Done when: two people can build a playlist together, and a private user shows up in nobody's lists.
+
 ## Not scheduled
 
-- Website and mobile apps (separate projects)
-- Importing directly from Last.fm, whose terms forbid keeping a copy of its API data
+- Mobile apps (separate projects)
 - Password recovery, which needs an email address on the account
-- Following friends and shared playlists
-
-## Open decisions
-
-- Product name and logo
-- Where to host the API and the MusicBrainz mirror

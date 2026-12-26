@@ -155,10 +155,24 @@ Signed-in users can leave shouts of up to 1000 characters on a profile, 30 an ho
 the owner of the profile can delete them. A private user cannot shout at others, and what they wrote
 before turning private is hidden while they are.
 
+## Following and playlists
+
+`PUT /v1/me/following/{username}` follows someone and `DELETE` stops it. `GET /v1/me/following/activity`
+says what each of them plays now, or played last. Private users are missing from every list and count.
+
+A playlist holds up to 1000 tracks, each once. `POST /v1/playlists/{id}/invite` gives its owner a key.
+Whoever sends that key to `POST /v1/playlists/{id}/members` can add, move and remove tracks too, and
+leave again. A new key ends the old one. A playlist marked private shows only to its owner, its
+members and whoever has the key. One user can have 200 playlists, and a playlist 50 members.
+
+When two artists turn out to be one, their tracks are joined in playlists too. A user's own
+corrections do not change playlists, which can belong to several people.
+
 ## Your data
 
 `GET /v1/me/export` returns everything you have in one file, with one JSON object per line: your
-plays, loves, corrections, covers, pictures and the shouts you wrote. An import skips the last two. `POST /v1/me/imports` takes a file of at most 32 MB and 500,000
+plays, loves, corrections, covers, pictures, the shouts you wrote, whom you follow and your playlists.
+An import skips the last four. `POST /v1/me/imports` takes a file of at most 32 MB and 500,000
 entries back in:
 
 | From | What to send |
