@@ -12,6 +12,7 @@ const stats_api = @import("api/stats.zig");
 const catalog_api = @import("api/catalog.zig");
 const discovery = @import("api/discovery.zig");
 const users_api = @import("api/users.zig");
+const profiles_api = @import("api/profiles.zig");
 const charts = @import("api/charts.zig");
 const loves_api = @import("api/loves.zig");
 const corrections_api = @import("api/corrections.zig");
@@ -111,7 +112,7 @@ pub const App = struct {
         if (std.mem.startsWith(u8, req.url.path, "/oauth/")) return oauth.fail(res, bad_request);
         if (std.mem.startsWith(u8, req.url.path, "/2.0")) return lastfm.fail(req, res, bad_request);
         const message = if (bad_request) "malformed percent escape" else "internal error";
-        if (std.mem.startsWith(u8, req.url.path, "/1/")) return listenbrainz.fail(res, if (bad_request) 400 else 500, message);
+        if (std.mem.startsWith(u8, req.url.path, "/1/") or std.mem.eql(u8, req.url.path, listenbrainz.short_path)) return listenbrainz.fail(res, if (bad_request) 400 else 500, message);
         try api.fail(res, if (bad_request) .invalid_request else .internal, message);
     }
 };
@@ -263,6 +264,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     router.get("/openapi.yaml", openapi, .{});
     accounts.routes(router);
     users_api.routes(router);
+    profiles_api.routes(router);
     scrobble_api.routes(router);
     listenbrainz.routes(router);
     lastfm.routes(router);

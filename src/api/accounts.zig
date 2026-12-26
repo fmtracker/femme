@@ -4,6 +4,7 @@ const httpz = @import("httpz");
 const api = @import("common.zig");
 const auth = @import("../auth.zig");
 const db = @import("../db/db.zig");
+const profiles = @import("../profiles.zig");
 const taste = @import("../taste.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
@@ -22,14 +23,25 @@ pub fn routes(router: anytype) void {
 
 const Credentials = struct { username: []const u8, password: []const u8 };
 
-fn userJson(account: anytype) struct { username: []const u8, is_private: bool, created_at: i64 } {
-    return .{ .username = account.username, .is_private = account.is_private, .created_at = account.created_at };
+const User = struct { username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, is_private: bool, created_at: i64 };
+
+fn userJson(account: anytype) User {
+    return .{
+        .username = account.username,
+        .display_name = account.display_name,
+        .avatar = account.avatar,
+        .banner = account.banner,
+        .is_private = account.is_private,
+        .created_at = account.created_at,
+    };
 }
+
+const username_rule = "usernames are 2 to 32 letters, digits, _ or -";
 
 fn register(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const app = context.app;
     const body = api.parseBody(Credentials, req) catch return api.fail(res, .invalid_request, "expected username and password");
-    if (!auth.validUsername(body.username)) return api.fail(res, .invalid_request, "usernames are 2 to 32 letters, digits, _ or -");
+    if (!auth.validUsername(body.username)) return api.fail(res, .invalid_request, username_rule);
     if (!auth.validPassword(body.password)) return api.fail(res, .invalid_request, "passwords are 8 to 128 bytes");
 
     const bucket = try std.fmt.allocPrint(req.arena, "register:{s}", .{try context.clientIp(req)});
@@ -103,9 +115,46 @@ fn me(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void
 
 fn updateMe(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
-    const body = api.parseBody(struct { is_private: bool }, req) catch return api.fail(res, .invalid_request, "expected is_private");
-    try setPrivacy(context, caller.user_id, body.is_private);
+    const Changes = struct { is_private: ?bool = null, username: ?[]const u8 = null, display_name: ?[]const u8 = null, about: ?[]const u8 = null };
+    const expected = "expected is_private, username, display_name or about";
+    const body = api.parseBody(Changes, req) catch return api.fail(res, .invalid_request, expected);
+    if (body.is_private == null and body.username == null and body.display_name == null and body.about == null) return api.fail(res, .invalid_request, expected);
+    if (body.username) |name| if (!auth.validUsername(name)) return api.fail(res, .invalid_request, username_rule);
+    // Empty for none.
+    if (body.display_name) |name| if (name.len > 0 and profiles.cleanName(name) == null)
+        return api.fail(res, .invalid_request, "display names are up to 50 characters, without hidden ones");
+    const about: ?[]const u8 = if (body.about) |text| try profiles.cleanBlock(req.arena, text, profiles.max_about) orelse
+        return api.fail(res, .invalid_request, "about is at most 10000 characters") else null;
+    if (body.username) |name| switch (try rename(context, req.arena, caller.user_id, name)) {
+        .done => {},
+        .taken => return api.fail(res, .username_taken, "that username is taken"),
+        .too_many => return api.fail(res, .rate_limited, "a username can change 5 times a day, try again later"),
+    };
+    if (body.display_name) |name| _ = try context.app.pool.exec("update users set display_name = $2 where id = $1", .{ caller.user_id, profiles.cleanName(name) });
+    if (about) |text| _ = try context.app.pool.exec("update users set about = nullif($2, '') where id = $1", .{ caller.user_id, text });
+    if (body.is_private) |is_private| try setPrivacy(context, caller.user_id, is_private);
     try respondWithAccount(context, req, res, caller.user_id);
+}
+
+/// Everything else refers to a user by id. The old name is free for anyone at once.
+fn rename(context: *RequestContext, arena: std.mem.Allocator, user_id: i64, name: []const u8) !enum { done, taken, too_many } {
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    // The name it already has does not count.
+    const renamed = conn.exec("update users set username = $2, username_key = $3 where id = $1 and username <> $2", .{ user_id, name, try auth.usernameKey(arena, name) }) catch |err| {
+        const taken = err == error.PG and if (conn.err) |cause| cause.isUnique() else false;
+        if (!taken) return err;
+        try conn.rollback();
+        return .taken;
+    };
+    if (renamed == 1 and try auth.hit(conn, try std.fmt.allocPrint(arena, "rename:{d}", .{user_id}), 24 * 60 * 60) > 5) {
+        try conn.rollback();
+        return .too_many;
+    }
+    try conn.commit();
+    return .done;
 }
 
 /// Turning private also withdraws the user from what others were computed to see.

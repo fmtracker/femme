@@ -1,7 +1,7 @@
 Expect-fail: a bad cover is refused and its play is kept
 --- a/src/covers.zig
 +++ b/src/covers.zig
-@@ -21,7 +21,7 @@
+@@ -23,7 +23,7 @@
  /// again keeps its address.
  pub fn set(app: *App, arena: Allocator, user_id: i64, sent_id: i64, image: []const u8) !Outcome {
      if (image.len > max_image) return .too_large;
@@ -9,4 +9,4 @@ Expect-fail: a bad cover is refused and its play is kept
 +    if (image.len == 0) return .not_image;
      const key = std.fmt.bytesToHex(try auth.newSecret(app.io), .lower);
  
-     // No connection is held while waiting for a slot.
+     const digest = objects.digestOf(image);

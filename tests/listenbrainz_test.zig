@@ -105,6 +105,48 @@ test "an invalid request is rejected whole with the ListenBrainz error shape" {
     try expectEqual(401, (try t.parse(struct { code: u16, @"error": []const u8 }, anonymous)).code);
 }
 
+test "Web Scrobbler's requests are accepted, from its own origin" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("wes");
+    const origin: std.http.Header = .{ .name = "origin", .value = "chrome-extension://hhinaapppaileiechjoiifaancjggfjm" };
+    const headers = [_]std.http.Header{ origin, .{ .name = "authorization", .value = try std.fmt.allocPrint(t.arena.allocator(), "Token {s}", .{try t.newToken(user.id, .api)}) } };
+
+    const preflight = try t.request(.OPTIONS, "/listenbrainz", &.{ origin, .{ .name = "access-control-request-method", .value = "POST" }, .{ .name = "access-control-request-headers", .value = "authorization,content-type" } }, null);
+    try expectEqual(204, preflight.status);
+    try expectString("*", preflight.header("access-control-allow-origin").?);
+    try expectString("Authorization, Content-Type", preflight.header("access-control-allow-headers").?);
+
+    const playing = try t.request(.POST, "/listenbrainz", &headers,
+        \\{"listen_type":"playing_now","payload":[{"track_metadata":{"artist_name":"FORTUNA 812","track_name":"Highway","additional_info":{"submission_client":"Web Scrobbler","submission_client_version":"3.25.0","music_service_name":"YouTube Music","origin_url":"https://music.youtube.com/watch?v=zxT9HT1XV2I&list=RDAMVMbQqZdPDwgcU","duration":124},"release_name":"Highway"}}]}
+    );
+    try expectEqual(200, playing.status);
+    try expectString("{\"status\":\"ok\"}", playing.body);
+    try expectString("*", playing.header("access-control-allow-origin").?);
+    try expectEqual(1, try t.count("select count(*) from now_playing"));
+
+    // The length can come with a fraction, or as something that is no number at all.
+    const played = try t.request(.POST, "/listenbrainz", &headers,
+        \\{"listen_type":"import","payload":[
+        \\{"listened_at":1700000000,"track_metadata":{"artist_name":"FORTUNA 812","track_name":"Highway","additional_info":{"submission_client":"Web Scrobbler","release_artist_name":"Various Artists","duration":124.561},"release_name":"Highway"}},
+        \\{"listened_at":1700001000,"track_metadata":{"artist_name":"FORTUNA 812","track_name":"Highway","additional_info":{"submission_client":"Web Scrobbler","duration":"2:04"}}}]}
+    );
+    try expectEqual(200, played.status);
+    try expectEqual(2, try t.count("select count(*) from scrobbles where client = 'Web Scrobbler'"));
+    try expectEqual(1, try t.count("select count(*) from scrobbles s join albums al on al.id = s.album_id join artists a on a.id = al.artist_id where s.duration_ms = 124000 and a.name = 'Various Artists'"));
+
+    const refused = try t.request(.POST, "/listenbrainz", &.{origin}, "{}");
+    try expectEqual(401, refused.status);
+    try expectString("*", refused.header("access-control-allow-origin").?);
+}
+
+test "the open route sends one origin header when CORS is configured too" {
+    const t = try TestApp.start(allocator, .{ .cors_origin = "*" });
+    defer t.deinit();
+    const response = try t.request(.POST, "/listenbrainz", &.{.{ .name = "origin", .value = "https://site.example" }}, "{}");
+    try expectEqual(1, std.mem.count(u8, response.head, "Access-Control-Allow-Origin"));
+}
+
 test "playing now is set without a timestamp and can be deleted" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();

@@ -121,12 +121,19 @@ Done when: a now-playing widget updates by itself without polling.
 
 Done when: an app can poll without guessing its limit or fetching the same data twice.
 
+## 14. Profiles
+
+- [x] Display names, avatars, banners, a text about the user, and changing the username
+- [x] Shouts: short public messages on a profile
+
+Done when: a user can make a profile their own, and remove what others write on it.
+
 ## Not scheduled
 
 - Website and mobile apps (separate projects)
 - Importing directly from Last.fm, whose terms forbid keeping a copy of its API data
 - Password recovery, which needs an email address on the account
-- Following friends, comments and shared playlists
+- Following friends and shared playlists
 
 ## Open decisions
 

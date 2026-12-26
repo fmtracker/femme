@@ -5,6 +5,7 @@ const pg = @import("pg");
 const api = @import("common.zig");
 const auth = @import("../auth.zig");
 const db = @import("../db/db.zig");
+const profiles = @import("../profiles.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
 pub fn routes(router: anytype) void {
@@ -16,12 +17,12 @@ fn search(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
     const query = try req.query();
     const limit = api.intParam(u32, query.get("limit"), 10, 1, 50) catch return api.fail(res, .invalid_request, "limit is 1 to 50");
     const q = query.get("q") orelse "";
-    const Row = struct { username: []const u8, created_at: i64 };
+    const Row = struct { username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, created_at: i64 };
     var found: []const Row = &.{};
     if (startsName(q)) {
         const conn = try context.app.pool.acquire();
         defer context.app.pool.release(conn);
-        found = try db.all(Row, conn, req.arena, "select username, extract(epoch from created_at)::bigint from users" ++
+        found = try db.all(Row, conn, req.arena, "select " ++ profiles.person("users") ++ ", extract(epoch from created_at)::bigint from users" ++
             " where not is_private and starts_with(username_key, lower($1)) order by length(username_key), username_key limit $2", .{ q, limit });
     }
     try res.json(.{ .users = found }, .{});
@@ -45,8 +46,13 @@ pub fn findVisible(conn: *pg.Conn, arena: std.mem.Allocator, username: []const u
 
 /// Whether `caller` may see this user even when private.
 pub fn isOwner(user: PublicUser, caller: ?auth.Identity) bool {
-    const identity = caller orelse return false;
-    return identity.user_id == user.id and (identity.kind != .app or identity.scopes.read_private);
+    return viewer(caller) == user.id;
+}
+
+/// Whose private data `caller` may see, if anyone's.
+pub fn viewer(caller: ?auth.Identity) ?i64 {
+    const identity = caller orelse return null;
+    return if (identity.kind != .app or identity.scopes.read_private) identity.user_id else null;
 }
 
 /// The `:username` of a `/v1/users/...` route. Without one to show, this has already answered 404

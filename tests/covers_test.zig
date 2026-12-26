@@ -124,7 +124,7 @@ test "a user's covers have a total size, and go with the account" {
     const conn = try t.pool.acquire();
     for ([_][]const u8{ "One", "Two" }) |title| _ = try femme.catalog.resolve(conn, .{ .artist = "A", .title = title, .listened_at = 0 });
     // 100 MB less one byte, on the first track.
-    _ = try conn.exec("insert into covers select $1, 1, 'full', convert_to(repeat('x', 104857599), 'UTF8')", .{user.id});
+    _ = try conn.exec("insert into covers (user_id, track_id, key, size, digest) values ($1, 1, 'full', 104857599, '')", .{user.id});
     t.pool.release(conn);
     try expectEqual(400, (try put(t, "/v1/me/covers/2", user.token, png)).status);
     try expectEqual(204, (try put(t, "/v1/me/covers/2", other.token, png)).status);

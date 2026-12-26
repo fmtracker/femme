@@ -16,6 +16,9 @@ pub const worker = @import("worker.zig");
 pub const taste = @import("taste.zig");
 pub const art = @import("art.zig");
 pub const covers = @import("covers.zig");
+pub const objects = @import("objects.zig");
+pub const s3 = @import("s3.zig");
+pub const profiles = @import("profiles.zig");
 pub const corrections = @import("corrections.zig");
 pub const redirects = @import("redirects.zig");
 pub const search = @import("search.zig");
@@ -93,5 +96,7 @@ test {
     _ = worker;
     _ = taste;
     _ = art;
+    _ = profiles;
+    _ = s3;
     _ = imports;
 }

@@ -1,0 +1,99 @@
+//! How users present themselves: display names, avatars and banners.
+const std = @import("std");
+const App = @import("app.zig").App;
+const art = @import("art.zig");
+const auth = @import("auth.zig");
+const catalog = @import("catalog.zig");
+const db = @import("db/db.zig");
+const objects = @import("objects.zig");
+
+pub const Picture = enum { avatar, banner };
+
+pub const max_image = 1024 * 1024;
+/// A replaced image keeps its space until the database cleans up, so one per kind does not bound it.
+const max_per_hour = 60;
+const max_name = 50;
+
+/// SQL for where a user's picture is served, or null when there is none.
+pub inline fn address(comptime picture: Picture, comptime user_id: []const u8) []const u8 {
+    return "(select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = " ++ user_id ++ " and i.kind = '" ++ @tagName(picture) ++ "')";
+}
+
+/// SQL for a user in a list: the username, the display name and the avatar.
+pub inline fn person(comptime table: []const u8) []const u8 {
+    return table ++ ".username, " ++ table ++ ".display_name, " ++ address(.avatar, table ++ ".id");
+}
+
+/// The trimmed name, or null unless it is 1 to 50 characters that show and keep their order: the
+/// ones that hide or turn text around could make one name look like another.
+pub fn cleanName(raw: []const u8) ?[]const u8 {
+    const name = catalog.cleanText(raw) orelse return null;
+    var points = std.unicode.Utf8View.initUnchecked(name).iterator();
+    var length: usize = 0;
+    while (points.nextCodepoint()) |c| {
+        length += 1;
+        switch (c) {
+            0x61c, 0x200b, 0x200e, 0x200f, 0x2028...0x202e, 0x2060...0x206f, 0xfeff => return null,
+            else => {},
+        }
+    }
+    return if (length <= max_name) name else null;
+}
+
+test "a display name is 1 to 50 visible characters" {
+    try std.testing.expectEqualStrings("Björk 🎧", cleanName("  Björk 🎧 ").?);
+    const long: [51][2]u8 = @splat("é".*);
+    try std.testing.expectEqual(100, cleanName(std.mem.sliceAsBytes(long[0..50])).?.len);
+    for ([_][]const u8{ "", "  ", std.mem.sliceAsBytes(&long), "a\nb", "evil\u{202e}moc", "a\u{200b}da", "\xff" }) |bad| try std.testing.expectEqual(null, cleanName(bad));
+}
+
+pub const max_about = 10_000;
+
+/// The trimmed text, or null unless it is at most `max` characters. Line breaks and tabs are the only
+/// control characters it may have.
+pub fn cleanBlock(arena: std.mem.Allocator, raw: []const u8, max: usize) !?[]const u8 {
+    const text = std.mem.trim(u8, try std.mem.replaceOwned(u8, arena, raw, "\r\n", "\n"), " \t\n");
+    const view = std.unicode.Utf8View.init(text) catch return null;
+    var points = view.iterator();
+    var length: usize = 0;
+    while (points.nextCodepoint()) |c| {
+        length += 1;
+        if (c != '\n' and c != '\t' and (c < 0x20 or (c >= 0x7f and c <= 0x9f))) return null;
+    }
+    return if (length <= max) text else null;
+}
+
+pub const Outcome = enum { stored, not_image, too_large, too_many, unavailable };
+
+/// Sets the user's picture. The same image again keeps its address.
+pub fn set(app: *App, arena: std.mem.Allocator, user_id: i64, picture: Picture, image: []const u8) !Outcome {
+    if (image.len > max_image) return .too_large;
+    if (art.imageType(image) == null) return .not_image;
+    const key = std.fmt.bytesToHex(try auth.newSecret(app.io), .lower);
+
+    const digest = objects.digestOf(image);
+
+    // No connection is held while waiting for a slot, or for the bucket.
+    try app.cover_slots.wait(app.io);
+    defer app.cover_slots.post(app.io);
+    {
+        const conn = try app.pool.acquire();
+        defer app.pool.release(conn);
+        const State = struct { same: bool };
+        const state = (try db.one(State, conn, arena, "select exists(select 1 from profile_images where user_id = $1 and kind = $2 and digest = $3)", .{ user_id, @tagName(picture), &digest })).?;
+        if (state.same) return .stored;
+        if (try auth.hit(conn, try std.fmt.allocPrint(arena, "picture:{d}", .{user_id}), 60 * 60) > max_per_hour) return .too_many;
+    }
+    const in_row = objects.store(app, arena, .profile_images, &key, image) catch |err| return if (objects.isOutage(err)) .unavailable else err;
+    const conn = try app.pool.acquire();
+    defer app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    _ = try conn.exec(
+        \\insert into profile_images (user_id, kind, key, image, digest) values ($1, $2, $3, $4, $5)
+        \\on conflict (user_id, kind) do update set key = excluded.key, image = excluded.image, digest = excluded.digest
+    , .{ user_id, @tagName(picture), &key, in_row, &digest });
+    if (in_row == null) try objects.claim(conn, arena, .profile_images, &key);
+    try conn.commit();
+    return .stored;
+}

@@ -4,6 +4,7 @@ const httpz = @import("httpz");
 const api = @import("common.zig");
 const db = @import("../db/db.zig");
 const imports = @import("../imports.zig");
+const objects = @import("../objects.zig");
 const App = @import("../app.zig").App;
 const RequestContext = @import("../app.zig").RequestContext;
 
@@ -80,10 +81,11 @@ const max_export: std.Io.Duration = .fromSeconds(30 * 60);
 const max_upload: std.Io.Duration = .fromSeconds(5 * 60);
 
 /// One page of lines after the cursor `($2, $3)`, at most `$4`.
-const Section = struct { sql: []const u8, page: u32 = 2000 };
+/// With `images`, each row also has the key and the image, which becomes the last field of its line.
+const Section = struct { sql: []const u8, page: u32 = 2000, images: ?objects.Table = null };
 
 const sections = [_]Section{
-    .{ .sql = "select json_build_object('type', 'user', 'username', username, 'is_private', is_private, 'created_at', extract(epoch from created_at)::bigint)::text, id, 0::bigint" ++
+    .{ .sql = "select json_build_object('type', 'user', 'username', username, 'display_name', display_name, 'about', about, 'is_private', is_private, 'created_at', extract(epoch from created_at)::bigint)::text, id, 0::bigint" ++
         " from users where id = $1 and (id, 0::bigint) > (coalesce($2::bigint, 0), coalesce($3::bigint, 0)) limit $4" },
     .{ .sql =
     \\select json_strip_nulls(json_build_object('type', 'scrobble', 'artist', a.name, 'title', t.title, 'album', al.title, 'album_artist', aa.name,
@@ -99,10 +101,17 @@ const sections = [_]Section{
     .{ .sql = "select " ++ love ++ ", 'artist', a.name, 'title', x.title)::text, l.item_id, 0::bigint from loves l join tracks x on x.id = l.item_id join artists a on a.id = x.artist_id where l.kind = 'tracks' and " ++ after("l.item_id", "l") },
     .{ .sql = "select json_build_object('type', 'correction', 'kind', c.kind, 'from', json_build_object('artist', c.from_artist, 'title', c.from_title)," ++
         " 'to', json_build_object('artist', c.to_artist, 'title', c.to_title))::text, c.id, 0::bigint from corrections c where " ++ after("c.id", "c") },
-    // `encode` breaks its lines. A page holds at most 8 images of 1 MB.
-    .{ .page = 8, .sql = "select json_build_object('type', 'cover', 'artist', a.name, 'title', t.title, 'image', replace(encode(c.image, 'base64'), E'\\n', ''))::text, c.track_id, 0::bigint" ++
+    // A page holds at most 8 images of 1 MB.
+    .{ .page = 8, .images = .covers, .sql = "select json_build_object('type', 'cover', 'artist', a.name, 'title', t.title)::text, c.track_id, 0::bigint, c.key, c.image" ++
         " from covers c join tracks t on t.id = c.track_id join artists a on a.id = t.artist_id where " ++ after("c.track_id", "c") },
+    .{ .page = 2, .images = .profile_images, .sql = "select json_build_object('type', 'picture', 'kind', p.kind)::text, " ++ picture_order ++ ", 0::bigint, p.key, p.image" ++
+        " from profile_images p where " ++ after(picture_order, "p") },
+    // A private profile looks like a missing one here too.
+    .{ .sql = "select json_build_object('type', 'shout', 'profile', case when u.id = $1 or not u.is_private then u.username end, 'body', s.body," ++
+        " 'created_at', extract(epoch from s.created_at)::bigint)::text, s.id, 0::bigint from (select *, author_id as user_id from shouts) s join users u on u.id = s.profile_id where " ++ after("s.id", "s") },
 };
+
+const picture_order = "(case p.kind when 'avatar' then 1 else 2 end)::bigint";
 
 const love = "json_build_object('type', 'love', 'kind', l.kind, 'loved_at', extract(epoch from l.loved_at)::bigint";
 
@@ -131,22 +140,43 @@ fn exportAll(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
     };
 }
 
+const Row = struct { line: []const u8, a: i64, b: i64 };
+
+/// The rows of a section with images, wherever those are.
+fn withImages(app: *App, arena: std.mem.Allocator, section: Section, args: anytype) ![]const Row {
+    const Stored = struct { line: []const u8, a: i64, b: i64, key: []const u8, image: ?[]const u8 };
+    const stored = stored: {
+        const conn = try app.pool.acquire();
+        defer app.pool.release(conn);
+        break :stored try db.all(Stored, conn, arena, section.sql, args);
+    };
+    const rows = try arena.alloc(Row, stored.len);
+    for (stored, rows) |from, *row| {
+        const image = try objects.load(app, arena, section.images.?, from.key, from.image);
+        const encoder = std.base64.standard.Encoder;
+        const encoded = encoder.encode(try arena.alloc(u8, encoder.calcSize(image.len)), image);
+        const open = std.mem.trimEnd(u8, from.line, "}");
+        row.* = .{ .line = try std.fmt.allocPrint(arena, "{s}, \"image\" : \"{s}\"}}", .{ open, encoded }), .a = from.a, .b = from.b };
+    }
+    return rows;
+}
+
 fn writeSections(app: *App, res: *httpz.Response, user_id: i64) !void {
     var arena_state: std.heap.ArenaAllocator = .init(app.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const start = std.Io.Timestamp.now(app.io, .awake);
-    const Row = struct { line: []const u8, a: i64, b: i64 };
     for (sections) |section| {
         var a: ?i64 = null;
         var b: ?i64 = null;
         while (true) {
             _ = arena_state.reset(.retain_capacity);
             // No connection is held while the client reads.
-            const rows = rows: {
+            const args = .{ user_id, a, b, section.page };
+            const rows: []const Row = if (section.images != null) try withImages(app, arena, section, args) else rows: {
                 const conn = try app.pool.acquire();
                 defer app.pool.release(conn);
-                break :rows try db.all(Row, conn, arena, section.sql, .{ user_id, a, b, section.page });
+                break :rows try db.all(Row, conn, arena, section.sql, args);
             };
             if (rows.len == 0) break;
             var text: std.ArrayList(u8) = .empty;

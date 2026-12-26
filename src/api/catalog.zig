@@ -5,6 +5,7 @@ const pg = @import("pg");
 const api = @import("common.zig");
 const catalog = @import("../catalog.zig");
 const db = @import("../db/db.zig");
+const profiles = @import("../profiles.zig");
 const scrobbles = @import("../scrobbles.zig");
 const searching = @import("../search.zig");
 const public_plays = @import("../stats.zig").public_plays;
@@ -235,12 +236,12 @@ fn listeners(comptime kind: Kind) fn (*RequestContext, *httpz.Request, *httpz.Re
             const conn = try context.app.pool.acquire();
             defer context.app.pool.release(conn);
             const id = try existing(conn, req, res, kind) orelse return;
-            const Item = struct { username: []const u8, plays: i64 };
-            const items = try db.all(Item, conn, req.arena, "select u.username, count(*) from scrobbles s" ++ public_plays ++ switch (kind) {
+            const Item = struct { username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, plays: i64 };
+            const items = try db.all(Item, conn, req.arena, "select " ++ profiles.person("u") ++ ", count(*) from scrobbles s" ++ public_plays ++ switch (kind) {
                 .artists => "join tracks t on t.id = s.track_id where t.artist_id = $1",
                 .albums => "where s.album_id = $1",
                 .tracks => "where s.track_id = $1",
-            } ++ " group by u.id order by 2 desc, u.username_key limit $2", .{ id, limit });
+            } ++ " group by u.id order by 4 desc, u.username_key limit $2", .{ id, limit });
             try res.json(.{ .items = items }, .{});
         }
     }.handle;
