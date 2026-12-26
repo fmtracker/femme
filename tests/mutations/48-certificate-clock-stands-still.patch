@@ -1,7 +1,7 @@
 Expect-fail: a certificate renewed while the server runs is accepted
 --- a/src/upstream.zig
 +++ b/src/upstream.zig
-@@ -65,7 +65,7 @@
+@@ -88,7 +88,7 @@ fn keepTime(http: *std.http.Client) std.Io.Cancelable!void {
      const known = http.now orelse return;
      const now: std.Io.Timestamp = .now(http.io, .real);
      // Rarely, because connections being opened read it without the lock.
@@ -9,4 +9,4 @@ Expect-fail: a certificate renewed while the server runs is accepted
 +    if (known.durationTo(now).toMilliseconds() > std.time.ms_per_week) http.now = now;
  }
  
- fn transport(err: anyerror) Error {
+ /// A request that was not answered. Its connection must not be kept: the client would keep one that

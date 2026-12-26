@@ -15,9 +15,32 @@ pub const Response = struct { content_type: []const u8, body: []const u8 };
 
 /// Follows redirects and returns the body of a 200. 429 and 503 are `Busy`; network failures,
 /// other 5xx and a missed deadline are `Unavailable`.
+///
+/// A connection the client kept may have been closed by the other end since, which shows only when
+/// it is used. A request that gets no answer is therefore sent once more, on connections of its own.
 pub fn get(io: std.Io, http: *std.http.Client, arena: Allocator, url: []const u8, options: Options) Error!Response {
+    const started: std.Io.Timestamp = .now(io, .awake);
+    return attempt(io, http, arena, url, options) catch |err| switch (err) {
+        error.Dropped => {
+            // Not the kept ones: every host along the redirects may hold several dead ones.
+            var fresh: std.http.Client = .{ .io = io, .allocator = http.allocator };
+            defer fresh.deinit();
+            const left: std.Io.Duration = .fromNanoseconds(options.timeout.nanoseconds - started.untilNow(io, .awake).nanoseconds);
+            return attempt(io, &fresh, arena, url, .{ .timeout = left, .max_body = options.max_body }) catch |again| switch (again) {
+                error.Dropped => error.Unavailable,
+                else => |other| other,
+            };
+        },
+        else => |other| other,
+    };
+}
+
+/// `Dropped` when the request got no answer at all.
+const Attempted = Error || error{Dropped};
+
+fn attempt(io: std.Io, http: *std.http.Client, arena: Allocator, url: []const u8, options: Options) Attempted!Response {
     const Outcome = union(enum) {
-        response: Error!Response,
+        response: Attempted!Response,
         deadline: std.Io.Cancelable!void,
     };
     var buffer: [2]Outcome = undefined;
@@ -32,16 +55,16 @@ pub fn get(io: std.Io, http: *std.http.Client, arena: Allocator, url: []const u8
     };
 }
 
-fn fetch(http: *std.http.Client, arena: Allocator, url: []const u8, max_body: usize) Error!Response {
+fn fetch(http: *std.http.Client, arena: Allocator, url: []const u8, max_body: usize) Attempted!Response {
     const uri = std.Uri.parse(url) catch return error.BadResponse;
     try keepTime(http);
     var request = http.request(.GET, uri, .{
         .headers = .{ .user_agent = .{ .override = user_agent }, .accept_encoding = .omit },
     }) catch |err| return transport(err);
     defer request.deinit();
-    request.sendBodiless() catch |err| return transport(err);
+    request.sendBodiless() catch |err| return dropped(&request, err);
     var redirects: [8 * 1024]u8 = undefined;
-    var response = request.receiveHead(&redirects) catch |err| return transport(err);
+    var response = request.receiveHead(&redirects) catch |err| return dropped(&request, err);
     const status: u16 = @backingInt(response.head.status);
     if (status == 404) return error.NotFound;
     if (status == 429 or status == 503) return error.Busy;
@@ -66,6 +89,16 @@ fn keepTime(http: *std.http.Client) std.Io.Cancelable!void {
     const now: std.Io.Timestamp = .now(http.io, .real);
     // Rarely, because connections being opened read it without the lock.
     if (known.durationTo(now).toMilliseconds() > std.time.ms_per_hour) http.now = now;
+}
+
+/// A request that was not answered. Its connection must not be kept: the client would keep one that
+/// failed while sending.
+fn dropped(request: *std.http.Client.Request, err: anyerror) Attempted {
+    if (request.connection) |connection| connection.closing = true;
+    return switch (transport(err)) {
+        error.Unavailable => error.Dropped,
+        else => |other| other,
+    };
 }
 
 fn transport(err: anyerror) Error {

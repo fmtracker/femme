@@ -1,0 +1,12 @@
+Expect-fail: a connection the source has closed since does not lose the image
+--- a/src/upstream.zig
++++ b/src/upstream.zig
+@@ -96,7 +96,7 @@
+ fn dropped(request: *std.http.Client.Request, err: anyerror) Attempted {
+     if (request.connection) |connection| connection.closing = true;
+     return switch (transport(err)) {
+-        error.Unavailable => error.Dropped,
++        error.Unavailable => error.Unavailable,
+         else => |other| other,
+     };
+ }

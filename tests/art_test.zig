@@ -133,3 +133,38 @@ test "a full house answers at once, unknown things are 404" {
     const bad = try std.fmt.allocPrint(t.arena.allocator(), "{s}?size=huge", .{ids.artist});
     try expectEqual(400, (try t.request(.GET, bad, &.{}, null)).status);
 }
+
+/// Answers one request on each connection and then closes it, though it said it would keep it.
+fn hangUp(server: *std.Io.net.Server) void {
+    const io = std.testing.io;
+    while (true) {
+        const stream = server.accept(io) catch return;
+        defer stream.close(io);
+        var read_buffer: [4096]u8 = undefined;
+        var reader = stream.reader(io, &read_buffer);
+        while (reader.interface.takeDelimiterInclusive('\n') catch null) |line| {
+            if (line.len <= 2) break;
+        }
+        var write_buffer: [256]u8 = undefined;
+        var writer = stream.writer(io, &write_buffer);
+        writer.interface.print("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {d}\r\n\r\n{s}", .{ png.len, png }) catch return;
+        writer.interface.flush() catch return;
+    }
+}
+
+test "a connection the source has closed since does not lose the image" {
+    const io = std.testing.io;
+    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+    var serving = try io.concurrent(hangUp, .{&server});
+    defer serving.cancel(io);
+    const url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}", .{server.socket.address.getPort()});
+    defer allocator.free(url);
+
+    const t = try TestApp.start(allocator, .{ .liebe_url = url });
+    defer t.deinit();
+    const ids = try catalogue(t);
+
+    for (0..3) |_| try expectString("liebe", (try art(t, ids.album)).header("x-art-source").?);
+}
