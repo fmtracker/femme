@@ -32,7 +32,8 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, sent_id: i64, image: []con
     try conn.begin();
     errdefer db.rollback(conn);
     // One writer per user at a time, so two uploads cannot both fit in the last free space.
-    _ = try conn.exec("select 1 from users where id = $1 for update", .{user_id});
+    // Not `for update`: joining artists refers to the user while this waits for it.
+    _ = try conn.exec("select 1 from users where id = $1 for no key update", .{user_id});
     const track_id = try corrections.current(conn, arena, user_id, .tracks, sent_id) orelse {
         try conn.rollback();
         return .no_track;

@@ -168,7 +168,7 @@ test "privacy can be switched" {
     try expectEqual(true, (try t.parse(User, try t.json(.GET, "/v1/me", session.token, null))).is_private);
 }
 
-test "changing the password needs the old one and ends other sessions" {
+test "changing the password needs the old one and ends every other token" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
     const current = try register(t, "kate");
@@ -184,10 +184,11 @@ test "changing the password needs the old one and ends other sessions" {
     try expectEqual(204, changed.status);
     try expectEqual(200, (try t.json(.GET, "/v1/me", current.token, null)).status);
     try expectEqual(401, (try t.json(.GET, "/v1/me", other.token, null)).status);
+    // Whoever had the password could sign in a player too. An unknown token is 401, a player's 403.
+    try expectEqual(401, (try t.json(.GET, "/v1/me", api.token.?, null)).status);
+    try expectEqual(1, try t.count("select count(*) from tokens"));
     try expectEqual(401, (try login(t, "kate", password)).status);
     try expectEqual(200, (try login(t, "kate", "another secret")).status);
-    // Player tokens are not sessions and survive; 403 rather than 401 shows it still authenticates.
-    try expectEqual(403, (try t.json(.GET, "/v1/me", api.token.?, null)).status);
 }
 
 test "deleting the account needs the password and removes everything" {

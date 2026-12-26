@@ -11,6 +11,10 @@ pub const Range = struct { from: ?i64 = null, to: ?i64 = null, tz: []const u8 = 
 /// Listening time of a play; never guessed when no source knows a duration.
 const played = "coalesce(s.played_ms, s.duration_ms, t.duration_ms)";
 
+/// Leaves only the plays `s` of public users. Everything that counts or ranks over everyone needs it:
+/// next to the list of public listeners, a larger total tells what a private user plays, and when.
+pub const public_plays = " join users u on u.id = s.user_id and not u.is_private ";
+
 /// `$1` user, `$2` from, `$3` to.
 pub const in_range =
     \\ s.user_id = $1

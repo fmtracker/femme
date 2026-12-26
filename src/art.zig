@@ -16,8 +16,47 @@ const log = std.log.scoped(.art);
 const Allocator = std.mem.Allocator;
 
 const max_image = 10 * 1024 * 1024;
-/// Upstream fetches hold request threads, so only a few may wait at once.
-const max_fetches = 8;
+/// Requests that ask upstream. They hold request threads, so only a few may wait at once.
+pub const Fetches = struct {
+    mutex: std.Io.Mutex = .init,
+    /// Hashes of the clients' addresses.
+    addresses: [16]?u64 = @splat(null),
+
+    const max_per_address = 8;
+
+    /// The place taken, or null when there is none left for this address.
+    fn take(fetches: *Fetches, io: std.Io, address: u64) !?*?u64 {
+        try fetches.mutex.lock(io);
+        defer fetches.mutex.unlock(io);
+        var free: ?*?u64 = null;
+        var same: usize = 0;
+        for (&fetches.addresses) |*place| {
+            if (place.* == null) free = place;
+            if (place.* == address) same += 1;
+        }
+        if (same >= max_per_address) return null;
+        (free orelse return null).* = address;
+        return free;
+    }
+
+    fn give(fetches: *Fetches, io: std.Io, place: *?u64) void {
+        fetches.mutex.lockUncancelable(io);
+        defer fetches.mutex.unlock(io);
+        place.* = null;
+    }
+};
+
+test "one address leaves art fetches for others" {
+    const io = std.testing.io;
+    var fetches: Fetches = .{};
+    var first: ?*?u64 = null;
+    for (0..8) |_| first = (try fetches.take(io, 100)).?;
+    try std.testing.expectEqual(null, try fetches.take(io, 100));
+    for (0..8) |i| try std.testing.expect(try fetches.take(io, 200 + i) != null);
+    try std.testing.expectEqual(null, try fetches.take(io, 300));
+    fetches.give(io, first.?);
+    try std.testing.expect(try fetches.take(io, 100) != null);
+}
 const placeholder = @embedFile("placeholder.svg");
 
 pub fn routes(router: anytype) void {
@@ -55,11 +94,6 @@ pub fn imageType(body: []const u8) ?[]const u8 {
 
 /// The image at `url`, or null when the source does not have a usable one.
 fn fetch(app: *App, arena: Allocator, source: []const u8, url: []const u8) !?Image {
-    if (app.art_fetches.fetchAdd(1, .monotonic) >= max_fetches) {
-        _ = app.art_fetches.fetchSub(1, .monotonic);
-        return null;
-    }
-    defer _ = app.art_fetches.fetchSub(1, .monotonic);
     const response = upstream.get(app.io, &app.http_client, arena, url, .{ .timeout = app.art_timeout, .max_body = max_image }) catch |err| switch (err) {
         error.NotFound => return null,
         error.OutOfMemory, error.Canceled => return err,
@@ -82,12 +116,26 @@ fn send(res: *httpz.Response, image: ?Image) void {
         res.header("Cache-Control", "public, max-age=86400");
         res.body = found.body;
     } else {
-        res.header("X-Art-Source", "placeholder");
-        res.header("Content-Type", "image/svg+xml");
         // Short, so real art shows up soon after a source recovers.
-        res.header("Cache-Control", "public, max-age=300");
-        res.body = placeholder;
+        sendPlaceholder(res, "public, max-age=300");
     }
+}
+
+fn sendPlaceholder(res: *httpz.Response, cache_control: []const u8) void {
+    res.header("X-Art-Source", "placeholder");
+    res.header("Content-Type", "image/svg+xml");
+    res.header("Cache-Control", cache_control);
+    res.body = placeholder;
+}
+
+/// A place for asking upstream. Without one, this has answered with a placeholder nobody keeps,
+/// since the image may well exist, and returns null.
+fn takePlace(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !?*?u64 {
+    const address = std.hash.Wyhash.hash(0, try context.clientIp(req));
+    if (try context.app.art_fetches.take(context.app.io, address)) |place| return place;
+    res.header("X-Content-Type-Options", "nosniff");
+    sendPlaceholder(res, "no-store");
+    return null;
 }
 
 fn sizeParam(req: *httpz.Request, res: *httpz.Response) !?Size {
@@ -121,6 +169,8 @@ fn albumArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
         break :blk try db.one(Album, conn, req.arena, "select a.name, al.title, al.mbid::text from albums al join artists a on a.id = al.artist_id where al.id = $1", .{id}) orelse
             return api.fail(res, .not_found, "no such album");
     };
+    const place = try takePlace(context, req, res) orelse return;
+    defer app.art_fetches.give(app.io, place);
     var image = try fetch(app, res.arena, "liebe", try liebeUrl(res.arena, app.config.liebe_url, album.artist, album.title, size));
     if (image == null) if (album.mbid) |mbid| {
         const url = try std.fmt.allocPrint(res.arena, "{s}/release-group/{s}/front-{s}", .{ app.config.caa_url, mbid, size.pixels() });
@@ -176,5 +226,7 @@ fn artistArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
         break :blk try db.one(Artist, conn, req.arena, "select a.name from artists x join artists a on a.id = coalesce(x.redirect_id, x.id) where x.id = $1", .{id}) orelse
             return api.fail(res, .not_found, "no such artist");
     };
+    const place = try takePlace(context, req, res) orelse return;
+    defer app.art_fetches.give(app.io, place);
     send(res, try fetch(app, res.arena, "liebe", try liebeUrl(res.arena, app.config.liebe_url, artist.name, null, size)));
 }

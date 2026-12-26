@@ -103,6 +103,19 @@ test "a bad cover is refused and its play is kept" {
     try expectEqual(404, (try t.request(.GET, "/v1/art/covers/x", &.{}, null)).status);
 }
 
+test "one request stores at most 50 covers, and every play" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("uma");
+    const Play = struct { artist: []const u8 = "A", title: []const u8, listened_at: i64 = 1_700_000_000, cover: []const u8 };
+    const plays = try t.arena.allocator().alloc(Play, 51);
+    for (plays, 0..) |*play, i| play.* = .{ .title = try std.fmt.allocPrint(t.arena.allocator(), "T{d}", .{i}), .cover = try encode(t, png) };
+    const result = try t.parse(struct { accepted: u32, covers_refused: u32 }, try t.json(.POST, "/v1/scrobbles", user.token, .{ .scrobbles = plays }));
+    try expectEqual(51, result.accepted);
+    try expectEqual(1, result.covers_refused);
+    try expectEqual(50, try t.count("select count(*) from covers"));
+}
+
 test "a user's covers have a total size, and go with the account" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();

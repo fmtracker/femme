@@ -101,6 +101,7 @@ fn submitOnce(app: *App, conn: *pg.Conn, arena: Allocator, user_id: i64, source:
     const outcomes = try arena.alloc(Outcome, items.len);
     const Pending = struct { index: usize, item: Submission, ids: catalog.Resolved };
     var pending: std.ArrayList(Pending) = .empty;
+    var artists: std.ArrayList(i64) = .empty;
     const now = std.Io.Clock.real.now(app.io).toSeconds();
     const rules = try corrections.load(conn, arena, user_id);
     for (items, outcomes, 0..) |raw, *outcome, index| {
@@ -116,13 +117,15 @@ fn submitOnce(app: *App, conn: *pg.Conn, arena: Allocator, user_id: i64, source:
             continue;
         }
         const corrected = try corrections.apply(conn, arena, user_id, rules, item);
-        try pending.append(arena, .{ .index = index, .item = corrected, .ids = try catalog.resolve(conn, corrected) });
+        const ids = try catalog.resolve(conn, corrected);
+        try pending.append(arena, .{ .index = index, .item = corrected, .ids = ids });
+        try artists.appendSlice(arena, &ids.artists);
     }
     if (pending.items.len == 0) return outcomes;
 
     try conn.begin();
     errdefer db.rollback(conn);
-    if (!try corrections.lock(conn, user_id, rules)) {
+    if (!try corrections.lock(conn, user_id, rules, artists.items)) {
         try conn.rollback();
         return null;
     }
@@ -179,7 +182,7 @@ fn editOnce(conn: *pg.Conn, arena: Allocator, user_id: i64, id: i64, changes: Ch
 
     try conn.begin();
     errdefer db.rollback(conn);
-    if (!try corrections.lock(conn, user_id, rules)) {
+    if (!try corrections.lock(conn, user_id, rules, &ids.artists)) {
         try conn.rollback();
         return null;
     }
@@ -244,14 +247,22 @@ fn playOnce(conn: *pg.Conn, arena: Allocator, user_id: i64, item: Submission) !?
     const lifetime_ms: i32 = @min(item.duration_ms orelse 10 * 60_000, 6 * 3_600_000);
     const rules = try corrections.load(conn, arena, user_id);
     const ids = try catalog.resolve(conn, try corrections.apply(conn, arena, user_id, rules, item));
-    const stored = try conn.exec(
+    try conn.begin();
+    errdefer db.rollback(conn);
+    if (try conn.exec("select 1 from users where id = $1 and corrections_version = $2 for share", .{ user_id, rules.version }) != 1 or
+        !try corrections.holdArtists(conn, &ids.artists))
+    {
+        try conn.rollback();
+        return null;
+    }
+    _ = try conn.exec(
         \\insert into now_playing (user_id, track_id, album_id, client, started_at, expires_at)
-        \\select id, $2, $3, $4, now(), now() + $5::int * interval '1 millisecond'
-        \\from (select id from users where id = $1 and corrections_version = $6 for share) u
+        \\values ($1, $2, $3, $4, now(), now() + $5::int * interval '1 millisecond')
         \\on conflict (user_id) do update set track_id = excluded.track_id, album_id = excluded.album_id,
         \\  client = excluded.client, started_at = excluded.started_at, expires_at = excluded.expires_at
-    , .{ user_id, ids.track_id, ids.album_id, item.client, lifetime_ms, rules.version });
-    return if (stored == 1) {} else null;
+    , .{ user_id, ids.track_id, ids.album_id, item.client, lifetime_ms });
+    try conn.commit();
+    return {};
 }
 
 pub fn clearNowPlaying(app: *App, user_id: i64) !void {

@@ -72,6 +72,12 @@ pub fn similarity(conn: *pg.Conn, arena: Allocator, a: i64, b: i64) !?f64 {
 /// what it read about a user who has since turned private. Taken before any row lock.
 pub const privacy_lock = "72179";
 
+/// Starts a statement that changes several users: `held` has the ids that `who` gives. They are
+/// locked in order, so two of these at once cannot deadlock.
+pub inline fn holding(comptime who: []const u8) []const u8 {
+    return "with held as (select id from users where id in (" ++ who ++ ") order by id for no key update) ";
+}
+
 /// Recomputes the user's vectors, neighbours and recommendations in one transaction.
 pub fn refresh(app: *App, arena: Allocator, user_id: i64) !void {
     const conn = try app.pool.acquire();
@@ -148,8 +154,8 @@ fn storeNeighbours(conn: *pg.Conn, user_id: i64, is_private: bool) !void {
         \\    exists(select 1 from user_genre_taste where user_id = $1)
         \\      and exists(select 1 from user_genre_taste where user_id = c.user_id) as both_have_genres
         \\  from candidates c
-        \\  where (select count(*) from scrobbles s where s.user_id = $1 and s.listened_at > now() - interval '365 days') >= $2::int
-        \\    and (select count(*) from scrobbles s where s.user_id = c.user_id and s.listened_at > now() - interval '365 days') >= $2::int)
+        \\  where (select count(*) from (select 1 from scrobbles s where s.user_id = $1 and s.listened_at > now() - interval '365 days' limit $2::int) p) >= $2::int
+        \\    and (select count(*) from (select 1 from scrobbles s where s.user_id = c.user_id and s.listened_at > now() - interval '365 days' limit $2::int) p) >= $2::int)
         \\insert into user_neighbours (user_id, neighbour_id, score)
         \\select $1, user_id,
     ++ " " ++ shared ++

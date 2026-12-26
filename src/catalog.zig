@@ -18,25 +18,23 @@ pub fn cleanText(raw: []const u8) ?[]const u8 {
     return text;
 }
 
-pub const Resolved = struct { track_id: i64, album_id: ?i64 };
+/// `artists` are those of the track and of the album.
+pub const Resolved = struct { track_id: i64, album_id: ?i64, artists: [2]i64 };
 
 /// Finds or creates the rows for a submission whose names passed `cleanText`.
 /// Runs outside any transaction so concurrent batches cannot deadlock; an unused row is harmless.
 pub fn resolve(conn: *pg.Conn, item: Submission) !Resolved {
     const artist_id = try resolveArtist(conn, item.artist);
     var album_id: ?i64 = null;
+    var owner = artist_id;
     if (item.album) |title| {
-        const owner = if (item.album_artist) |name| try resolveArtist(conn, name) else artist_id;
+        if (item.album_artist) |name| owner = try resolveArtist(conn, name);
         album_id = try resolveTitle(conn, "albums", owner, title);
     }
     const track_id = try resolveTitle(conn, "tracks", artist_id, item.title);
-    if (item.duration_ms != null or item.recording_mbid != null) {
-        _ = try conn.exec(
-            \\update tracks set duration_ms = coalesce(duration_ms, $2), mbid = coalesce(mbid, $3)
-            \\where id = $1 and ((duration_ms is null and $2::int is not null) or (mbid is null and $3::uuid is not null))
-        , .{ track_id, item.duration_ms, item.recording_mbid });
-    }
-    return .{ .track_id = track_id, .album_id = album_id };
+    // A hint, which the lookup checks. The length stays with the play: a wrong one would count for everyone.
+    if (item.recording_mbid) |mbid| _ = try conn.exec("update tracks set mbid = $2 where id = $1 and mbid is null", .{ track_id, mbid });
+    return .{ .track_id = track_id, .album_id = album_id, .artists = .{ artist_id, owner } };
 }
 
 /// Finds or creates one item. The names passed `cleanText`; an artist has no `title`.

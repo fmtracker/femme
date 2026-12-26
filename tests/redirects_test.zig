@@ -67,8 +67,13 @@ test "two names of an artist become one for everyone, with everything they had" 
     try femme.scrobbles.setNowPlaying(&t.app, t.arena.allocator(), bob.id, .{ .artist = "Ke$ha", .title = "TiK ToK", .listened_at = 0 });
     try identify(t, "Ke$ha", kesha);
     try identify(t, "Kesha", kesha);
+    try exec(t, "insert into recommendations (user_id, kind, item_id, score, genre_ids) select $1, 'artists', id, 1, '{}' from artists", .{bob.id});
+    try exec(t, "insert into recommendations (user_id, kind, item_id, score, genre_ids) select $1, 'tracks', id, 1, '{}' from tracks where title_key in ('tik tok', 'xpander')", .{bob.id});
     try exec(t, "update users set taste_dirty = false", .{});
     try join(t);
+    // Kesha and Sasha; one Tik Tok and Xpander.
+    try expectEqual(2, try t.count("select count(*) from recommendations r join artists a on a.id = r.item_id where r.kind = 'artists'"));
+    try expectEqual(2, try t.count("select count(*) from recommendations where kind = 'tracks'"));
 
     // The play that ann had under both names counts once.
     try expectString("Kesha - Tik Tok, Kesha - Praying", try plays(t, ann));
@@ -187,11 +192,48 @@ test "a play named before its artist was joined is named again" {
     const conn = try t.pool.acquire();
     defer t.pool.release(conn);
     const rules = try femme.corrections.load(conn, t.arena.allocator(), ann.id);
-    try expectEqual(true, try femme.corrections.lock(conn, ann.id, rules));
+    try expectEqual(true, try femme.corrections.lock(conn, ann.id, rules, &.{}));
+    // Bob is about to store his first play of it, and Cat has a rule for the right name.
+    const bob = try t.user("bob");
+    const cat = try t.user("cat");
+    const bobs = try femme.corrections.load(conn, t.arena.allocator(), bob.id);
+    const ids = try femme.catalog.resolve(conn, .{ .artist = "Ke$ha", .title = "Song", .listened_at = 0 });
+    try expectEqual(true, try femme.corrections.lock(conn, bob.id, bobs, &ids.artists));
+    try exec(t, "insert into corrections (user_id, kind, from_artist, from_title, to_artist, to_title) values ($1, 'artists', 'Kesha', '', 'K', '')", .{cat.id});
+    const cats = try femme.corrections.load(conn, t.arena.allocator(), cat.id);
     try identify(t, "Ke$ha", kesha);
     try identify(t, "Kesha", kesha);
     try join(t);
-    try expectEqual(false, try femme.corrections.lock(conn, ann.id, rules));
+    try expectEqual(false, try femme.corrections.lock(conn, ann.id, rules, &.{}));
+    try expectEqual(false, try femme.corrections.lock(conn, bob.id, bobs, &ids.artists));
+    try expectEqual(false, try femme.corrections.lock(conn, cat.id, cats, &.{}));
+}
+
+test "joining artists holds up nobody who has nothing of them" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const ann = try t.user("ann");
+    const bob = try t.user("bob");
+    try play(t, ann, "Ke$ha", "Song", null, 1_700_000_000);
+    try play(t, ann, "Kesha", "Song", null, 1_700_001_000);
+    try identify(t, "Ke$ha", kesha);
+    try identify(t, "Kesha", kesha);
+    const io = std.testing.io;
+    // Stops the join halfway.
+    const holder = try t.pool.acquire();
+    defer t.pool.release(holder);
+    try holder.begin();
+    _ = try holder.exec("select 1 from scrobbles for update", .{});
+    var joining = try io.concurrent(join, .{t});
+    while (try t.count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'") == 0) try io.sleep(.fromMilliseconds(5), .awake);
+    const anns = t.pool.exec("select 1 from users where id = $1 for update nowait", .{ann.id});
+    const bobs = t.pool.exec("select 1 from users where id = $1 for update nowait", .{bob.id});
+    const played = if (bobs) |_| play(t, bob, "Sasha", "Xpander", null, 1_700_002_000) else |err| err;
+    try holder.commit();
+    try joining.await(io);
+    try std.testing.expectError(error.PG, anns);
+    try played;
+    try expectString("Kesha - Song, Kesha - Song", try plays(t, ann));
 }
 
 test "plays sent while artists are joined do not stay behind" {

@@ -311,6 +311,49 @@ test "changing the password drops approvals that were not exchanged yet" {
     try expectOauthError(t, try form(t, "/oauth/token", "grant_type=urn:ietf:params:oauth:grant-type:device_code&device_code={s}&client_id={s}", .{ device.device_code, app.client_id }), "invalid_grant");
 }
 
+test "nothing asked for while the password changes outlives the change" {
+    const t = try TestApp.start(allocator, .{ .web_url = "http://web.invalid" });
+    defer t.deinit();
+    const app = try register(t, try t.user("dev"));
+    try expectEqual(201, (try t.json(.POST, "/v1/auth/register", null, .{ .username = "eve", .password = "first-password" })).status);
+    const eve = try t.count("select id from users where username = 'eve'");
+    const device = try t.parse(struct { user_code: []const u8 }, try form(t, "/oauth/device_authorization", "client_id={s}", .{app.client_id}));
+    const request_token: [32]u8 = @splat('a');
+    _ = try t.pool.exec("insert into lastfm_requests (token_hash, api_key, expires_at) values (sha256(decode($1, 'hex')), 'key', now() + interval '1 hour')", .{&request_token});
+
+    const Case = struct { path: []const u8, body: []const u8, want: u16 = 401 };
+    const a = t.arena.allocator();
+    for ([_]Case{
+        .{ .path = "/v1/me/tokens", .body = "{\"name\":\"player\"}" },
+        .{ .path = "/v1/me/oauth/authorize", .body = try std.fmt.allocPrint(a, "{{\"client_id\":\"{s}\",\"redirect_uri\":\"{s}\",\"code_challenge\":\"{s}\",\"approve\":true}}", .{ app.client_id, loopback, challenge }) },
+        .{ .path = "/v1/me/oauth/device", .body = try std.fmt.allocPrint(a, "{{\"user_code\":\"{s}\",\"approve\":true}}", .{device.user_code}) },
+        .{ .path = "/v1/me/lastfm/authorize", .body = "{\"callback\":\"https://app.example/\",\"api_key\":\"key\"}" },
+        .{ .path = "/v1/me/lastfm/approve", .body = "{\"token\":\"" ++ request_token ++ "\"}" },
+        // The old password was right when it was checked.
+        .{ .path = "/v1/me/password", .body = "{\"current_password\":\"first-password\",\"new_password\":\"stolen-password\"}", .want = 403 },
+    }) |case| {
+        const headers = [_]std.http.Header{.{ .name = "authorization", .value = try std.fmt.allocPrint(a, "Bearer {s}", .{try t.newToken(eve, .session)}) }};
+        const holder = try t.pool.acquire();
+        defer t.pool.release(holder);
+        // What a password change does, stopped before its commit.
+        try holder.begin();
+        _ = try holder.exec("update users set password_hash = password_hash || 'x' where id = $1", .{eve});
+        _ = try holder.exec("delete from tokens where user_id = $1", .{eve});
+        const io = std.testing.io;
+        var asking = try io.concurrent(TestApp.request, .{ t, .POST, case.path, &headers, case.body });
+        var waited: usize = 0;
+        while (try t.count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'") == 0 and waited < 1000) : (waited += 1) try io.sleep(.fromMilliseconds(5), .awake);
+        try holder.commit();
+        const response = try asking.await(io);
+        expectEqual(case.want, response.status) catch |err| {
+            std.debug.print("{s}: {s}\n", .{ case.path, response.body });
+            return err;
+        };
+        _ = try t.pool.exec("update users set password_hash = rtrim(password_hash, 'x') where id = $1", .{eve});
+    }
+    try expectEqual(0, try t.count("select (select count(*) from tokens where user_id <> 1) + (select count(*) from oauth_codes) + (select count(*) from oauth_devices where user_id is not null) + (select count(*) from lastfm_requests where user_id is not null)"));
+}
+
 test "app names cannot hide or reorder characters" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();

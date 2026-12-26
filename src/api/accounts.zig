@@ -116,6 +116,8 @@ fn setPrivacy(context: *RequestContext, user_id: i64, is_private: bool) !void {
     errdefer db.rollback(conn);
     // Waits for running refreshes and other privacy changes, before this takes any row lock.
     _ = try conn.exec("select pg_advisory_xact_lock(" ++ taste.privacy_lock ++ ")", .{});
+    // Everyone this changes, in one order with whoever else changes several users.
+    _ = try conn.exec(taste.holding("select $1::bigint union select user_id from user_neighbours where neighbour_id = $1") ++ "select id from held", .{user_id});
     _ = try conn.exec("update users set is_private = $2 where id = $1", .{ user_id, is_private });
     if (is_private) {
         _ = try conn.exec(
@@ -132,19 +134,24 @@ fn changePassword(context: *RequestContext, req: *httpz.Request, res: *httpz.Res
     const body = api.parseBody(struct { current_password: []const u8, new_password: []const u8 }, req) catch
         return api.fail(res, .invalid_request, "expected current_password and new_password");
     if (!auth.validPassword(body.new_password)) return api.fail(res, .invalid_request, "passwords are 8 to 128 bytes");
-    _ = try checkPassword(context, req, res, caller.username, body.current_password, .forbidden) orelse return;
+    const account = try checkPassword(context, req, res, caller.username, body.current_password, .forbidden) orelse return;
     const hash = try auth.hashPassword(context.app, req.arena, body.new_password);
 
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
     try conn.begin();
     errdefer db.rollback(conn);
-    _ = try conn.exec("update users set password_hash = $2 where id = $1", .{ caller.user_id, hash });
+    // Another change since the check wins, or whoever has the old password could undo it.
+    if (try conn.exec("update users set password_hash = $2 where id = $1 and password_hash = $3", .{ caller.user_id, hash, account.password_hash }) != 1) {
+        try conn.rollback();
+        return api.fail(res, .forbidden, "wrong username or password");
+    }
     // Whoever held the old password may have approved something that is not a token yet.
     _ = try conn.exec("delete from oauth_codes where user_id = $1", .{caller.user_id});
     _ = try conn.exec("delete from oauth_devices where user_id = $1", .{caller.user_id});
     _ = try conn.exec("delete from lastfm_requests where user_id = $1", .{caller.user_id});
-    _ = try conn.exec("delete from tokens where user_id = $1 and kind = 'session' and id <> $2", .{ caller.user_id, caller.token_id });
+    // Or signed in a player, which reads a private profile too.
+    _ = try conn.exec("delete from tokens where user_id = $1 and id <> $2", .{ caller.user_id, caller.token_id });
     try conn.commit();
     res.status = 204;
 }
@@ -174,7 +181,11 @@ fn createToken(context: *RequestContext, req: *httpz.Request, res: *httpz.Respon
         return api.fail(res, .invalid_request, "names are 1 to 100 bytes");
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    if (!try auth.holdToken(conn, caller)) return api.signedOut(res, conn);
     const token = try auth.createToken(context.app, conn, caller.user_id, .api, body.name);
+    try conn.commit();
     res.status = 201;
     try res.json(.{ .id = token.id, .kind = "api", .name = body.name, .created_at = token.created_at, .token = &token.text }, .{});
 }

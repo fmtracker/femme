@@ -145,8 +145,8 @@ paths:
   /v1/me/password:
     post:
       operationId: changePassword
-      summary: Change the password and end other sessions
-      description: Needs a session token.
+      summary: Change the password and sign out everything else
+      description: "Needs a session token, which stays valid. Every other token of the user stops working, so players and apps have to sign in again."
       security:
         - bearer: []
       requestBody:
@@ -590,7 +590,7 @@ paths:
     get:
       operationId: chart
       summary: What everyone played in the last days
-      description: "Ordered by listeners, then plays. Totals count private users."
+      description: "Ordered by listeners, then plays. Private users are not counted."
       security:
         - {}
         - bearer: []
@@ -836,7 +836,7 @@ paths:
     get:
       operationId: streamNowPlaying
       summary: What is playing, live
-      description: "Server-sent events, for EventSource in a browser. The first now_playing event says what is playing, and another follows within about a second of each change. Its data is a NowPlaying object, or null when nothing plays. A comment line every 15 seconds keeps the connection open. A private profile needs the Authorization header, which EventSource in a browser cannot send: use fetch and read the body as it arrives. The stream ends when the profile turns private, unless the token may read it. The stream of a private profile also ends when its token stops working. One address can hold 50 streams."
+      description: "Server-sent events, for EventSource in a browser. The first now_playing event says what is playing, and another follows within about a second of each change. Its data is a NowPlaying object, or null when nothing plays. A comment line every 15 seconds keeps the connection open. A private profile needs the Authorization header, which EventSource in a browser cannot send: use fetch and read the body as it arrives. The stream ends when the profile turns private, unless the token may read it. The stream of a private profile also ends when its token stops working. One address can hold 20 streams."
       security:
         - {}
         - bearer: []
@@ -1098,7 +1098,7 @@ paths:
     get:
       operationId: exportAll
       summary: "Everything the caller has, in one file"
-      description: "Needs a session token, or an app token with read:private. One JSON object per line: the user, then scrobbles, loves, corrections and covers. A file that broke off ends without the last chunk, which HTTP clients report as an error."
+      description: "Needs a session token, or an app token with read:private. A user can have one export or upload under way, an address two. One JSON object per line: the user, then scrobbles, loves, corrections and covers. A file that broke off ends without the last chunk, which HTTP clients report as an error."
       security:
         - bearer: []
       responses:
@@ -1118,7 +1118,7 @@ paths:
     post:
       operationId: startImport
       summary: "Import listening history from a file"
-      description: "Needs a session token. Takes a file of at most 32 MB and 500,000 entries, sent with a Content-Length: a femme export, the lines of a ListenBrainz export, Spotify's extended streaming history, a CSV or JSON file from an export tool for Last.fm, or one JSON object per line with artist, title and listened_at. The worker stores it in the background. Sending a file again adds nothing. At most 5 imports wait at a time."
+      description: "Needs a session token. Takes a file of at most 32 MB and 500,000 entries, sent with a Content-Length: a femme export, the lines of a ListenBrainz export, Spotify's extended streaming history, a CSV or JSON file from an export tool for Last.fm, or one JSON object per line with artist, title and listened_at. The worker stores it in the background. Sending a file again adds nothing. At most 5 imports wait at a time. A user can have one export or upload under way, an address two."
       security:
         - bearer: []
       requestBody:
@@ -2514,7 +2514,7 @@ components:
             enum: ["accepted", "duplicate", "too_short", "bad_artist", "bad_track", "too_old", "too_new"]
         covers_refused:
           type: integer
-          description: "Covers that were no usable image, or did not fit. Their plays are stored all the same."
+          description: "Covers that were no usable image, did not fit, or came after the first 50 of the request. Their plays are stored all the same."
     Named:
       type: object
       required: ["id", "name"]

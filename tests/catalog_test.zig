@@ -53,14 +53,28 @@ test "one title by two artists is two tracks, and albums belong to the album art
     try expectEqual(1, try t.count("select count(*) from albums al join artists a on a.id = al.artist_id where a.name = 'Various'"));
 }
 
-test "a duration and MBID fill in once and are never overwritten" {
+test "a client's MBID fills in once, and its duration never counts for everyone" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
 
     _ = try resolve(t, .{ .artist = "A", .title = "T", .listened_at = 0 });
     _ = try resolve(t, .{ .artist = "A", .title = "T", .listened_at = 0, .duration_ms = 1000, .recording_mbid = "0c2d646a-83c2-4a46-adb0-3f89e9670768" });
-    _ = try resolve(t, .{ .artist = "A", .title = "T", .listened_at = 0, .duration_ms = 2000 });
-    try expectEqual(1, try t.count("select count(*) from tracks where duration_ms = 1000 and mbid = '0c2d646a-83c2-4a46-adb0-3f89e9670768'"));
+    _ = try resolve(t, .{ .artist = "A", .title = "T", .listened_at = 0, .recording_mbid = "7fb3ad99-7c1e-4cb5-81d5-32021ebecf4d" });
+    try expectEqual(1, try t.count("select count(*) from tracks where duration_ms is null and mbid = '0c2d646a-83c2-4a46-adb0-3f89e9670768'"));
+}
+
+test "track lengths from before migration 15 are dropped or looked up again" {
+    var database = try harness.TestDb.create(allocator);
+    defer database.destroy();
+    const pool = try database.pool(1);
+    defer pool.deinit();
+    try femme.db.migrate(pool, femme.db.migrations[0..14]);
+    _ = try pool.exec("insert into artists (name, name_key) values ('A', 'a')", .{});
+    _ = try pool.exec("insert into tracks (artist_id, title, title_key, duration_ms, enrich_state) values (1, 'P', 'p', 1, 'pending'), (1, 'N', 'n', 1, 'no_match'), (1, 'D', 'd', 1, 'done')", .{});
+    try femme.db.migrate(pool, &femme.db.migrations);
+    var row = (try pool.row("select string_agg(title || ' ' || enrich_state || ' ' || coalesce(duration_ms, 0), ', ' order by id) from tracks", .{})).?;
+    try std.testing.expectEqualStrings("P pending 0, N no_match 0, D pending 1", try row.get([]const u8, 0));
+    try row.deinit();
 }
 
 test "eight concurrent resolves of one new track give one row" {

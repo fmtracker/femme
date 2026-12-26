@@ -306,6 +306,23 @@ test "a play sent while a correction is made does not escape it" {
     try expectString("New", (try history(t, user))[0].artist.name);
 }
 
+test "a play sent while a correction is deleted is named again" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("rio");
+    try correct(t, user, "artists", .{ .artist = "Old" }, .{ .artist = "New" });
+    const conn = try t.pool.acquire();
+    defer t.pool.release(conn);
+    const rules = try femme.corrections.load(conn, t.arena.allocator(), user.id);
+    try expectEqual(true, try femme.corrections.lock(conn, user.id, rules, &.{}));
+    const path = try std.fmt.allocPrint(t.arena.allocator(), "/v1/me/corrections/{d}", .{try t.count("select id from corrections")});
+    try expectEqual(404, (try t.json(.DELETE, path, (try t.user("sue")).token, null)).status);
+    try expectEqual(true, try femme.corrections.lock(conn, user.id, rules, &.{}));
+    try expectEqual(204, (try t.json(.DELETE, path, user.token, null)).status);
+    try expectEqual(false, try femme.corrections.lock(conn, user.id, rules, &.{}));
+    try expectEqual(404, (try t.json(.DELETE, path, user.token, null)).status);
+}
+
 test "loves and covers follow corrections made before them, by name and by an old id" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
@@ -453,7 +470,8 @@ test "ListenBrainz and Spotify files are read, without counting a play twice" {
     try expectEqual(1, listenbrainz.accepted);
     try expectEqual(1, listenbrainz.duplicates);
     try expectEqual(1, listenbrainz.ignored);
-    try expectEqual(1, try t.count("select count(*) from tracks where mbid = '0f1bd5d1-8c5f-4c5b-9d5b-6d0e3f3f5a11' and duration_ms = 234000"));
+    try expectEqual(1, try t.count("select count(*) from tracks where mbid = '0f1bd5d1-8c5f-4c5b-9d5b-6d0e3f3f5a11'"));
+    try expectEqual(1, try t.count("select count(*) from scrobbles where duration_ms = 234000"));
 }
 
 test "files of the export tools for Last.fm are read, and loved tracks never become plays" {

@@ -209,6 +209,14 @@ pub fn tokenHash(secret: [16]u8) [32]u8 {
     return out;
 }
 
+/// Whether the caller's token still works. Until the transaction ends no password change can get in
+/// between, so one either sees what is stored next or has ended the token here. First in its transaction.
+pub fn holdToken(conn: *pg.Conn, caller: Identity) !bool {
+    _ = try conn.exec("select 1 from users where id = $1 for share", .{caller.user_id});
+    // On its own, to see what a change that held the row has committed.
+    return try conn.exec("select 1 from tokens where id = $1", .{caller.token_id}) == 1;
+}
+
 /// A token for a login, unless the password changed since it was verified.
 pub fn createLoginToken(app: *App, conn: *pg.Conn, account: Login, kind: TokenKind) !?Token {
     const secret = try newSecret(app.io);

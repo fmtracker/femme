@@ -297,10 +297,14 @@ fn decideAuthorization(context: *RequestContext, req: *httpz.Request, res: *http
         return res.json(.{ .redirect_to = try withParams(req.arena, body.redirect_uri, &.{ .{ "error", "access_denied" }, .{ "state", body.state } }) }, .{});
     }
     _ = try conn.exec("delete from oauth_codes where expires_at < now()", .{});
+    try conn.begin();
+    errdefer db.rollback(conn);
+    if (!try auth.holdToken(conn, caller)) return api.signedOut(res, conn);
     _ = try conn.exec(
         \\insert into oauth_codes (code_hash, app_id, user_id, redirect_uri, code_challenge, scope, expires_at)
         \\values ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7::int))
     , .{ &auth.tokenHash(secret), client.id, caller.user_id, body.redirect_uri, body.code_challenge, scopes.text(), @as(i32, code_lifetime_seconds) });
+    try conn.commit();
     const code = std.fmt.bytesToHex(secret, .lower);
     try res.json(.{ .redirect_to = try withParams(req.arena, body.redirect_uri, &.{ .{ "code", &code }, .{ "state", body.state } }) }, .{});
 }
@@ -406,10 +410,14 @@ fn decideDevice(context: *RequestContext, req: *httpz.Request, res: *httpz.Respo
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
     const code = try userCode(res, conn, req.arena, caller.user_id, body.user_code) orelse return;
+    try conn.begin();
+    errdefer db.rollback(conn);
+    if (!try auth.holdToken(conn, caller)) return api.signedOut(res, conn);
     const updated = try conn.exec(
         \\update oauth_devices set user_id = case when $3::boolean then $2::bigint end, denied = not $3::boolean
         \\where user_code = $1 and user_id is null and not denied and expires_at > now()
     , .{ &code, caller.user_id, body.approve });
+    try conn.commit();
     if (updated != 1) return api.fail(res, .not_found, "no such code");
     res.status = 204;
 }

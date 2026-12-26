@@ -119,7 +119,7 @@ fn genre(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !v
         \\from artist_genres ag
         \\join artists a on a.id = ag.artist_id
         \\left join tracks t on t.artist_id = a.id
-        \\left join scrobbles s on s.track_id = t.id
+        \\left join (scrobbles s join users u on u.id = s.user_id and not u.is_private) on s.track_id = t.id
         \\where ag.genre_id = $1
         \\group by a.id, ag.votes order by 3 desc, ag.votes desc, a.name_key limit 20
     , .{id});
