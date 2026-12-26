@@ -63,7 +63,7 @@ pub const Identity = struct {
         return switch (identity.kind) {
             .session => true,
             // Player tokens scrobble and read.
-            .api, .lastfm => access == .scrobble or access == .read,
+            .api, .lastfm => access == .scrobble or access == .read or access == .identity,
             .app => switch (access) {
                 .scrobble => identity.scopes.scrobble,
                 .read, .private => identity.scopes.read_private,

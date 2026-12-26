@@ -102,7 +102,7 @@ live.addEventListener("now_playing", (event) => show(JSON.parse(event.data))) //
 The first event comes at once, and another within about a second of each change. A private
 profile needs an `Authorization` header with a token that may read it. The `EventSource` of a browser
 cannot send one, so use `fetch` there and read the body as it arrives, or a client on a server. One
-address can hold 20 streams, and all of them together at most 4000. Each stream is an open file, so the
+address can hold 50 streams, and all of them together at most 4000. Each stream is an open file, so the
 server takes fewer when its limit (`ulimit -n`) is below 4700. A page on another website needs `FEMME_CORS_ORIGIN`.
 
 ## Your own covers
@@ -155,7 +155,7 @@ the same track counts as the same play, or within a minute when the imported fil
 minute. From Spotify, plays under 30 seconds, podcasts and private sessions are left out. Covers in an
 export count against the limits under "Your own covers".
 
-One address can have two exports or uploads under way, and the server four. Another one gets `429` and
+A user can have one export or upload under way, and the server four. Another one gets `429` and
 can try again later.
 
 Three ways to fix history, all with a session token:
