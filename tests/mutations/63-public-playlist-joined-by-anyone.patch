@@ -1,0 +1,12 @@
+Expect-fail: a playlist is changed by whoever joined with the invitation, until they leave
+--- a/src/api/playlists.zig
++++ b/src/api/playlists.zig
+@@ -393,7 +393,7 @@
+         return;
+     }
+     // A public playlist is found without the right key too.
+-    if (playlist.invite == null or !std.mem.eql(u8, playlist.invite.?, body.invite)) return refuse(conn, res, .not_found, "this invitation does not work any more");
++    if (playlist.invite != null and !std.mem.eql(u8, playlist.invite.?, body.invite)) return refuse(conn, res, .not_found, "this invitation does not work any more");
+     const State = struct { is_private: bool, members: i64 };
+     const state = try db.one(State, conn, req.arena, "select is_private, (select count(*) from playlist_members where playlist_id = $2) from users where id = $1", .{ caller.user_id, playlist.id }) orelse
+         return refuse(conn, res, .unauthorized, "account no longer exists");

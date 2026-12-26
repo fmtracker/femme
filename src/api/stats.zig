@@ -53,6 +53,12 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
     const Look = struct { display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, about: ?[]const u8 };
     const look = try db.one(Look, conn, req.arena, "select display_name, " ++ profiles.address(.avatar, "users.id") ++ ", " ++
         profiles.address(.banner, "users.id") ++ ", about from users where id = $1", .{user.id}) orelse return api.fail(res, .not_found, "no such user");
+    const viewer = users.viewer(try context.identify(req, "Bearer"));
+    const Circle = struct { followers: i64, following: i64, follows: bool, followed_by: bool };
+    const circle = (try db.one(Circle, conn, req.arena, "select (select count(*) from follows f join users u on u.id = f.follower_id and not u.is_private where f.followed_id = $1)," ++
+        " (select count(*) from follows f join users u on u.id = f.followed_id and not u.is_private where f.follower_id = $1)," ++
+        " exists(select 1 from follows where follower_id = $2::bigint and followed_id = $1), exists(select 1 from follows where follower_id = $1 and followed_id = $2::bigint)", .{ user.id, viewer })).?;
+    const You = struct { follows: bool, followed_by: bool };
     try res.json(.{
         .username = user.username,
         .display_name = look.display_name,
@@ -63,6 +69,9 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         .plays = totals.plays,
         .listening_ms = totals.listening_ms,
         .unknown_duration_plays = totals.unknown_duration_plays,
+        .followers = circle.followers,
+        .following = circle.following,
+        .you = if (viewer != null and viewer != user.id) You{ .follows = circle.follows, .followed_by = circle.followed_by } else null,
         .now_playing = if (current.len > 0) current[0].now_playing else null,
     }, .{});
 }

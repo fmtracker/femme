@@ -109,6 +109,13 @@ const sections = [_]Section{
     // A private profile looks like a missing one here too.
     .{ .sql = "select json_build_object('type', 'shout', 'profile', case when u.id = $1 or not u.is_private then u.username end, 'body', s.body," ++
         " 'created_at', extract(epoch from s.created_at)::bigint)::text, s.id, 0::bigint from (select *, author_id as user_id from shouts) s join users u on u.id = s.profile_id where " ++ after("s.id", "s") },
+    .{ .sql = "select json_build_object('type', 'follow', 'username', u.username, 'created_at', extract(epoch from f.created_at)::bigint)::text, f.id, 0::bigint" ++
+        " from (select *, follower_id as user_id from follows) f join users u on u.id = f.followed_id and not u.is_private where " ++ after("f.id", "f") },
+    // A line holds up to 1000 tracks.
+    .{ .page = 10, .sql = "select json_build_object('type', 'playlist', 'title', p.title, 'description', p.description, 'is_private', p.is_private, 'created_at', extract(epoch from p.created_at)::bigint, 'tracks'," ++
+        " (select coalesce(json_agg(json_build_object('artist', a.name, 'title', t.title, 'added_at', extract(epoch from x.added_at)::bigint) order by x.position, x.track_id), '[]')" ++
+        " from playlist_tracks x join tracks t on t.id = x.track_id join artists a on a.id = t.artist_id where x.playlist_id = p.id))::text, p.id, 0::bigint" ++
+        " from (select *, owner_id as user_id from playlists) p where " ++ after("p.id", "p") },
 };
 
 const picture_order = "(case p.kind when 'avatar' then 1 else 2 end)::bigint";

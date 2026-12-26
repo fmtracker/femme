@@ -53,7 +53,7 @@ pub fn holdArtists(conn: *pg.Conn, artists: []const i64) !bool {
 }
 
 /// `holdArtists` for the artist of one item. False also when the item is gone.
-fn holdItem(conn: *pg.Conn, kind: Kind, id: i64) !bool {
+pub fn holdItem(conn: *pg.Conn, kind: Kind, id: i64) !bool {
     return switch (kind) {
         .artists => isTrue(conn, "select redirect_id is null from artists where id = $1 for key share", .{id}),
         inline .albums, .tracks => |known| isTrue(conn, "select a.redirect_id is null from " ++ @tagName(known) ++ " x join artists a on a.id = x.artist_id where x.id = $1 for key share of a", .{id}),
@@ -297,6 +297,17 @@ pub fn move(conn: *pg.Conn, comptime whose: Whose, user_id: ?i64, comptime kind:
             "select c.user_id, c.track_id, row_number() over (partition by c.user_id, coalesce(m.new, c.track_id) order by m.new nulls first, c.track_id) as n" ++
             " from covers c left join " ++ moves ++ " on m.old = c.track_id where " ++ of(whose, "c") ++ " and c.track_id = any($2::bigint[] || $3::bigint[])) ranked where n > 1)", args);
         _ = try conn.exec("update covers c set track_id = m.new from " ++ moves ++ " where " ++ of(whose, "c") ++ " and c.track_id = m.old", args);
+    }
+    // A playlist is not one user's history, so only a change for everyone reaches it.
+    if (kind == .tracks and whose == .everyone) {
+        const names = .{ ids.old, ids.new };
+        const joined = "unnest($1::bigint[], $2::bigint[]) as m(old, new)";
+        _ = try conn.exec("select 1 from playlists where id in (select playlist_id from playlist_tracks where track_id = any($1::bigint[])) and $2::bigint[] is not null order by id for update", names);
+        // A track that is there under several names keeps the first place.
+        _ = try conn.exec("delete from playlist_tracks p using (select x.playlist_id, x.track_id, row_number() over (partition by x.playlist_id, coalesce(m.new, x.track_id) order by x.position, x.track_id) as n" ++
+            " from playlist_tracks x left join " ++ joined ++ " on m.old = x.track_id where x.track_id = any($1::bigint[] || $2::bigint[])) twice" ++
+            " where p.playlist_id = twice.playlist_id and p.track_id = twice.track_id and twice.n > 1", names);
+        _ = try conn.exec("update playlist_tracks p set track_id = m.new from " ++ joined ++ " where p.track_id = m.old", names);
     }
     if (kind != .artists) {
         const id = if (kind == .tracks) "track_id" else "album_id";

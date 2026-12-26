@@ -1440,6 +1440,530 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/me/following/{username}":
+    put:
+      operationId: follow
+      summary: "Follow someone"
+      description: "Needs a session token. At most 2000 people, and 200 an hour."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+    delete:
+      operationId: unfollow
+      summary: "Stop following someone"
+      description: "Needs a session token. The answer does not tell whether there is such a user."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/me/following/activity":
+    get:
+      operationId: followingActivity
+      summary: "What the people you follow play now or played last"
+      description: "Those who play something now come first."
+      security:
+        - bearer: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/FollowedActivity"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/users/{username}/followers":
+    get:
+      operationId: listFollowers
+      summary: "Who follows a user, latest first"
+      description: "Private users are left out."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "The `next` of the page before"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items","next"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Followed"
+                  next:
+                    type: ["integer", "null"]
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/following":
+    get:
+      operationId: listFollowing
+      summary: "Whom a user follows, latest first"
+      description: "Private users are left out."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "The `next` of the page before"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items","next"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Followed"
+                  next:
+                    type: ["integer", "null"]
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/playlists":
+    get:
+      operationId: listPlaylists
+      summary: "The playlists of a user and those they joined, last changed first"
+      description: "Only those the caller may see."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/PlaylistSummary"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/me/playlists":
+    get:
+      operationId: listMyPlaylists
+      summary: "The playlists the caller may change, last changed first"
+      security:
+        - bearer: []
+      parameters:
+        - name: track
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "Says in `has` whether each playlist has this track"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/PlaylistSummary"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+    post:
+      operationId: createPlaylist
+      summary: "Make a playlist"
+      description: "Needs a session token. At most 200 for a user."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["title"]
+              properties:
+                title:
+                  type: string
+                  description: "1 to 100 characters"
+                description:
+                  type: string
+                  description: "Up to 1000 characters, empty for none"
+                is_private:
+                  type: boolean
+                  description: "Shows only to its owner, its members and whoever has the invitation"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["id"]
+                properties:
+                  id:
+                    type: integer
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+  "/v1/playlists/{id}":
+    get:
+      operationId: getPlaylist
+      summary: "A playlist with all of its tracks"
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: invite
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "An invitation, which also shows a private playlist"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Playlist"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    patch:
+      operationId: updatePlaylist
+      summary: "Change what a playlist is called and who sees it"
+      description: "Needs a session token of its owner."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  description: "1 to 100 characters"
+                description:
+                  type: string
+                  description: "Up to 1000 characters, empty for none"
+                is_private:
+                  type: boolean
+                  description: "Shows only to its owner, its members and whoever has the invitation"
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: deletePlaylist
+      summary: "Delete a playlist"
+      description: "Needs a session token of its owner."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/playlists/{id}/tracks/{track}":
+    put:
+      operationId: addToPlaylist
+      summary: "Add a track at the end"
+      description: "Needs a session token of its owner or a member. A track that is there stays where it is."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: track
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+    patch:
+      operationId: moveInPlaylist
+      summary: "Move a track"
+      description: "Needs a session token of its owner or a member."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: track
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["position"]
+              properties:
+                position:
+                  type: integer
+                  minimum: 1
+                  description: "From 1. Past the end is the end."
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: removeFromPlaylist
+      summary: "Remove a track"
+      description: "Needs a session token of its owner or a member."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: track
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/playlists/{id}/invite":
+    post:
+      operationId: inviteToPlaylist
+      summary: "Make a new invitation, which ends the one before"
+      description: "Needs a session token of the owner. Whoever has it can see and join the playlist."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["invite"]
+                properties:
+                  invite:
+                    type: string
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: closeInvitation
+      summary: "End the invitation"
+      description: "Needs a session token of the owner. Members stay."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/playlists/{id}/members":
+    post:
+      operationId: joinPlaylist
+      summary: "Join a playlist with an invitation"
+      description: "Needs a session token. A private user cannot join. At most 50 members."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["invite"]
+              properties:
+                invite:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+  "/v1/playlists/{id}/members/{username}":
+    delete:
+      operationId: removeMember
+      summary: "Remove a member, or leave"
+      description: "Needs a session token. The owner removes anyone, a member only themselves. What they added stays."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/users/{username}/loves":
     get:
       operationId: listLoves
@@ -2827,7 +3351,7 @@ components:
           type: integer
     Profile:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "about", "created_at", "plays", "listening_ms", "unknown_duration_plays", "now_playing"]
+      required: ["username", "display_name", "avatar", "banner", "about", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing"]
       properties:
         username:
           type: string
@@ -2850,6 +3374,19 @@ components:
           type: integer
         unknown_duration_plays:
           type: integer
+        followers:
+          type: integer
+        following:
+          type: integer
+        you:
+          type: ["object", "null"]
+          description: "How the caller and this user follow each other. Null without a token, and on one's own profile."
+          required: ["follows", "followed_by"]
+          properties:
+            follows:
+              type: boolean
+            followed_by:
+              type: boolean
         now_playing:
           oneOf:
             - "$ref": "#/components/schemas/NowPlaying"
@@ -3060,6 +3597,140 @@ components:
           type: integer
         you:
           "$ref": "#/components/schemas/You"
+    Person:
+      type: object
+      required: ["username","display_name","avatar"]
+      properties:
+        username:
+          type: string
+        display_name:
+          type: ["string", "null"]
+        avatar:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
+    Followed:
+      type: object
+      required: ["username","display_name","avatar","followed_at"]
+      properties:
+        username:
+          type: string
+        display_name:
+          type: ["string", "null"]
+        avatar:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
+        followed_at:
+          type: integer
+    LastPlay:
+      type: object
+      required: ["artist","track","album","listened_at"]
+      properties:
+        artist:
+          "$ref": "#/components/schemas/Named"
+        track:
+          "$ref": "#/components/schemas/Titled"
+        album:
+          oneOf:
+            - "$ref": "#/components/schemas/Titled"
+            - type: "null"
+        listened_at:
+          type: integer
+    FollowedActivity:
+      type: object
+      required: ["username","display_name","avatar","now_playing","last_play"]
+      properties:
+        username:
+          type: string
+        display_name:
+          type: ["string", "null"]
+        avatar:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
+        now_playing:
+          oneOf:
+            - "$ref": "#/components/schemas/NowPlaying"
+            - type: "null"
+        last_play:
+          oneOf:
+            - "$ref": "#/components/schemas/LastPlay"
+            - type: "null"
+    PlaylistSummary:
+      type: object
+      required: ["id","title","description","is_private","owner","tracks","artists","updated_at","has"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        description:
+          type: ["string", "null"]
+        is_private:
+          type: boolean
+        owner:
+          "$ref": "#/components/schemas/Person"
+        tracks:
+          type: integer
+        artists:
+          type: array
+          maxItems: 4
+          items:
+            type: integer
+          description: "Ids of the first artists in it, for a picture"
+        updated_at:
+          type: integer
+        has:
+          type: ["boolean", "null"]
+          description: "Null when no track was asked about"
+    PlaylistTrack:
+      type: object
+      required: ["id","title","artist","duration_ms","added_at","added_by"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        artist:
+          "$ref": "#/components/schemas/Named"
+        duration_ms:
+          type: ["integer", "null"]
+        added_at:
+          type: integer
+        added_by:
+          oneOf:
+            - "$ref": "#/components/schemas/Person"
+            - type: "null"
+    Playlist:
+      type: object
+      required: ["id","title","description","is_private","owner","members","your_role","invite","created_at","updated_at","tracks"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        description:
+          type: ["string", "null"]
+        is_private:
+          type: boolean
+        owner:
+          "$ref": "#/components/schemas/Person"
+        members:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Person"
+        your_role:
+          type: ["string", "null"]
+          enum: ["owner", "member", null]
+        invite:
+          type: ["string", "null"]
+          description: "Only for the owner"
+        created_at:
+          type: integer
+        updated_at:
+          type: integer
+        tracks:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PlaylistTrack"
     Shout:
       type: object
       required: ["id", "author", "body", "created_at"]

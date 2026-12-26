@@ -24,9 +24,13 @@ pub inline fn person(comptime table: []const u8) []const u8 {
     return table ++ ".username, " ++ table ++ ".display_name, " ++ address(.avatar, table ++ ".id");
 }
 
-/// The trimmed name, or null unless it is 1 to 50 characters that show and keep their order: the
-/// ones that hide or turn text around could make one name look like another.
 pub fn cleanName(raw: []const u8) ?[]const u8 {
+    return cleanLine(raw, max_name);
+}
+
+/// The trimmed text, or null unless it is 1 to `max` characters that show and keep their order: the
+/// ones that hide or turn text around could make one name look like another.
+pub fn cleanLine(raw: []const u8, max: usize) ?[]const u8 {
     const name = catalog.cleanText(raw) orelse return null;
     var points = std.unicode.Utf8View.initUnchecked(name).iterator();
     var length: usize = 0;
@@ -37,7 +41,7 @@ pub fn cleanName(raw: []const u8) ?[]const u8 {
             else => {},
         }
     }
-    return if (length <= max_name) name else null;
+    return if (length <= max) name else null;
 }
 
 test "a display name is 1 to 50 visible characters" {

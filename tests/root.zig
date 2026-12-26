@@ -18,6 +18,7 @@ test {
     _ = @import("search_test.zig");
     _ = @import("covers_test.zig");
     _ = @import("profiles_test.zig");
+    _ = @import("social_test.zig");
     _ = @import("bucket_test.zig");
     _ = @import("history_test.zig");
     _ = @import("live_test.zig");
