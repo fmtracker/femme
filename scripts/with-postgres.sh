@@ -20,7 +20,7 @@ initdb -D "$dir/data" -U femme --auth=trust --encoding=UTF8 --no-locale >/dev/nu
 
 port=
 for _ in 1 2 3 4 5; do
-  candidate=$(shuf -i 20000-60000 -n 1)
+  candidate=$((20000 + RANDOM))
   options="-p $candidate -k $dir -c listen_addresses=127.0.0.1 -c fsync=off -c max_connections=300"
   if pg_ctl -D "$dir/data" -l "$dir/log" -o "$options" -w start >/dev/null 2>&1; then
     port=$candidate
