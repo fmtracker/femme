@@ -149,6 +149,11 @@ It also sets `about`, up to 10,000 characters that the profile returns exactly a
 meant for Markdown with HTML in it. **femme does not make it safe**: an app that shows it as HTML must
 sanitize it first.
 
+`accent` is the color of the profile: `default` for the site's own, `banner` for the color of the
+banner, or a color such as `#ffb454`. Pure black and white are refused. femme does not look into
+images: an app that sets a banner works out its color and sends it as `banner_color`. A new banner
+starts without one. The profile returns the result as `accent_color`, or null for the site's own.
+
 `PUT /v1/me/avatar` and `PUT /v1/me/banner` take a JPEG, PNG or WebP image of at most 1 MB as the body.
 
 Signed-in users can leave shouts of up to 1000 characters on a profile, 30 an hour. The writer and

@@ -23,7 +23,7 @@ pub fn routes(router: anytype) void {
 
 const Credentials = struct { username: []const u8, password: []const u8 };
 
-const User = struct { username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, is_private: bool, created_at: i64 };
+const User = struct { username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8, is_private: bool, created_at: i64 };
 
 fn userJson(account: anytype) User {
     return .{
@@ -31,6 +31,8 @@ fn userJson(account: anytype) User {
         .display_name = account.display_name,
         .avatar = account.avatar,
         .banner = account.banner,
+        .accent = account.accent,
+        .banner_color = account.banner_color,
         .is_private = account.is_private,
         .created_at = account.created_at,
     };
@@ -115,16 +117,24 @@ fn me(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void
 
 fn updateMe(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
-    const Changes = struct { is_private: ?bool = null, username: ?[]const u8 = null, display_name: ?[]const u8 = null, about: ?[]const u8 = null };
-    const expected = "expected is_private, username, display_name or about";
+    const Changes = struct { is_private: ?bool = null, username: ?[]const u8 = null, display_name: ?[]const u8 = null, about: ?[]const u8 = null, accent: ?[]const u8 = null, banner_color: ?[]const u8 = null };
+    const expected = "expected is_private, username, display_name, about, accent or banner_color";
     const body = api.parseBody(Changes, req) catch return api.fail(res, .invalid_request, expected);
-    if (body.is_private == null and body.username == null and body.display_name == null and body.about == null) return api.fail(res, .invalid_request, expected);
+    if (body.is_private == null and body.username == null and body.display_name == null and body.about == null and body.accent == null and body.banner_color == null) return api.fail(res, .invalid_request, expected);
     if (body.username) |name| if (!auth.validUsername(name)) return api.fail(res, .invalid_request, username_rule);
     // Empty for none.
     if (body.display_name) |name| if (name.len > 0 and profiles.cleanName(name) == null)
         return api.fail(res, .invalid_request, "display names are up to 50 characters, without hidden ones");
     const about: ?[]const u8 = if (body.about) |text| try profiles.cleanBlock(req.arena, text, profiles.max_about) orelse
         return api.fail(res, .invalid_request, "about is at most 10000 characters") else null;
+    const Accent = union(enum) { default, banner, color: []const u8 };
+    const color_rule = "a color is like #58bfff, but not pure black or white";
+    const accent: ?Accent = if (body.accent) |text| accent: {
+        if (std.mem.eql(u8, text, "default")) break :accent .default;
+        if (std.mem.eql(u8, text, "banner")) break :accent .banner;
+        break :accent .{ .color = try profiles.cleanColor(req.arena, text) orelse return api.fail(res, .invalid_request, color_rule) };
+    } else null;
+    const banner_color: ?[]const u8 = if (body.banner_color) |text| try profiles.cleanColor(req.arena, text) orelse return api.fail(res, .invalid_request, color_rule) else null;
     if (body.username) |name| switch (try rename(context, req.arena, caller.user_id, name)) {
         .done => {},
         .taken => return api.fail(res, .username_taken, "that username is taken"),
@@ -132,6 +142,12 @@ fn updateMe(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
     };
     if (body.display_name) |name| _ = try context.app.pool.exec("update users set display_name = $2 where id = $1", .{ caller.user_id, profiles.cleanName(name) });
     if (about) |text| _ = try context.app.pool.exec("update users set about = nullif($2, '') where id = $1", .{ caller.user_id, text });
+    if (accent) |choice| _ = try context.app.pool.exec("update users set accent = $2 where id = $1", .{ caller.user_id, switch (choice) {
+        .default => @as(?[]const u8, null),
+        .banner => "banner",
+        .color => |color| color,
+    } });
+    if (banner_color) |color| _ = try context.app.pool.exec("update profile_images set color = $2 where user_id = $1 and kind = 'banner'", .{ caller.user_id, color });
     if (body.is_private) |is_private| try setPrivacy(context, caller.user_id, is_private);
     try respondWithAccount(context, req, res, caller.user_id);
 }
