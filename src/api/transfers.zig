@@ -218,7 +218,7 @@ fn startImport(context: *RequestContext, req: *httpz.Request, res: *httpz.Respon
         else => return api.fail(res, .invalid_request, "the upload was cut off or too slow"),
     };
     switch (try imports.queue(app, req.arena, caller.user_id, file)) {
-        .not_an_import => return api.fail(res, .invalid_request, "nothing to import: expected an export from femme, ListenBrainz or Last.fm, or Spotify's extended streaming history. From Last.fm, loved tracks and a history without any album must be JSON"),
+        .not_an_import => return api.fail(res, .invalid_request, "nothing to import: expected an export from femme, ListenBrainz or Last.fm, Spotify's extended streaming history, or Apple Music's Play History Daily Tracks. From Last.fm, loved tracks and a history without any album must be JSON"),
         .too_many_entries => return api.fail(res, .too_large, "a file holds at most 500,000 entries, send a larger one in parts"),
         .too_many => return api.fail(res, .rate_limited, "5 imports are waiting already, try again when one is done"),
         .queued => |id| {

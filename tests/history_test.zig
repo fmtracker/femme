@@ -536,6 +536,50 @@ test "files of the export tools for Last.fm are read, and loved tracks never bec
     try expectEqual(1, try t.count("select count(*) from loves l join tracks x on x.id = l.item_id where l.kind = 'tracks' and x.title = 'Hunter' and l.loved_at = to_timestamp(1213031760)"));
 }
 
+test "Apple Music's days become plays in their hours, the same ones from a newer file" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("junior");
+    const header = "Country,Track Identifier,Media type,Date Played,Hours,Play Duration Milliseconds,End Reason Type,Source Type,Play Count,Skip Count,Ignore For Recommendations,Track Reference,Track Description\n";
+    const azul = "Mexico,1670252659,AUDIO,20230417,\"11, 12, 17\",561678,NATURAL_END_OF_TRACK,IPHONE,3,0,false,1670252659,\"Junior H & Peso Pluma - El Azul\"\n";
+    const rest =
+        // Also played at 11, but it ended another way.
+        "Mexico,1670252659,AUDIO,20230417,11,60000,PLAYBACK_MANUALLY_PAUSED,\"IPHONE, WINDOWS\",1,0,false,1670252659,\"Junior H & Peso Pluma - El Azul\"\n" ++
+        // Three plays in one hour. The title has the separator, the artist a comma.
+        "Mexico,2,AUDIO,20230418,23,600000,NATURAL_END_OF_TRACK,ANDROID,3,0,false,N/A,\"Tyler, The Creator - EARFQUAKE - Live\"\n" ++
+        // Counted twice, but there was time for one play.
+        "Mexico,3,AUDIO,20230419,9,45000,NATURAL_END_OF_TRACK,ANDROID,2,1,false,N/A,A - Short\n";
+    const left_out =
+        "Mexico,4,AUDIO,20230417,11,4000,TRACK_SKIPPED_FORWARDS,IPHONE,0,1,false,4,A - Skipped\n" ++
+        "Mexico,5,AUDIO,20230417,11,200000,NATURAL_END_OF_TRACK,IPHONE,1,0,true,5,A - Secret\n" ++
+        "Mexico,6,VIDEO,20230417,11,200000,NATURAL_END_OF_TRACK,IPHONE,1,0,false,6,A - Film\n" ++
+        "Mexico,7,AUDIO,20230417,11,200000,NATURAL_END_OF_TRACK,IPHONE,1,0,false,7,N/A\n" ++
+        "Mexico,8,AUDIO,20231317,11,200000,NATURAL_END_OF_TRACK,IPHONE,1,0,false,8,A - Month 13\n" ++
+        "Mexico,9,AUDIO,20230417,\"24, x\",200000,NATURAL_END_OF_TRACK,IPHONE,1,0,false,9,A - No hour\n";
+    const first = try import(t, user, header ++ azul);
+    try expectEqual(3, first.accepted);
+    for (try history(t, user), [_]i64{ 17, 12, 11 }) |stored, hour| {
+        try expectString("Junior H & Peso Pluma", stored.artist.name);
+        try expectString("El Azul", stored.track.title);
+        // 1681689600 is 2023-04-17 at midnight, UTC.
+        try expectEqual(1_681_689_600 / 3600 + hour, @divFloor(stored.listened_at, 3600));
+    }
+    try expectEqual(3, try t.count("select count(*) from scrobbles where played_ms = 187226 and client = 'Apple Music' and source = 'import'"));
+
+    // A newer export, its rows in another order.
+    const newer = try import(t, user, header ++ rest ++ left_out ++ azul);
+    try expectEqual(5, newer.accepted);
+    try expectEqual(3, newer.duplicates);
+    try expectEqual(6, newer.ignored);
+    try expectEqual(3, try t.count("select count(*) from scrobbles s join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id where a.name = 'Tyler, The Creator' and t.title = 'EARFQUAKE - Live' and s.listened_at >= '2023-04-18 23:00Z' and s.listened_at < '2023-04-19 00:00Z'"));
+    // The rest of a split file has no header.
+    try expectEqual(8, (try import(t, user, azul ++ rest)).duplicates);
+    // An hour holds 120 plays of a track, and a made-up count ends there.
+    const many = try import(t, user, "Mexico,3,AUDIO,20230420,9,99999999999999,NATURAL_END_OF_TRACK,ANDROID,99999999999,0,false,N/A,A - Loop\n");
+    try expectEqual(120, many.accepted);
+    try expectEqual(1, many.ignored);
+}
+
 test "a file with too many entries is refused as such, in every format" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
