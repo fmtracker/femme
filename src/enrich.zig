@@ -7,6 +7,8 @@ const pg = @import("pg");
 const App = @import("app.zig").App;
 const catalog = @import("catalog.zig");
 const db = @import("db/db.zig");
+const redirects = @import("redirects.zig");
+const scrobbles = @import("scrobbles.zig");
 const musicbrainz = @import("musicbrainz.zig");
 const upstream = @import("upstream.zig");
 
@@ -168,6 +170,9 @@ fn lookupPath(arena: Allocator, entity: []const u8, id: []const u8, suffix: []co
 }
 
 const ArtistInfo = struct {
+    id: ?[]const u8 = null,
+    name: []const u8 = "",
+    aliases: []const struct { name: []const u8 } = &.{},
     country: ?[]const u8 = null,
     area: ?struct { @"iso-3166-1-codes": []const []const u8 = &.{} } = null,
     genres: []const Genre = &.{},
@@ -335,7 +340,9 @@ pub const Enricher = struct {
             if (found.id.len != 36) continue;
             const country = if (found.country) |code| if (code.len == 2) code else null else null;
             var row = try conn.row(
-                \\insert into artists (name, name_key, mbid, country, enrich_state) values ($1, text_key($1), $2, $3, 'done')
+                \\insert into artists (name, name_key, mbid, country, enrich_state) values ($1, text_key($1), $2, $3,
+                \\  -- Here under another name already: the lookup of this one joins them.
+                \\  case when exists(select 1 from artists where mbid = $2) then 'pending' else 'done' end)
                 \\on conflict (name_key) do nothing returning id
             , .{ name, found.id, country }) orelse continue;
             const artist_id = try row.get(i64, 0);
@@ -543,10 +550,19 @@ pub const Enricher = struct {
         return true;
     }
 
-    fn storeArtist(enricher: *Enricher, arena: Allocator, id: i64, mbid: []const u8) !void {
-        const info = try enricher.getJson(ArtistInfo, arena, try lookupPath(arena, "artist", mbid, "?inc=genres&fmt=json"));
+    fn storeArtist(enricher: *Enricher, arena: Allocator, asked_id: i64, asked_mbid: []const u8) !void {
+        const info = try enricher.getJson(ArtistInfo, arena, try lookupPath(arena, "artist", asked_mbid, "?inc=aliases+genres&fmt=json"));
         const conn = try enricher.app.pool.acquire();
         defer enricher.app.pool.release(conn);
+        // MusicBrainz answers with another id when it has merged two artists.
+        const mbid = scrobbles.validMbid(info.id) orelse asked_mbid;
+        _ = try conn.exec("update artists set mbid = $2 where id = $1 and mbid <> $2", .{ asked_id, mbid });
+        const aliases = try arena.alloc([]const u8, info.aliases.len);
+        for (info.aliases, aliases) |alias, *name| name.* = alias.name;
+        // Before the artist counts as done, so a failure is tried again.
+        try redirects.join(conn, arena, mbid, info.name, aliases);
+        const id = try catalog.followArtist(conn, asked_id);
+
         try conn.begin();
         errdefer db.rollback(conn);
         _ = try conn.exec("update artists set country = $2, enrich_state = 'done', enrich_attempts = 0 where id = $1", .{ id, info.countryCode() });

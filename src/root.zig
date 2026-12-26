@@ -17,10 +17,12 @@ pub const taste = @import("taste.zig");
 pub const art = @import("art.zig");
 pub const covers = @import("covers.zig");
 pub const corrections = @import("corrections.zig");
+pub const redirects = @import("redirects.zig");
+pub const search = @import("search.zig");
 pub const imports = @import("imports.zig");
 pub const live = @import("live.zig");
 
-pub const Command = enum { serve, migrate, worker };
+pub const Command = union(enum) { serve, migrate, worker, split: i64 };
 
 /// Runs one command to completion; `serve` and `worker` only return on failure.
 pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config) !void {
@@ -31,6 +33,15 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
     defer conns.deinit();
     switch (command) {
         .migrate => try db.migrate(conns, &db.migrations),
+        .split => |id| {
+            try db.checkSchema(conns, &db.migrations);
+            const conn = try conns.acquire();
+            defer conns.release(conn);
+            var arena: std.heap.ArenaAllocator = .init(gpa);
+            defer arena.deinit();
+            if (!try redirects.split(conn, arena.allocator(), id)) return error.NotJoined;
+            std.log.info("artist {d} is on its own again", .{id});
+        },
         .serve => {
             try db.checkSchema(conns, &db.migrations);
             var state: app.App = .init(io, gpa, conns, config);
@@ -50,16 +61,20 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
     }
 }
 
-/// `args` is argv without the program name: exactly one command name, or null.
+/// `args` is argv without the program name: one command name, and an artist id for `split`; or null.
 pub fn parseCommand(args: []const [:0]const u8) ?Command {
+    if (args.len == 2 and std.mem.eql(u8, args[0], "split")) return .{ .split = std.fmt.parseInt(i64, args[1], 10) catch return null };
     if (args.len != 1) return null;
-    return std.meta.stringToEnum(Command, args[0]);
+    inline for (.{ Command.serve, Command.migrate, Command.worker }) |command| if (std.mem.eql(u8, args[0], @tagName(command))) return command;
+    return null;
 }
 
 test "parseCommand accepts exactly one known command" {
     try std.testing.expectEqual(Command.serve, parseCommand(&.{"serve"}));
     try std.testing.expectEqual(Command.migrate, parseCommand(&.{"migrate"}));
     try std.testing.expectEqual(Command.worker, parseCommand(&.{"worker"}));
+    try std.testing.expectEqual(Command{ .split = 12 }, parseCommand(&.{ "split", "12" }));
+    for ([_][]const [:0]const u8{ &.{"split"}, &.{ "split", "x" }, &.{ "serve", "12" } }) |args| try std.testing.expectEqual(null, parseCommand(args));
     try std.testing.expectEqual(null, parseCommand(&.{}));
     try std.testing.expectEqual(null, parseCommand(&.{"Serve"}));
     try std.testing.expectEqual(null, parseCommand(&.{ "serve", "migrate" }));

@@ -1067,7 +1067,7 @@ paths:
     get:
       operationId: findArtist
       summary: The same as by id, found by name or MusicBrainz id
-      description: "Needs name or mbid. Capitals and extra spaces do not matter."
+      description: "Needs name or mbid. Capitals and extra spaces do not matter. Another name of an artist finds the artist it belongs to."
       security:
         - {}
         - bearer: []
@@ -1176,6 +1176,7 @@ paths:
     get:
       operationId: getArtist
       summary: Artist metadata and totals
+      description: "An artist that was joined with another answers under its old id too, with the id and the name it has now."
       security:
         - {}
         - bearer: []

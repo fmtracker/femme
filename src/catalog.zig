@@ -57,21 +57,29 @@ fn resolveTitle(conn: *pg.Conn, comptime table: []const u8, artist_id: i64, titl
     );
 }
 
+/// The artist that `id` stands for: itself, unless it is another name of one.
+pub fn followArtist(conn: *pg.Conn, id: i64) !i64 {
+    return try queryId(conn, "select redirect_id from artists where id = $1 and redirect_id is not null", .{id}) orelse id;
+}
+
 /// The item with this MusicBrainz id.
 pub fn findByMbid(conn: *pg.Conn, comptime kind: Kind, mbid: []const u8) !?i64 {
-    return queryId(conn, "select id from " ++ @tagName(kind) ++ " where mbid = $1 order by id limit 1", .{mbid});
+    return queryId(conn, "select id from " ++ @tagName(kind) ++ " where mbid = $1" ++ (if (kind == .artists) " and redirect_id is null" else "") ++ " order by id limit 1", .{mbid});
 }
 
 /// The item with these names, which passed `cleanText`. An artist has no `title`.
 pub fn findByName(conn: *pg.Conn, comptime kind: Kind, artist: []const u8, title: []const u8) !?i64 {
-    if (kind == .artists) return queryId(conn, "select id from artists where name_key = text_key($1)", .{artist});
-    return queryId(conn, "select x.id from " ++ @tagName(kind) ++ " x join artists a on a.id = x.artist_id where a.name_key = text_key($1) and x.title_key = text_key($2)", .{ artist, title });
+    if (kind == .artists) return queryId(conn, find_artist, .{artist});
+    return queryId(conn, "select x.id from " ++ @tagName(kind) ++ " x join artists a on x.artist_id = coalesce(a.redirect_id, a.id) where a.name_key = text_key($1) and x.title_key = text_key($2)", .{ artist, title });
 }
+
+/// Also by its other names.
+const find_artist = "select coalesce(redirect_id, id) from artists where name_key = text_key($1)";
 
 fn resolveArtist(conn: *pg.Conn, name: []const u8) !i64 {
     return findOrInsert(
         conn,
-        "select id from artists where name_key = text_key($1)",
+        find_artist,
         "insert into artists (name, name_key) values ($1, text_key($1)) on conflict do nothing returning id",
         .{name},
     );

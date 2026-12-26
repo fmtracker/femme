@@ -1,0 +1,12 @@
+Expect-fail: a play named before its artist was joined is named again
+--- a/src/corrections.zig
++++ b/src/corrections.zig
+@@ -63,7 +63,7 @@
+ /// everyone. Waits for those having their turn. First in its transaction.
+ pub fn lockEveryone(conn: *pg.Conn) !void {
+     _ = try conn.exec("select pg_advisory_xact_lock(72181)", .{});
+-    _ = try conn.exec("update users set corrections_version = corrections_version + 1", .{});
++    _ = try conn.exec("update users set corrections_version = corrections_version + 0", .{});
+ }
+ 
+ /// The item that `id` stands for under the user's rules, or null when there is none. Rules cannot

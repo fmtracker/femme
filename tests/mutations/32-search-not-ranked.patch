@@ -1,10 +1,11 @@
 Expect-fail: search puts the exact name first, then beginnings, then the most played
 --- a/src/search.zig
 +++ b/src/search.zig
-@@ -34,5 +34,5 @@ inline fn candidates(comptime table: []const u8, comptime key: []const u8, compt
+@@ -34,6 +34,6 @@
+ }
  
- inline fn rank(comptime key: []const u8, comptime plays: []const u8) []const u8 {
-     return " order by " ++ key ++ " = text_key($1) desc, starts_with(" ++ key ++ ", text_key($1)) desc," ++
--        " (select count(*) from (select 1 from " ++ plays ++ " limit 100) p) desc, length(" ++ key ++ "), " ++ key ++ ", x.id";
-+        " (select count(*) from (select 1 from " ++ plays ++ " limit 100) p), length(" ++ key ++ "), " ++ key ++ ", x.id";
+ inline fn rank(comptime exact: []const u8, comptime key: []const u8, comptime plays: []const u8) []const u8 {
+-    return " order by " ++ exact ++ " desc, starts_with(" ++ key ++ ", text_key($1)) desc," ++
++    return " order by length(" ++ exact ++ "::text)," ++
+         " (select count(*) from (select 1 from " ++ plays ++ " limit 100) p) desc, length(" ++ key ++ "), " ++ key ++ ", x.id";
  }
