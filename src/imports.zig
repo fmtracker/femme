@@ -1,5 +1,5 @@
-//! Importing listening history from a file: our own export, ListenBrainz's, Spotify's, or what the
-//! export tools for Last.fm write.
+//! Importing listening history from a file: our own export, ListenBrainz's, Spotify's, Apple Music's,
+//! or what the export tools for Last.fm write.
 //!
 //! An upload is read at once and stored as parts in one shape. The worker takes the parts one by
 //! one, so a large file neither holds a request open nor starts over after a restart.
@@ -221,7 +221,7 @@ const Csv = struct {
     pos: usize = 0,
 
     /// Fills `fields` and returns how many the row has, which may be more. Null at the end.
-    fn next(csv: *Csv, arena: Allocator, fields: *[8][]const u8) !?usize {
+    fn next(csv: *Csv, arena: Allocator, fields: [][]const u8) !?usize {
         if (csv.pos >= csv.text.len) return null;
         var count: usize = 0;
         while (true) {
@@ -264,16 +264,88 @@ const Csv = struct {
     }
 };
 
-/// Reads the CSV of the export tools for Last.fm. A part of a split file has no header, so the
-/// number of columns tells the tools apart.
+/// Apple Music's days hold no minutes, so its plays get places half a minute apart, which is as close
+/// as two plays of a track can be.
+const places_per_hour = 120;
+/// All 24 hours take 95 characters. The list is read once per round of plays.
+const max_hours = 128;
+
+/// One row of Apple Music's "Play History Daily Tracks": a track on one day, with the hours it was
+/// played in and how often. `taken` counts the plays of a track in an hour.
+///
+/// A play's time comes from its own row alone, or a newer export with more days would add everything again.
+fn appleDay(arena: Allocator, fields: *const [13][]const u8, taken: *std.AutoHashMapUnmanaged(u64, u32), parsed: *Parsed) !void {
+    const Day = struct { artist: []const u8, title: []const u8, start: i64, hours: []const u8, plays: i64, played_ms: i64 };
+    const row = @as(?Day, row: {
+        const description = fields[12];
+        const dash = std.mem.find(u8, description, " - ") orelse break :row null;
+        const date = fields[3];
+        if (!std.mem.eql(u8, fields[2], "AUDIO") or date.len != 8 or fields[4].len > max_hours) break :row null;
+        // Played with "Use Listening History" off, which was not meant for a public profile.
+        if (std.ascii.eqlIgnoreCase(fields[10], "true")) break :row null;
+        const year = std.fmt.parseInt(u16, date[0..4], 10) catch break :row null;
+        const month = std.fmt.parseInt(u8, date[4..6], 10) catch break :row null;
+        const day = std.fmt.parseInt(u8, date[6..8], 10) catch break :row null;
+        const played_ms = std.fmt.parseInt(i64, fields[5], 10) catch break :row null;
+        const count = std.fmt.parseInt(i64, fields[8], 10) catch break :row null;
+        // As from Spotify, a play takes 30 seconds. Days with only skips have none.
+        const plays = @min(count, @divFloor(played_ms, 30_000));
+        if (plays < 1) break :row null;
+        break :row .{
+            .artist = description[0..dash],
+            .title = description[dash + 3 ..],
+            .start = dateSeconds(year, month, day, 0) orelse break :row null,
+            .hours = fields[4],
+            .plays = plays,
+            .played_ms = @divFloor(played_ms, plays),
+        };
+    }) orelse return collect(arena, error.Unusable, parsed);
+
+    var left = row.plays;
+    while (left > 0) {
+        const before = left;
+        var hours = std.mem.tokenizeAny(u8, row.hours, ", ");
+        while (left > 0) {
+            const hour = std.fmt.parseInt(u8, hours.next() orelse break, 10) catch continue;
+            if (hour > 23) continue;
+            const start = row.start + @as(i64, hour) * 3600;
+            var hash: std.hash.Fnv1a_64 = .init();
+            hash.update(fields[12]);
+            hash.update(std.mem.asBytes(&std.mem.nativeToLittle(i64, start)));
+            const key = hash.final();
+            const used = try taken.getOrPutValue(arena, key, 0);
+            if (used.value_ptr.* == places_per_hour) continue;
+            // 37 shares no factor with the places, so it reaches all of them and keeps repeats apart.
+            const place: i64 = @intCast((key % places_per_hour + @as(u64, used.value_ptr.*) * 37) % places_per_hour);
+            used.value_ptr.* += 1;
+            left -= 1;
+            try collect(arena, .{ .play = .{
+                .artist = row.artist,
+                .title = row.title,
+                .listened_at = start + place * 30,
+                .played_ms = scrobbles.validDuration(row.played_ms),
+                .client = "Apple Music",
+                .rule = .client,
+                .slack_s = slack,
+            } }, parsed);
+        }
+        // No usable hour, or no place left in any.
+        if (left == before) return collect(arena, error.Unusable, parsed);
+    }
+}
+
+/// Reads the CSV of Apple Music and of the export tools for Last.fm. A part of a split file has no
+/// header, so the number of columns tells them apart.
 fn parseCsv(arena: Allocator, text: []const u8, parsed: *Parsed) !void {
     var csv: Csv = .{ .text = text };
-    var fields: [8][]const u8 = undefined;
+    var fields: [13][]const u8 = undefined;
     var dated_rows = false;
     var any_album = false;
     var repeats: std.StringHashMapUnmanaged(i64) = .empty;
+    var taken: std.AutoHashMapUnmanaged(u64, u32) = .empty;
     while (try csv.next(arena, &fields)) |count| {
         switch (count) {
+            13 => if (!std.mem.eql(u8, fields[0], "Country")) try appleDay(arena, &fields, &taken, parsed),
             // The ghan.nl tools: uts, utc_time, artist, artist_mbid, album, album_mbid, track, track_mbid
             8 => {
                 if (std.mem.eql(u8, fields[0], "uts")) continue;

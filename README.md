@@ -185,6 +185,7 @@ entries back in:
 | femme | The export |
 | ListenBrainz | The files in `listens/` of the ZIP archive, joined: `cat listens/*/*.jsonl > history.jsonl` |
 | Spotify | Each `Streaming_History_Audio_*.json` of the extended streaming history |
+| Apple Music | `Apple Music - Play History Daily Tracks.csv`, from the data Apple sends you |
 | Last.fm | The CSV file of an export tool, see below |
 | Anything else | One JSON object per line with `artist`, `title` and `listened_at` in Unix seconds, and optionally `album`, `album_artist`, `duration_ms` and `played_ms` |
 
@@ -204,6 +205,12 @@ history as a file. We read what these write:
 
 Use the file of one tool, not of both. A large CSV file can be split like the one above. femme never
 reads your history from Last.fm itself: the terms of its API do not allow keeping a copy.
+
+Apple's file has a row per track and day, with the hours, which we take as UTC, and the number of
+plays. Each play lands at a made-up minute of such an hour. So a play that is here already from another
+service is not recognized: do not import the same months from both. Plays under 30 seconds on average
+count for less, and rows with only skips, without "Artist - Title" or marked to be ignored for
+recommendations are left out.
 
 The answer has an `id`. `GET /v1/me/imports/{id}` shows how far the worker is, so `femme worker` must
 run. Sending a file again adds nothing. A play from another service within 30 seconds of another play of

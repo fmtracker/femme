@@ -1,0 +1,12 @@
+Expect-fail: Apple Music's days become plays in their hours, the same ones from a newer file
+--- a/src/imports.zig
++++ b/src/imports.zig
+@@ -316,7 +316,7 @@
+             const used = try taken.getOrPutValue(arena, key, 0);
+             if (used.value_ptr.* == places_per_hour) continue;
+             // 37 shares no factor with the places, so it reaches all of them and keeps repeats apart.
+-            const place: i64 = @intCast((key % places_per_hour + @as(u64, used.value_ptr.*) * 37) % places_per_hour);
++            const place: i64 = @intCast((taken.count() % places_per_hour + @as(u64, used.value_ptr.*) * 37) % places_per_hour);
+             used.value_ptr.* += 1;
+             left -= 1;
+             try collect(arena, .{ .play = .{
