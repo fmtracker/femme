@@ -128,7 +128,7 @@ pub const TestApp = struct {
         var address: std.os.linux.sockaddr.in = undefined;
         var length: std.os.linux.socklen_t = @sizeOf(std.os.linux.sockaddr.in);
         const listener = self.server._listener orelse return error.ServerNotListening;
-        if (std.os.linux.getsockname(listener, @ptrCast(&address), &length) != 0) return error.ServerNotListening;
+        if (std.posix.system.getsockname(listener, @ptrCast(&address), &length) != 0) return error.ServerNotListening;
         self.port = std.mem.bigToNative(u16, address.port);
         self.client = .{ .io = io, .allocator = allocator };
         return self;

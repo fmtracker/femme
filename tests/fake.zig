@@ -73,7 +73,7 @@ pub const Fake = struct {
 
         var address: std.os.linux.sockaddr.in = undefined;
         var length: std.os.linux.socklen_t = @sizeOf(std.os.linux.sockaddr.in);
-        if (std.os.linux.getsockname(fake.server._listener.?, @ptrCast(&address), &length) != 0) return error.ServerNotListening;
+        if (std.posix.system.getsockname(fake.server._listener.?, @ptrCast(&address), &length) != 0) return error.ServerNotListening;
         fake.url = try std.fmt.allocPrint(fake.state.arena.allocator(), "http://127.0.0.1:{d}", .{std.mem.bigToNative(u16, address.port)});
         return fake;
     }

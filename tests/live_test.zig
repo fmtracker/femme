@@ -3,7 +3,7 @@ const femme = @import("femme");
 const harness = @import("harness.zig");
 
 const TestApp = harness.TestApp;
-const linux = std.os.linux;
+const system = std.posix.system;
 const allocator = std.testing.allocator;
 const io = std.testing.io;
 const expect = std.testing.expect;
@@ -22,7 +22,7 @@ const Watcher = struct {
         const watcher: Watcher = .{ .stream = try address.connect(io, .{ .mode = .stream }) };
         const authorization = if (token) |text| try std.fmt.allocPrint(t.arena.allocator(), "Authorization: Bearer {s}\r\n", .{text}) else "";
         const request = try std.fmt.allocPrint(t.arena.allocator(), "GET /v1/users/{s}/now-playing HTTP/1.1\r\nHost: x\r\n{s}\r\n", .{ user, authorization });
-        try expectEqual(request.len, linux.sendto(watcher.stream.socket.handle, request.ptr, request.len, linux.MSG.NOSIGNAL, null, 0));
+        try expectEqual(@as(isize, @intCast(request.len)), @as(isize, @intCast(system.sendto(watcher.stream.socket.handle, request.ptr, request.len, system.MSG.NOSIGNAL, null, 0))));
         return watcher;
     }
 

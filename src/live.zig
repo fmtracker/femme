@@ -9,7 +9,7 @@ const pg = @import("pg");
 const App = @import("app.zig").App;
 const db = @import("db/db.zig");
 
-const linux = std.os.linux;
+const system = std.posix.system;
 const log = std.log.scoped(.live);
 const Allocator = std.mem.Allocator;
 
@@ -82,13 +82,13 @@ const Listener = struct {
     /// False when the client is gone or does not keep up. An event is far smaller than the send
     /// buffer, so one that does not fit at once means that many went unread.
     fn send(listener: Listener, bytes: []const u8) bool {
-        const sent = linux.sendto(listener.stream.socket.handle, bytes.ptr, bytes.len, linux.MSG.DONTWAIT | linux.MSG.NOSIGNAL, null, 0);
-        return linux.errno(sent) == .SUCCESS and sent == bytes.len;
+        const sent = system.sendto(listener.stream.socket.handle, bytes.ptr, bytes.len, system.MSG.DONTWAIT | system.MSG.NOSIGNAL, null, 0);
+        return std.posix.errno(sent) == .SUCCESS and sent == bytes.len;
     }
 
     fn hungUp(listener: Listener) bool {
         var byte: [1]u8 = undefined;
-        return linux.recvfrom(listener.stream.socket.handle, &byte, 1, linux.MSG.DONTWAIT | linux.MSG.PEEK, null, null) == 0;
+        return system.recvfrom(listener.stream.socket.handle, &byte, 1, system.MSG.DONTWAIT | system.MSG.PEEK, null, null) == 0;
     }
 };
 
