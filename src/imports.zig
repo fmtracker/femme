@@ -40,7 +40,7 @@ const Entry = union(enum) {
 
 /// A field whose type varies between writers: null when it is not a `T`. What it holds instead is
 /// skipped, not built, or a small file could fill the memory. Numbers may be written as `1700000000.0`.
-fn Loose(comptime T: type) type {
+pub fn Loose(comptime T: type) type {
     return struct {
         value: ?T = null,
 

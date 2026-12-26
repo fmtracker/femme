@@ -3,11 +3,18 @@ const std = @import("std");
 const httpz = @import("httpz");
 const api = @import("common.zig");
 const auth = @import("../auth.zig");
+const Loose = @import("../imports.zig").Loose;
 const scrobbles = @import("../scrobbles.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
+/// For players that take the whole address to send plays to, such as Web Scrobbler.
+pub const short_path = "/listenbrainz";
+
 pub fn routes(router: anytype) void {
-    router.post("/1/submit-listens", submitListens, .{});
+    for ([_][]const u8{ "/1/submit-listens", short_path }) |path| {
+        router.post(path, submitListens, .{});
+        router.options(path, preflight, .{});
+    }
     router.get("/1/validate-token", validateToken, .{});
     router.post("/1/playing-now/delete", deletePlayingNow, .{});
 }
@@ -15,6 +22,21 @@ pub fn routes(router: anytype) void {
 pub fn fail(res: *httpz.Response, status: u16, message: []const u8) !void {
     res.status = status;
     try res.json(.{ .code = status, .@"error" = message }, .{});
+}
+
+/// A browser extension calls from its own origin. A caller is known by the token it sends and never
+/// by a cookie, so any origin may.
+fn allowAnyOrigin(res: *httpz.Response) void {
+    const name = "Access-Control-Allow-Origin";
+    if (res.headers.get(name) == null) res.header(name, "*");
+}
+
+fn preflight(_: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {
+    allowAnyOrigin(res);
+    res.header("Access-Control-Allow-Methods", "POST");
+    res.header("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    res.header("Access-Control-Max-Age", "86400");
+    res.status = 204;
 }
 
 /// The caller, if its token may submit plays.
@@ -29,28 +51,34 @@ const Listen = struct {
         artist_name: []const u8,
         track_name: []const u8,
         release_name: ?[]const u8 = null,
-        additional_info: struct {
-            recording_mbid: ?[]const u8 = null,
-            duration_ms: ?i64 = null,
-            duration: ?i64 = null,
-            duration_played_ms: ?i64 = null,
-            duration_played: ?i64 = null,
-            submission_client: ?[]const u8 = null,
-        } = .{},
+        additional_info: Loose(Info) = .{},
     },
+
+    /// Anything a player likes to add. A web page's length of a track can have a fraction, and
+    /// none of this is worth losing a play over.
+    const Info = struct {
+        recording_mbid: Loose([]const u8) = .{},
+        release_artist_name: Loose([]const u8) = .{},
+        duration_ms: Loose(i64) = .{},
+        duration: Loose(i64) = .{},
+        duration_played_ms: Loose(i64) = .{},
+        duration_played: Loose(i64) = .{},
+        submission_client: Loose([]const u8) = .{},
+    };
 
     fn submission(listen: Listen, listened_at: i64) scrobbles.Submission {
         const metadata = listen.track_metadata;
-        const info = metadata.additional_info;
+        const info: Info = metadata.additional_info.value orelse .{};
         return .{
             .artist = metadata.artist_name,
             .title = metadata.track_name,
             .album = metadata.release_name,
-            .recording_mbid = info.recording_mbid,
+            .album_artist = info.release_artist_name.value,
+            .recording_mbid = info.recording_mbid.value,
             .listened_at = listened_at,
-            .duration_ms = scrobbles.validDuration(info.duration_ms orelse milliseconds(info.duration)),
-            .played_ms = scrobbles.validDuration(info.duration_played_ms orelse milliseconds(info.duration_played)),
-            .client = info.submission_client,
+            .duration_ms = scrobbles.validDuration(info.duration_ms.value orelse milliseconds(info.duration.value)),
+            .played_ms = scrobbles.validDuration(info.duration_played_ms.value orelse milliseconds(info.duration_played.value)),
+            .client = info.submission_client.value,
             .rule = .client,
         };
     }
@@ -66,6 +94,7 @@ const Document = struct {
 };
 
 fn submitListens(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
+    allowAnyOrigin(res);
     const caller = try submitter(context, req) orelse return fail(res, 401, "invalid authorization token");
     const document = api.parseBody(Document, req) catch return fail(res, 400, "invalid JSON document");
     const count = document.payload.len;

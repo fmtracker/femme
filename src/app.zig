@@ -111,7 +111,7 @@ pub const App = struct {
         if (std.mem.startsWith(u8, req.url.path, "/oauth/")) return oauth.fail(res, bad_request);
         if (std.mem.startsWith(u8, req.url.path, "/2.0")) return lastfm.fail(req, res, bad_request);
         const message = if (bad_request) "malformed percent escape" else "internal error";
-        if (std.mem.startsWith(u8, req.url.path, "/1/")) return listenbrainz.fail(res, if (bad_request) 400 else 500, message);
+        if (std.mem.startsWith(u8, req.url.path, "/1/") or std.mem.eql(u8, req.url.path, listenbrainz.short_path)) return listenbrainz.fail(res, if (bad_request) 400 else 500, message);
         try api.fail(res, if (bad_request) .invalid_request else .internal, message);
     }
 };
