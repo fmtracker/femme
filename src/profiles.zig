@@ -66,7 +66,7 @@ pub fn cleanColor(arena: std.mem.Allocator, raw: []const u8) !?[]const u8 {
 /// SQL for how the profile shows what its user is playing.
 pub const widget_columns = "coalesce(widget_color, 'cover'), widget_visualizer, widget_background, widget_cover, widget_client";
 
-pub const Visualizer = enum { bars, mirror, none };
+pub const Visualizer = enum { bars, mirror, blocks, dots, wave, rings, none };
 pub const Background = enum { moving, still, none };
 
 /// The countries of ISO 3166-1, and Kosovo, which has no code there but one that everybody uses.

@@ -132,7 +132,7 @@ paths:
                       description: "cover for the color of the cover, accent for that of the profile, or a color. Not #000000 or #ffffff"
                     visualizer:
                       type: string
-                      enum: ["bars", "mirror", "none"]
+                      enum: ["bars", "mirror", "blocks", "dots", "wave", "rings", "none"]
                     background:
                       type: string
                       enum: ["moving", "still", "none"]
@@ -3745,7 +3745,7 @@ components:
           description: "cover, accent, or a color such as #ffb454"
         visualizer:
           type: string
-          enum: ["bars", "mirror", "none"]
+          enum: ["bars", "mirror", "blocks", "dots", "wave", "rings", "none"]
         background:
           type: string
           enum: ["moving", "still", "none"]
