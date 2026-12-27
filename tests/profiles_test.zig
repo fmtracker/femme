@@ -148,6 +148,8 @@ test "each part of the widget changes alone, and the profile does not tell that 
 
     try expectEqual(400, (try change(t, user.token, .{ .widget = .{ .color = "#000000" } })).status);
     try expectEqual(400, (try change(t, user.token, .{ .widget = .{ .visualizer = "loud" } })).status);
+    for (std.enums.values(femme.profiles.Visualizer)) |visualizer|
+        try expectString(@tagName(visualizer), (try t.parse(Has, try change(t, user.token, .{ .widget = .{ .visualizer = visualizer } }))).widget.visualizer);
     for ([_][]const u8{ "accent", "cover" }) |color|
         try expectString(color, (try t.parse(Has, try change(t, user.token, .{ .widget = .{ .color = color } }))).widget.color);
 }
