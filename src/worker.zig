@@ -28,6 +28,18 @@ fn storeImports(app: *App) !bool {
     return stored;
 }
 
+/// Reads connected accounts for a few seconds. Resets the arena after each.
+fn readConnections(app: *App, arena: *std.heap.ArenaAllocator) !bool {
+    const start = std.Io.Timestamp.now(app.io, .awake);
+    var worked = false;
+    while (try connections.readNext(app, arena.allocator())) {
+        _ = arena.reset(.retain_capacity);
+        worked = true;
+        if (start.untilNow(app.io, .awake).toMilliseconds() > 5000) break;
+    }
+    return worked;
+}
+
 /// Runs until canceled, or until the connection holding the lock drops.
 pub fn run(app: *App, options: Options) !void {
     // Held for the whole run, so only one worker calls MusicBrainz.
@@ -53,7 +65,15 @@ pub fn run(app: *App, options: Options) !void {
         // Fails once the lock's session is gone, and another worker may have taken over.
         _ = try lock.exec("select 1", .{});
         _ = arena.reset(.retain_capacity);
-        var worked = try enricher.tick(arena.allocator());
+        var worked = false;
+        // First, as lookups at MusicBrainz are slow.
+        if (readConnections(app, &arena)) |read| {
+            worked = worked or read;
+        } else |err| {
+            if (err == error.Canceled) return error.Canceled;
+            log.warn("connections: {t}", .{err});
+        }
+        if (try enricher.tick(arena.allocator())) worked = true;
         if (taste.refreshDue(app, arena.allocator())) |refreshed| {
             worked = worked or refreshed;
         } else |err| {
@@ -65,12 +85,6 @@ pub fn run(app: *App, options: Options) !void {
         } else |err| {
             if (err == error.Canceled) return error.Canceled;
             log.warn("import failed: {t}", .{err});
-        }
-        if (connections.readNext(app, arena.allocator())) |read| {
-            worked = worked or read;
-        } else |err| {
-            if (err == error.Canceled) return error.Canceled;
-            log.warn("connections: {t}", .{err});
         }
         if (tidier.tick(app, arena.allocator())) |tidied| {
             worked = worked or tidied;

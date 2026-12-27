@@ -21,6 +21,8 @@ pub const Submission = struct {
     rule: Rule = .default,
     /// A play of the same track within this many seconds is the same play.
     slack_s: i32 = 0,
+    /// The same for one that began later, where that differs.
+    slack_after_s: ?i32 = null,
 };
 /// `default` applies our length rule; `client` means the player already decided it counts.
 pub const Rule = enum { default, client };
@@ -134,12 +136,14 @@ fn submitOnce(app: *App, conn: *pg.Conn, arena: Allocator, user_id: i64, source:
             \\insert into scrobbles (user_id, track_id, album_id, listened_at, duration_ms, played_ms, client, source)
             \\select $1, $2, $3, to_timestamp($4::bigint), $5, $6, $7, $8
             \\where ($9::int = 0 or not exists(select 1 from scrobbles where user_id = $1 and track_id = $2
-            \\  and listened_at between to_timestamp($4::bigint - $9::int) and to_timestamp($4::bigint + $9::int)))
-            // A player that was offline sends its plays after a connected account did.
+            \\  and listened_at between to_timestamp($4::bigint - $9::int) and to_timestamp($4::bigint + $10::int)))
+            // A player that was offline sends its plays after a connected account did. As in `connections.zig`,
+            // the same one may have begun up to half a minute before the end.
             \\and ($8 = 'connection' or not exists(select 1 from scrobbles where user_id = $1 and track_id = $2 and source = 'connection'
-            \\  and abs(extract(epoch from listened_at) - $4::bigint) * 2000 <= duration_ms))
+            \\  and $4::bigint - extract(epoch from listened_at) between duration_ms / -2000.0
+            \\    and (coalesce(played_ms, duration_ms) - least(30000, coalesce(played_ms, duration_ms) / 2)) / 1000.0))
             \\on conflict (user_id, track_id, listened_at) do nothing
-        , .{ user_id, entry.ids.track_id, entry.ids.album_id, entry.item.listened_at, entry.item.duration_ms, entry.item.played_ms, entry.item.client, @tagName(source), entry.item.slack_s });
+        , .{ user_id, entry.ids.track_id, entry.ids.album_id, entry.item.listened_at, entry.item.duration_ms, entry.item.played_ms, entry.item.client, @tagName(source), entry.item.slack_s, entry.item.slack_after_s orelse entry.item.slack_s });
         outcomes[entry.index] = if (inserted == 1) .accepted else .duplicate;
     }
     try conn.commit();

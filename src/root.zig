@@ -26,7 +26,7 @@ pub const imports = @import("imports.zig");
 pub const live = @import("live.zig");
 pub const connections = @import("connections.zig");
 
-pub const Command = union(enum) { serve, migrate, worker, split: i64 };
+pub const Command = union(enum) { serve, migrate, worker, split: i64, admin: []const u8 };
 
 /// Runs one command to completion; `serve` and `worker` only return on failure.
 pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config) !void {
@@ -45,6 +45,11 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
             defer arena.deinit();
             if (!try redirects.split(conn, arena.allocator(), id)) return error.NotJoined;
             std.log.info("artist {d} is on its own again", .{id});
+        },
+        .admin => |name| {
+            try db.checkSchema(conns, &db.migrations);
+            if (try conns.exec("update users set is_admin = true where username_key = lower($1)", .{name}) != 1) return error.NoSuchUser;
+            std.log.info("{s} is an admin", .{name});
         },
         .serve => {
             try db.checkSchema(conns, &db.migrations);
@@ -65,9 +70,11 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
     }
 }
 
-/// `args` is argv without the program name: one command name, and an artist id for `split`; or null.
+/// `args` is argv without the program name: one command name, with an artist id for `split` and a
+/// username for `admin`; or null.
 pub fn parseCommand(args: []const [:0]const u8) ?Command {
     if (args.len == 2 and std.mem.eql(u8, args[0], "split")) return .{ .split = std.fmt.parseInt(i64, args[1], 10) catch return null };
+    if (args.len == 2 and std.mem.eql(u8, args[0], "admin")) return if (auth.validUsername(args[1])) .{ .admin = args[1] } else null;
     if (args.len != 1) return null;
     inline for (.{ Command.serve, Command.migrate, Command.worker }) |command| if (std.mem.eql(u8, args[0], @tagName(command))) return command;
     return null;
@@ -78,7 +85,8 @@ test "parseCommand accepts exactly one known command" {
     try std.testing.expectEqual(Command.migrate, parseCommand(&.{"migrate"}));
     try std.testing.expectEqual(Command.worker, parseCommand(&.{"worker"}));
     try std.testing.expectEqual(Command{ .split = 12 }, parseCommand(&.{ "split", "12" }));
-    for ([_][]const [:0]const u8{ &.{"split"}, &.{ "split", "x" }, &.{ "serve", "12" } }) |args| try std.testing.expectEqual(null, parseCommand(args));
+    try std.testing.expectEqualStrings("ada", parseCommand(&.{ "admin", "ada" }).?.admin);
+    for ([_][]const [:0]const u8{ &.{"split"}, &.{ "split", "x" }, &.{ "serve", "12" }, &.{"admin"}, &.{ "admin", "no spaces" } }) |args| try std.testing.expectEqual(null, parseCommand(args));
     try std.testing.expectEqual(null, parseCommand(&.{}));
     try std.testing.expectEqual(null, parseCommand(&.{"Serve"}));
     try std.testing.expectEqual(null, parseCommand(&.{ "serve", "migrate" }));

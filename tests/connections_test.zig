@@ -141,6 +141,113 @@ test "a play that another scrobbler sends late is not stored twice, and a repeat
     try expectEqual(3, try t.count("select count(*) from scrobbles"));
 }
 
+/// One track of an answer. The seconds count from 1700000000.
+inline fn item(comptime title: []const u8, comptime seconds: u32, comptime ended: []const u8) []const u8 {
+    return "{\"played_at\":\"2023-11-14T" ++ ended ++ "Z\",\"track\":{\"name\":\"" ++ title ++ "\",\"duration_ms\":" ++ std.fmt.comptimePrint("{d}", .{seconds * 1000}) ++ ",\"artists\":[{\"name\":\"A\"}]}}";
+}
+
+fn startOf(t: *TestApp, title: []const u8) !i64 {
+    var row = (try t.pool.row("select extract(epoch from s.listened_at)::bigint - 1700000000 from scrobbles s join tracks x on x.id = s.track_id where x.title = $1", .{title})).?;
+    const at = try row.get(i64, 0);
+    try row.deinit();
+    return at;
+}
+
+test "a skipped track begins when the one before it ended, also when that one was read earlier" {
+    // 22:13:20 is 1700000000.
+    const first: Route = .{ .match = "recently-played", .times = 1, .body = "{\"items\":[" ++ item("Skipped", 300, "22:17:20") ++ "," ++ item("Whole", 200, "22:16:40") ++ "]}" };
+    const second: Route = .{ .match = "recently-played", .body = "{\"items\":[" ++ item("Later", 300, "22:18:20") ++ "]}" };
+    const fake = try Fake.start(allocator, &.{ tokens, first, second, account });
+    defer fake.deinit();
+    const t = try start(fake);
+    defer t.deinit();
+    const ada = try t.user("ada");
+    try connect(t, ada.token);
+    try expect(try read(t));
+    try expectEqual(0, try startOf(t, "Whole"));
+    try expectEqual(200, try startOf(t, "Skipped"));
+    _ = try t.pool.exec(due, .{});
+    try expect(try read(t));
+    try expectEqual(240, try startOf(t, "Later"));
+    // Nobody listened for longer than there was time.
+    try expectEqual(100_000, try t.count("select sum(played_ms)::bigint from scrobbles"));
+}
+
+test "a track that was started over is two plays" {
+    const over: Route = .{ .match = "recently-played", .body = "{\"items\":[" ++ item("Again", 200, "22:17:20") ++ "," ++ item("Again", 200, "22:14:00") ++ "," ++ item("Before", 200, "22:13:20") ++ "]}" };
+    const fake = try Fake.start(allocator, &.{ tokens, over, account });
+    defer fake.deinit();
+    const t = try start(fake);
+    defer t.deinit();
+    const ada = try t.user("ada");
+    try connect(t, ada.token);
+    try expect(try read(t));
+    try expectEqual(2, try t.count("select count(*) from scrobbles s join tracks x on x.id = s.track_id where x.title = 'Again'"));
+    _ = try t.pool.exec(due, .{});
+    try expect(try read(t));
+    try expectEqual(3, try t.count("select count(*) from scrobbles"));
+}
+
+test "a long track that was stopped early is stored once, whoever tells first" {
+    // 20 minutes long, and stopped 5 minutes after it began.
+    const long: Route = .{ .match = "recently-played", .body = "{\"items\":[" ++ item("Long", 1200, "22:18:20") ++ "]}" };
+    const fake = try Fake.start(allocator, &.{ tokens, long, account });
+    defer fake.deinit();
+    const t = try start(fake);
+    defer t.deinit();
+    const ada = try t.user("ada");
+    const bob = try t.user("bob");
+    const play = .{ .scrobbles = .{.{ .artist = "A", .title = "Long", .listened_at = 1_700_000_000, .duration_ms = 1_200_000, .played_ms = 300_000 }} };
+    try expectEqual(200, (try t.json(.POST, "/v1/scrobbles", ada.token, play)).status);
+    try connect(t, ada.token);
+    try expect(try read(t));
+    try expectEqual(1, try t.count("select count(*) from scrobbles"));
+
+    try connect(t, bob.token);
+    try expect(try read(t));
+    try expectEqual(200, (try t.json(.POST, "/v1/scrobbles", bob.token, play)).status);
+    try expectEqual(2, try t.count("select count(*) from scrobbles"));
+}
+
+test "another account is not shown before the user says so, and the same one stays" {
+    var first = account;
+    first.times = 2;
+    const fake = try Fake.start(allocator, &.{ tokens, first, .{ .match = "/v1/me", .body = "{\"id\":\"other\",\"display_name\":\"Other\"}" } });
+    defer fake.deinit();
+    const t = try start(fake);
+    defer t.deinit();
+    const ada = try t.user("ada");
+    try connect(t, ada.token);
+    try expectEqual(204, (try t.json(.PATCH, "/v1/me/connections/spotify", ada.token, .{ .shown = true })).status);
+    try connect(t, ada.token);
+    try expect((try listed(t, ada.token)).?.shown);
+    try connect(t, ada.token);
+    const other = (try listed(t, ada.token)).?;
+    try expectString("Other", other.account_name);
+    try expect(!other.shown);
+}
+
+test "the worker reads everyone who is due before it asks MusicBrainz" {
+    const fake = try Fake.start(allocator, &.{ tokens, plays, account });
+    defer fake.deinit();
+    const t = try TestApp.start(allocator, .{ .web_url = "https://fm.test", .connections_key = @splat(7), .mb_public_url = fake.url, .services = .initFill(.{ .auth_url = fake.url, .api_url = fake.url }) });
+    defer t.deinit();
+    for ([_][]const u8{ "ada", "bob", "eve" }) |name| try connect(t, (try t.user(name)).token);
+
+    const io = std.testing.io;
+    var worker = try io.concurrent(femme.worker.run, .{ &t.app, femme.worker.Options{ .idle = .fromMilliseconds(20) } });
+    var waited: usize = 0;
+    while (try fake.count("/ws/2/") == 0 and waited < 500) : (waited += 1) try io.sleep(.fromMilliseconds(20), .awake);
+    try std.testing.expectError(error.Canceled, worker.cancel(io));
+
+    var read_first: usize = 0;
+    for (fake.requests()) |seen| {
+        if (std.mem.find(u8, seen.target, "/ws/2/") != null) break;
+        if (std.mem.find(u8, seen.target, "recently-played") != null) read_first += 1;
+    } else return error.NothingAsked;
+    try expectEqual(3, read_first);
+}
+
 test "only the user who left for the service can finish, and once" {
     const fake = try Fake.start(allocator, &.{ tokens, account });
     defer fake.deinit();

@@ -22,6 +22,7 @@ const transfers = @import("api/transfers.zig");
 const art = @import("art.zig");
 const oauth = @import("api/oauth.zig");
 const connections_api = @import("api/connections.zig");
+const admin = @import("api/admin.zig");
 const live = @import("live.zig");
 const auth = @import("auth.zig");
 
@@ -283,6 +284,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     art.routes(router);
     oauth.routes(router);
     connections_api.routes(router);
+    admin.routes(router);
 }
 
 fn openapi(_: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {

@@ -50,9 +50,9 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
     defer context.app.pool.release(conn);
     const totals = try stats.totals(conn, req.arena, user.id, .{});
     const current = try live.current(conn, req.arena, &.{user.id});
-    const Look = struct { display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, about: ?[]const u8, accent_color: ?[]const u8 };
+    const Look = struct { display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, about: ?[]const u8, accent_color: ?[]const u8, country: ?[]const u8, widget_color: []const u8, widget_visualizer: []const u8, widget_background: []const u8, widget_cover: bool, widget_client: bool };
     const look = try db.one(Look, conn, req.arena, "select display_name, " ++ profiles.address(.avatar, "users.id") ++ ", " ++
-        profiles.address(.banner, "users.id") ++ ", about, case accent when 'banner' then " ++ profiles.banner_color ++ " else accent end from users where id = $1", .{user.id}) orelse return api.fail(res, .not_found, "no such user");
+        profiles.address(.banner, "users.id") ++ ", about, case accent when 'banner' then " ++ profiles.banner_color ++ " else accent end, country, " ++ profiles.widget_columns ++ " from users where id = $1", .{user.id}) orelse return api.fail(res, .not_found, "no such user");
     const Shown = struct { service: []const u8, name: []const u8, url: ?[]const u8 };
     const shown = try db.all(Shown, conn, req.arena, "select service, account_name, account_url from connections where user_id = $1 and shown order by id", .{user.id});
     const viewer = users.viewer(try context.identify(req, "Bearer"));
@@ -68,6 +68,8 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         .banner = look.banner,
         .about = look.about,
         .accent_color = look.accent_color,
+        .country = look.country,
+        .widget = .{ .color = look.widget_color, .visualizer = look.widget_visualizer, .background = look.widget_background, .cover = look.widget_cover, .client = look.widget_client },
         .connections = shown,
         .created_at = user.created_at,
         .plays = totals.plays,
@@ -76,7 +78,7 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         .followers = circle.followers,
         .following = circle.following,
         .you = if (viewer != null and viewer != user.id) You{ .follows = circle.follows, .followed_by = circle.followed_by } else null,
-        .now_playing = if (current.len > 0) current[0].now_playing else null,
+        .now_playing = if (current.len > 0) current[0].seenBy(viewer == user.id) else null,
     }, .{});
 }
 
@@ -96,7 +98,7 @@ fn stream(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
         .owner_token = if (users.isOwner(user, caller)) caller.?.token_id else null,
         .address = try context.clientIp(req),
     };
-    if (try context.app.live.join(context.app, res, viewer, if (current.len > 0) current[0].now_playing else null)) return;
+    if (try context.app.live.join(context.app, res, viewer, if (current.len > 0) current[0].seenBy(viewer.owner_token != null) else null)) return;
     res.header("Retry-After", "60");
     try api.fail(res, .rate_limited, "too many open streams, try again later");
 }

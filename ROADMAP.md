@@ -125,6 +125,7 @@ Done when: an app can poll without guessing its limit or fetching the same data 
 
 - [x] Display names, avatars, banners, a text about the user, and changing the username
 - [x] Shouts: short public messages on a profile
+- [x] A country, and how a profile shows what its user is playing
 
 Done when: a user can make a profile their own, and remove what others write on it.
 
