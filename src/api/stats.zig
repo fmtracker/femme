@@ -53,6 +53,8 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
     const Look = struct { display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, about: ?[]const u8, accent_color: ?[]const u8 };
     const look = try db.one(Look, conn, req.arena, "select display_name, " ++ profiles.address(.avatar, "users.id") ++ ", " ++
         profiles.address(.banner, "users.id") ++ ", about, case accent when 'banner' then " ++ profiles.banner_color ++ " else accent end from users where id = $1", .{user.id}) orelse return api.fail(res, .not_found, "no such user");
+    const Shown = struct { service: []const u8, name: []const u8, url: ?[]const u8 };
+    const shown = try db.all(Shown, conn, req.arena, "select service, account_name, account_url from connections where user_id = $1 and shown order by id", .{user.id});
     const viewer = users.viewer(try context.identify(req, "Bearer"));
     const Circle = struct { followers: i64, following: i64, follows: bool, followed_by: bool };
     const circle = (try db.one(Circle, conn, req.arena, "select (select count(*) from follows f join users u on u.id = f.follower_id and not u.is_private where f.followed_id = $1)," ++
@@ -66,6 +68,7 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         .banner = look.banner,
         .about = look.about,
         .accent_color = look.accent_color,
+        .connections = shown,
         .created_at = user.created_at,
         .plays = totals.plays,
         .listening_ms = totals.listening_ms,

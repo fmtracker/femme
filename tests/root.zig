@@ -20,6 +20,7 @@ test {
     _ = @import("profiles_test.zig");
     _ = @import("social_test.zig");
     _ = @import("bucket_test.zig");
+    _ = @import("connections_test.zig");
     _ = @import("history_test.zig");
     _ = @import("live_test.zig");
     _ = @import("redirects_test.zig");

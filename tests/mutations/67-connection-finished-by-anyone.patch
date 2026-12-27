@@ -1,0 +1,12 @@
+Expect-fail: only the user who left for the service can finish, and once
+--- a/src/connections.zig
++++ b/src/connections.zig
+@@ -184,7 +184,7 @@
+ /// The user is back from the service with a code. `state` proves that this same user left from here.
+ pub fn finish(app: *App, arena: Allocator, user_id: i64, service: Service, client: Client, state: []const u8, code: []const u8) !Outcome {
+     const secret = auth.parseSecret(state) orelse return .stale;
+-    if (try app.pool.exec("delete from connection_requests where state_hash = $1 and user_id = $2 and service = $3 and expires_at > now()", .{ &auth.tokenHash(secret), user_id, @tagName(service) }) != 1) return .stale;
++    if (try app.pool.exec("delete from connection_requests where state_hash = $1 and $2::bigint > 0 and service = $3 and expires_at > now()", .{ &auth.tokenHash(secret), user_id, @tagName(service) }) != 1) return .stale;
+ 
+     var refusal: upstream.Refusal = .{};
+     const tokens = askTokens(app, arena, service, client, &.{

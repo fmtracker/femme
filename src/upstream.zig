@@ -19,7 +19,12 @@ pub const Call = struct {
     authorization: ?[]const u8 = null,
     headers: []const std.http.Header = &.{},
     redirects: bool = true,
+    /// Filled in when the answer is an error.
+    refusal: ?*Refusal = null,
 };
+
+/// What an error answer said. `status` is 0 when there was no answer.
+pub const Refusal = struct { status: u16 = 0, retry_after: ?i32 = null, body: []const u8 = "" };
 
 /// Both slices live in the arena given to `request`.
 pub const Response = struct { content_type: []const u8, body: []const u8 };
@@ -91,6 +96,15 @@ fn fetch(http: *std.http.Client, arena: Allocator, call: Call, max_body: usize) 
     var redirects: [8 * 1024]u8 = undefined;
     var response = sent.receiveHead(&redirects) catch |err| return dropped(&sent, err);
     const status: u16 = @backingInt(response.head.status);
+    if (call.refusal) |refusal| if (status >= 300) {
+        refusal.* = .{ .status = status };
+        var headers = response.head.iterateHeaders();
+        while (headers.next()) |header| if (std.ascii.eqlIgnoreCase(header.name, "retry-after")) {
+            refusal.retry_after = std.fmt.parseInt(i32, header.value, 10) catch null;
+        };
+        // Only for the reason, so without it the status has to do.
+        refusal.body = response.reader(&.{}).allocRemaining(arena, .limited(16 * 1024)) catch "";
+    };
     if (status == 404) return error.NotFound;
     if (status == 429 or status == 503) return error.Busy;
     if (status >= 500) return error.Unavailable;

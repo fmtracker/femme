@@ -56,6 +56,20 @@ one address, so all its users share one limit. More keys from one address do not
 | `FEMME_S3_ACCESS_KEY_ID` | unset |
 | `FEMME_S3_SECRET_ACCESS_KEY` | unset |
 | `FEMME_KEY_RATE` | `600` reads per minute and address with an API key; `0` is no limit |
+| `FEMME_SPOTIFY_CLIENT_ID` | unset; see [Connected accounts](#connected-accounts) |
+| `FEMME_SPOTIFY_CLIENT_SECRET` | unset |
+
+## Connected accounts
+
+Users can connect their Spotify account. The worker then stores what they play there, and they can show
+the account on their profile. This needs an app in Spotify's developer dashboard, with
+`<FEMME_WEB_URL>/settings/connections/spotify` as its redirect URI. Give `serve` and `worker` its
+`FEMME_SPOTIFY_CLIENT_ID` and `FEMME_SPOTIFY_CLIENT_SECRET`, and `FEMME_WEB_URL`.
+
+Spotify lets a Personal app serve its owner and five people added by hand. Others need its Business tier.
+Everyone has to connect again after six months. All requests count together, so the worker asks every
+3 minutes for someone who is listening and every 15 minutes for others. When Spotify limits requests,
+the worker waits as long as it is told.
 
 ## Images in a bucket
 

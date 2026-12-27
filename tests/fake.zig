@@ -14,6 +14,7 @@ pub const Route = struct {
     /// How many requests this route answers before later routes take over.
     times: usize = std.math.maxInt(usize),
     delay_ms: u32 = 0,
+    retry_after: ?[]const u8 = null,
 };
 
 pub const Seen = struct { target: []const u8, user_agent: []const u8, at: std.Io.Timestamp };
@@ -34,6 +35,7 @@ pub const State = struct {
         if (route.delay_ms > 0) io.sleep(.fromMilliseconds(route.delay_ms), .awake) catch {};
         res.status = route.status;
         res.header("Content-Type", route.content_type);
+        if (route.retry_after) |seconds| res.header("Retry-After", seconds);
         res.body = route.body;
     }
 

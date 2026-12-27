@@ -24,6 +24,7 @@ pub const redirects = @import("redirects.zig");
 pub const search = @import("search.zig");
 pub const imports = @import("imports.zig");
 pub const live = @import("live.zig");
+pub const connections = @import("connections.zig");
 
 pub const Command = union(enum) { serve, migrate, worker, split: i64 };
 

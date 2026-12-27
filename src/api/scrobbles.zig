@@ -140,7 +140,7 @@ fn deleteMany(context: *RequestContext, req: *httpz.Request, res: *httpz.Respons
         given.insert(name);
         setFilter(&filter, req.arena, name, parameter.value) catch |err| switch (err) {
             error.OutOfMemory => return err,
-            else => return api.fail(res, .invalid_request, "ids is a list of up to 1000 numbers; artist, album, track, from and to are numbers; source is native, listenbrainz, lastfm or import"),
+            else => return api.fail(res, .invalid_request, "ids is a list of up to 1000 numbers; artist, album, track, from and to are numbers; source is native, listenbrainz, lastfm, import or connection"),
         };
     }
     if (given.count() == 0) return api.fail(res, .invalid_request, bad_filter);

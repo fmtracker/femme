@@ -24,7 +24,7 @@ pub const Submission = struct {
 };
 /// `default` applies our length rule; `client` means the player already decided it counts.
 pub const Rule = enum { default, client };
-pub const Source = enum { native, listenbrainz, lastfm, import };
+pub const Source = enum { native, listenbrainz, lastfm, import, connection };
 pub const Outcome = enum { accepted, duplicate, too_short, bad_artist, bad_track, too_old, too_new };
 
 /// 2002-10-01, before any scrobbling service existed.

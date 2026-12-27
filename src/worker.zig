@@ -1,8 +1,9 @@
-//! `femme worker`: the only process that talks to MusicBrainz. It also stores imports and
-//! looks after the bucket.
+//! `femme worker`: the only process that talks to MusicBrainz. It also stores imports, reads
+//! the plays of connected accounts and looks after the bucket.
 const std = @import("std");
 const App = @import("app.zig").App;
 const Enricher = @import("enrich.zig").Enricher;
+const connections = @import("connections.zig");
 const imports = @import("imports.zig");
 const objects = @import("objects.zig");
 const taste = @import("taste.zig");
@@ -62,6 +63,12 @@ pub fn run(app: *App, options: Options) !void {
         } else |err| {
             if (err == error.Canceled) return error.Canceled;
             log.warn("import failed: {t}", .{err});
+        }
+        if (connections.readNext(app, arena.allocator())) |read| {
+            worked = worked or read;
+        } else |err| {
+            if (err == error.Canceled) return error.Canceled;
+            log.warn("connections: {t}", .{err});
         }
         if (tidier.tick(app, arena.allocator())) |tidied| {
             worked = worked or tidied;
