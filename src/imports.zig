@@ -390,9 +390,9 @@ fn minuteSeconds(text: []const u8) ?i64 {
     return dateSeconds(year, @intCast(month), day, @as(i64, hour) * 3600 + @as(i64, minute) * 60); // a month is at most 12
 }
 
-/// Unix seconds of `2024-10-03T06:12:48Z`.
-fn utcSeconds(text: []const u8) ?i64 {
-    if (text.len != 20 or text[4] != '-' or text[7] != '-' or text[10] != 'T' or text[13] != ':' or text[16] != ':' or text[19] != 'Z') return null;
+/// Unix seconds of `2024-10-03T06:12:48Z`, which may have a fraction.
+pub fn utcSeconds(text: []const u8) ?i64 {
+    if (text.len < 20 or text[4] != '-' or text[7] != '-' or text[10] != 'T' or text[13] != ':' or text[16] != ':' or text[text.len - 1] != 'Z' or (text.len > 20 and text[19] != '.')) return null;
     const number = struct {
         fn number(digits: []const u8) ?i64 {
             return std.fmt.parseInt(u16, digits, 10) catch null;

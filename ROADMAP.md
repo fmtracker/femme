@@ -135,6 +135,13 @@ Done when: a user can make a profile their own, and remove what others write on 
 
 Done when: two people can build a playlist together, and a private user shows up in nobody's lists.
 
+## 16. Connected accounts
+
+- [x] Plays read from a connected Spotify account
+- [x] Connected accounts on the profile, for those who want that
+
+Done when: someone who connects an account scrobbles without installing anything.
+
 ## Not scheduled
 
 - Mobile apps (separate projects)

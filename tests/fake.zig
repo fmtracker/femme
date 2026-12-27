@@ -14,9 +14,10 @@ pub const Route = struct {
     /// How many requests this route answers before later routes take over.
     times: usize = std.math.maxInt(usize),
     delay_ms: u32 = 0,
+    retry_after: ?[]const u8 = null,
 };
 
-pub const Seen = struct { target: []const u8, user_agent: []const u8, at: std.Io.Timestamp };
+pub const Seen = struct { target: []const u8, user_agent: []const u8, body: []const u8, at: std.Io.Timestamp };
 
 /// The request handler. Separate from `Fake`, whose server type depends on it.
 pub const State = struct {
@@ -34,6 +35,7 @@ pub const State = struct {
         if (route.delay_ms > 0) io.sleep(.fromMilliseconds(route.delay_ms), .awake) catch {};
         res.status = route.status;
         res.header("Content-Type", route.content_type);
+        if (route.retry_after) |seconds| res.header("Retry-After", seconds);
         res.body = route.body;
     }
 
@@ -44,6 +46,7 @@ pub const State = struct {
         try state.requests.append(arena, .{
             .target = try arena.dupe(u8, req.url.raw),
             .user_agent = try arena.dupe(u8, req.header("user-agent") orelse ""),
+            .body = try arena.dupe(u8, req.body() orelse ""),
             .at = .now(io, .awake),
         });
         for (state.routes.items) |*route| {

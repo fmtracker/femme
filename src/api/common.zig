@@ -12,6 +12,7 @@ pub const Code = enum {
     conflict,
     too_large,
     rate_limited,
+    unavailable,
     internal,
 
     fn status(code: Code) u16 {
@@ -23,6 +24,7 @@ pub const Code = enum {
             .username_taken, .conflict => 409,
             .too_large => 413,
             .rate_limited => 429,
+            .unavailable => 503,
             .internal => 500,
         };
     }

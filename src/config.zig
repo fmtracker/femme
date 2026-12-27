@@ -1,4 +1,5 @@
 const std = @import("std");
+const connections = @import("connections.zig");
 const s3 = @import("s3.zig");
 const Environ = std.process.Environ;
 
@@ -21,6 +22,9 @@ pub const Config = struct {
     key_rate: u32 = 600,
     /// Where images users sent are kept; without one they stay in the database.
     s3: ?s3.Bucket = null,
+    /// Encrypts the tokens of connected accounts; without one nobody can connect any.
+    connections_key: ?connections.Key = null,
+    services: std.EnumArray(connections.Service, connections.Addresses) = connections.addresses,
 
     pub const Error = error{ MissingFemmeDatabaseUrl, InvalidValue };
 
@@ -47,6 +51,14 @@ pub const Config = struct {
         if (get(map, "FEMME_LIEBE_URL")) |v| config.liebe_url = v;
         if (get(map, "FEMME_CAA_URL")) |v| config.caa_url = v;
         config.s3 = try bucketFrom(map);
+        if (get(map, "FEMME_CONNECTIONS_KEY")) |v| {
+            var key: connections.Key = undefined;
+            if (v.len != 2 * key.len) return error.InvalidValue;
+            _ = std.fmt.hexToBytes(&key, v) catch return error.InvalidValue;
+            config.connections_key = key;
+        }
+        if (get(map, "FEMME_SPOTIFY_AUTH_URL")) |v| config.services.getPtr(.spotify).auth_url = v;
+        if (get(map, "FEMME_SPOTIFY_API_URL")) |v| config.services.getPtr(.spotify).api_url = v;
         return config;
     }
 

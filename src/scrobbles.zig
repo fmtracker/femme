@@ -24,7 +24,7 @@ pub const Submission = struct {
 };
 /// `default` applies our length rule; `client` means the player already decided it counts.
 pub const Rule = enum { default, client };
-pub const Source = enum { native, listenbrainz, lastfm, import };
+pub const Source = enum { native, listenbrainz, lastfm, import, connection };
 pub const Outcome = enum { accepted, duplicate, too_short, bad_artist, bad_track, too_old, too_new };
 
 /// 2002-10-01, before any scrobbling service existed.
@@ -133,8 +133,11 @@ fn submitOnce(app: *App, conn: *pg.Conn, arena: Allocator, user_id: i64, source:
         const inserted = try conn.exec(
             \\insert into scrobbles (user_id, track_id, album_id, listened_at, duration_ms, played_ms, client, source)
             \\select $1, $2, $3, to_timestamp($4::bigint), $5, $6, $7, $8
-            \\where $9::int = 0 or not exists(select 1 from scrobbles where user_id = $1 and track_id = $2
-            \\  and listened_at between to_timestamp($4::bigint - $9::int) and to_timestamp($4::bigint + $9::int))
+            \\where ($9::int = 0 or not exists(select 1 from scrobbles where user_id = $1 and track_id = $2
+            \\  and listened_at between to_timestamp($4::bigint - $9::int) and to_timestamp($4::bigint + $9::int)))
+            // A player that was offline sends its plays after a connected account did.
+            \\and ($8 = 'connection' or not exists(select 1 from scrobbles where user_id = $1 and track_id = $2 and source = 'connection'
+            \\  and abs(extract(epoch from listened_at) - $4::bigint) * 2000 <= duration_ms))
             \\on conflict (user_id, track_id, listened_at) do nothing
         , .{ user_id, entry.ids.track_id, entry.ids.album_id, entry.item.listened_at, entry.item.duration_ms, entry.item.played_ms, entry.item.client, @tagName(source), entry.item.slack_s });
         outcomes[entry.index] = if (inserted == 1) .accepted else .duplicate;

@@ -27,6 +27,7 @@ pub const migrations = [_]Migration{
     .{ .version = 17, .name = "buckets", .sql = @embedFile("migrations/0017_buckets.sql") },
     .{ .version = 18, .name = "social", .sql = @embedFile("migrations/0018_social.sql") },
     .{ .version = 19, .name = "accent", .sql = @embedFile("migrations/0019_accent.sql") },
+    .{ .version = 20, .name = "connections", .sql = @embedFile("migrations/0020_connections.sql") },
 };
 
 pub fn migrate(conns: *pg.Pool, list: []const Migration) !void {

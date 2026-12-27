@@ -56,6 +56,23 @@ one address, so all its users share one limit. More keys from one address do not
 | `FEMME_S3_ACCESS_KEY_ID` | unset |
 | `FEMME_S3_SECRET_ACCESS_KEY` | unset |
 | `FEMME_KEY_RATE` | `600` reads per minute and address with an API key; `0` is no limit |
+| `FEMME_CONNECTIONS_KEY` | unset; see [Connected accounts](#connected-accounts) |
+
+## Connected accounts
+
+Users can connect their Spotify account. The worker then stores what they play there, and they can show
+the account on their profile.
+
+Spotify lets a Personal app serve its owner and five others, so each user makes their own app and enters
+its client id. Its redirect URI is `<FEMME_WEB_URL>/settings/connections/spotify`. The owner of an app
+needs Spotify Premium. No client secret is involved. Everyone has to connect again after six months.
+
+`serve` needs `FEMME_WEB_URL`. `serve` and `worker` need the same `FEMME_CONNECTIONS_KEY`, 64 hex digits
+such as `openssl rand -hex 32` makes. It encrypts the tokens in the database, so keep it out of the
+backups. When it is lost, everyone has to connect again.
+
+The worker asks every 3 minutes for someone who is listening and every 15 minutes for others. When Spotify
+limits an app, the worker leaves that app alone for as long as it is told.
 
 ## Images in a bucket
 

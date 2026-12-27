@@ -540,7 +540,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: ["native", "listenbrainz", "lastfm", "import"]
+            enum: ["native", "listenbrainz", "lastfm", "import", "connection"]
           description: "How the play arrived; import undoes every import"
       responses:
         "200":
@@ -1439,6 +1439,200 @@ paths:
         - bearer: []
       parameters:
         - "$ref": "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/me/connections":
+    get:
+      operationId: listConnections
+      summary: "Services that can be connected, and your accounts there"
+      description: "Needs a session token."
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["services"]
+                properties:
+                  services:
+                    type: array
+                    items:
+                      type: object
+                      required: ["service", "available", "redirect_uri", "can_scrobble", "connection"]
+                      properties:
+                        service:
+                          type: string
+                          enum: ["spotify"]
+                        available:
+                          type: boolean
+                          description: "Whether it can be connected now"
+                        redirect_uri:
+                          type: ["string", "null"]
+                          description: "What the user enters as the redirect URI of their app at the service. Null when it cannot be connected"
+                        can_scrobble:
+                          type: boolean
+                          description: "Whether plays can be read from it"
+                        connection:
+                          oneOf:
+                            - "$ref": "#/components/schemas/Connection"
+                            - type: "null"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/me/connections/{service}/authorize":
+    post:
+      operationId: startConnection
+      summary: "Start connecting an account"
+      description: "Needs a session token. Send the browser to the address in the answer. The service sends it back to the website with a code and a state."
+      security:
+        - bearer: []
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["spotify"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["client_id"]
+              properties:
+                client_id:
+                  type: string
+                  description: "The public id of the user's own app at the service. Never its secret"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["redirect_to"]
+                properties:
+                  redirect_to:
+                    type: string
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "503":
+          description: "The service takes no requests of this app for now"
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/v1/me/connections/{service}":
+    post:
+      operationId: finishConnection
+      summary: "Finish connecting an account"
+      description: "Needs a session token of the user who started it, within 10 minutes. 403 also when the service does not let the account connect."
+      security:
+        - bearer: []
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["spotify"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["code", "state"]
+              properties:
+                code:
+                  type: string
+                state:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "503":
+          description: "The service did not answer as expected"
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+    patch:
+      operationId: changeConnection
+      summary: "Show a connection on your profile, or stop storing its plays"
+      description: "Needs a session token."
+      security:
+        - bearer: []
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["spotify"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                shown:
+                  type: boolean
+                scrobbles:
+                  type: boolean
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: deleteConnection
+      summary: "Disconnect an account"
+      description: "Needs a session token. Its plays stay; delete them with source=connection."
+      security:
+        - bearer: []
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["spotify"]
       responses:
         "204":
           description: Done
@@ -3318,7 +3512,7 @@ components:
           type: ["string", "null"]
         source:
           type: string
-          enum: ["native", "listenbrainz", "lastfm", "import"]
+          enum: ["native", "listenbrainz", "lastfm", "import", "connection"]
         cover:
           type: ["string", "null"]
           description: "Path of the image this user supplied for the track"
@@ -3362,9 +3556,35 @@ components:
           type: integer
         unknown_duration_plays:
           type: integer
+    Connection:
+      type: object
+      required: ["service", "account_name", "account_url", "client_id", "shown", "scrobbles", "expired", "checked_at", "created_at"]
+      properties:
+        service:
+          type: string
+        account_name:
+          type: string
+        account_url:
+          type: ["string", "null"]
+        client_id:
+          type: string
+          description: "The app it was connected with"
+        shown:
+          type: boolean
+          description: "Whether the profile shows it"
+        scrobbles:
+          type: boolean
+          description: "Whether its plays are stored"
+        expired:
+          type: boolean
+          description: "Whether it has to be connected again"
+        checked_at:
+          type: ["integer", "null"]
+        created_at:
+          type: integer
     Profile:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing"]
+      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing"]
       properties:
         username:
           type: string
@@ -3382,6 +3602,19 @@ components:
         accent_color:
           type: ["string", "null"]
           description: "The color of the profile, such as #ffb454. Null for the site's own"
+        connections:
+          type: array
+          description: "Accounts at other services that the user chose to show"
+          items:
+            type: object
+            required: ["service", "name", "url"]
+            properties:
+              service:
+                type: string
+              name:
+                type: string
+              url:
+                type: ["string", "null"]
         created_at:
           type: integer
         plays:
