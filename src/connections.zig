@@ -104,7 +104,13 @@ fn parseAccount(service: Service, arena: Allocator, body: []const u8) !Account {
 /// The plays of one answer, and when the last of them ended in Unix seconds.
 const Plays = struct { items: []const scrobbles.Submission, ended: ?i64 };
 
-fn parsePlays(service: Service, arena: Allocator, body: []const u8) !Plays {
+/// No service counts a play shorter than this, so nothing that begins closer to its end is the same play.
+const least_seconds = 30;
+/// How far the clocks of a service and of another scrobbler may be apart.
+const clock_seconds = 10;
+
+/// `before` is when the last play that was read ended.
+fn parsePlays(service: Service, arena: Allocator, body: []const u8, before: ?i64) !Plays {
     switch (service) {
         .spotify => {
             const Named = struct { name: []const u8 };
@@ -118,23 +124,38 @@ fn parsePlays(service: Service, arena: Allocator, body: []const u8) !Plays {
             const page = try parse(Page, arena, body);
             var items: std.ArrayList(scrobbles.Submission) = .empty;
             var last: ?i64 = null;
-            for (page.items) |item| {
-                const ended = imports.utcSeconds(item.played_at) orelse return error.BadResponse;
-                last = @max(last orelse ended, ended);
+            const ends = try arena.alloc(i64, page.items.len);
+            for (page.items, ends) |item, *ended| {
+                ended.* = imports.utcSeconds(item.played_at) orelse return error.BadResponse;
+                last = @max(last orelse ended.*, ended.*);
+            }
+            for (page.items, ends) |item, ended| {
                 const track = item.track orelse continue;
                 if (track.artists.len == 0) continue;
                 const seconds: i32 = @intCast(@divFloor(scrobbles.validDuration(track.duration_ms) orelse 0, 1000));
+                var previous: ?i64 = if (before) |end| if (end < ended) end else null else null;
+                for (ends) |end| if (end < ended) {
+                    previous = @max(previous orelse end, end);
+                };
+                // Only the end is known. A track that was skipped began later than its length says, but
+                // not before the one before it ended.
+                const began = @max(ended - seconds, previous orelse ended - seconds);
+                const lasted: i32 = @intCast(ended - began); // at most `seconds`
+                const room: i32 = if (previous) |end| @intCast(@min(began - end, seconds) + clock_seconds) else seconds;
                 try items.append(arena, .{
                     .artist = track.artists[0].name,
                     .title = track.name,
                     .album = if (track.album) |album| album.name else null,
                     .album_artist = if (track.album) |album| if (album.artists.len > 0) album.artists[0].name else null else null,
-                    .listened_at = ended - seconds,
+                    .listened_at = began,
                     .duration_ms = scrobbles.validDuration(track.duration_ms),
+                    .played_ms = if (lasted < seconds) lasted * 1000 else null,
                     .client = "Spotify",
                     .rule = .client,
-                    // Another scrobbler may have told us about it. Less than the track, which may be on repeat.
-                    .slack_s = @divFloor(seconds, 2),
+                    // Another scrobbler may have told us about it. Less than the track, which may be on
+                    // repeat, and more after than before, as it may have been skipped.
+                    .slack_s = @min(@divFloor(seconds, 2), room),
+                    .slack_after_s = lasted - @min(least_seconds, @divFloor(lasted, 2)),
                 });
             }
             return .{ .items = items.items, .ended = last };
@@ -275,6 +296,7 @@ pub fn finish(app: *App, arena: Allocator, user_id: i64, service: Service, state
         \\insert into connections (user_id, service, account_id, account_name, account_url, client_id, scrobbles, tokens, access_expires_at, read_through)
         \\values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9::int), $10)
         \\on conflict (user_id, service) do update set account_id = excluded.account_id, account_name = excluded.account_name, account_url = excluded.account_url,
+        \\  shown = connections.shown and connections.account_id = excluded.account_id,
         \\  client_id = excluded.client_id, tokens = excluded.tokens, access_expires_at = excluded.access_expires_at, expired = false,
         \\  next_check_at = now(), read_through = case when connections.account_id = excluded.account_id then connections.read_through else excluded.read_through end
     , .{
@@ -309,7 +331,7 @@ const busy_seconds = 3 * 60;
 const quiet_seconds = 15 * 60;
 const busy_for_ms = 30 * std.time.ms_per_min;
 
-const Due = struct { id: i64, user_id: i64, client_id: []const u8, tokens: []const u8, fresh: bool, read_through: i64 };
+const Due = struct { id: i64, user_id: i64, client_id: []const u8, tokens: []const u8, fresh: bool, read_through: i64, last_ended: ?i64 };
 
 /// Reads the plays of the user who has waited longest. False when nobody is due.
 pub fn readNext(app: *App, arena: Allocator) !bool {
@@ -327,7 +349,7 @@ pub fn readNext(app: *App, arena: Allocator) !bool {
                 \\  where service = $1 and scrobbles and not expired and next_check_at <= now()
                 \\    and not exists (select 1 from service_pauses p where p.service = c.service and p.client_id = c.client_id and p.ends_at > now())
                 \\  order by next_check_at limit 1 for update skip locked)
-                \\returning id, user_id, client_id, tokens, coalesce(access_expires_at > now() + interval '1 minute', true), read_through
+                \\returning id, user_id, client_id, tokens, coalesce(access_expires_at > now() + interval '1 minute', true), read_through, last_ended
             , .{@tagName(service)}) orelse continue;
         };
         worked = true;
@@ -358,12 +380,12 @@ fn read(app: *App, arena: Allocator, service: Service, due: Due, refusal: *upstr
             return second;
         };
     };
-    const plays = try parsePlays(service, arena, body);
+    const plays = try parsePlays(service, arena, body, due.last_ended);
     if (plays.items.len > 0) _ = try scrobbles.submit(app, arena, due.user_id, .connection, plays.items);
     // No two plays end within a second.
     const through = @max(due.read_through, if (plays.ended) |ended| (ended + 1) * 1000 else 0);
     const busy = std.Io.Clock.real.now(app.io).toMilliseconds() - through < busy_for_ms;
-    _ = try app.pool.exec("update connections set read_through = greatest(read_through, $2), checked_at = now(), next_check_at = now() + make_interval(secs => $3::int) where id = $1", .{ due.id, through, @as(i32, if (busy) busy_seconds else quiet_seconds) });
+    _ = try app.pool.exec("update connections set read_through = greatest(read_through, $2), last_ended = greatest(last_ended, $4), checked_at = now(), next_check_at = now() + make_interval(secs => $3::int) where id = $1", .{ due.id, through, @as(i32, if (busy) busy_seconds else quiet_seconds), plays.ended });
 }
 
 /// Tokens, and what the row has when it still holds them.

@@ -1,0 +1,12 @@
+Expect-fail: another account is not shown before the user says so, and the same one stays
+--- a/src/connections.zig
++++ b/src/connections.zig
+@@ -296,7 +296,7 @@ pub fn finish(app: *App, arena: Allocator, user_id: i64, service: Service, state
+         \\insert into connections (user_id, service, account_id, account_name, account_url, client_id, scrobbles, tokens, access_expires_at, read_through)
+         \\values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9::int), $10)
+         \\on conflict (user_id, service) do update set account_id = excluded.account_id, account_name = excluded.account_name, account_url = excluded.account_url,
+-        \\  shown = connections.shown and connections.account_id = excluded.account_id,
++        \\  shown = connections.shown,
+         \\  client_id = excluded.client_id, tokens = excluded.tokens, access_expires_at = excluded.access_expires_at, expired = false,
+         \\  next_check_at = now(), read_through = case when connections.account_id = excluded.account_id then connections.read_through else excluded.read_through end
+     , .{
