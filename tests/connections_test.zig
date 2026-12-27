@@ -118,6 +118,29 @@ test "a play that another scrobbler sent is not stored twice" {
     try expectEqual(1, try t.count("select count(*) from scrobbles"));
 }
 
+test "a play that another scrobbler sends late is not stored twice, and a repeat is" {
+    const fake = try Fake.start(allocator, &.{ tokens, plays, account });
+    defer fake.deinit();
+    const t = try start(fake);
+    defer t.deinit();
+    const ada = try t.user("ada");
+    const bob = try t.user("bob");
+    try connect(t, ada.token);
+    try expect(try read(t));
+    const Sent = struct { accepted: i64, duplicates: i64 };
+    const sent = struct {
+        fn at(app: *TestApp, token: []const u8, listened_at: i64) !Sent {
+            return app.parse(Sent, try app.json(.POST, "/v1/scrobbles", token, .{ .scrobbles = .{.{ .artist = "Portishead", .title = "Roads", .listened_at = listened_at }} }));
+        }
+    };
+    // The track is 200 seconds long, and Spotify's play began at 1700000000.
+    try expectEqual(Sent{ .accepted = 0, .duplicates = 1 }, try sent.at(t, ada.token, 1_700_000_020));
+    try expectEqual(Sent{ .accepted = 0, .duplicates = 1 }, try sent.at(t, ada.token, 1_699_999_900));
+    try expectEqual(Sent{ .accepted = 1, .duplicates = 0 }, try sent.at(t, ada.token, 1_700_000_200));
+    try expectEqual(Sent{ .accepted = 1, .duplicates = 0 }, try sent.at(t, bob.token, 1_700_000_020));
+    try expectEqual(3, try t.count("select count(*) from scrobbles"));
+}
+
 test "only the user who left for the service can finish, and once" {
     const fake = try Fake.start(allocator, &.{ tokens, account });
     defer fake.deinit();
