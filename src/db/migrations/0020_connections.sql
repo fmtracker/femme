@@ -25,6 +25,12 @@ create table connections (
 );
 create index connections_due on connections (service, next_check_at) where scrobbles and not expired;
 
+-- Services that limited our requests, and until when they get none.
+create table service_pauses (
+  service text primary key,
+  ends_at timestamptz not null
+);
+
 -- Users who were sent to a service and are not back yet.
 create table connection_requests (
   state_hash bytea primary key,

@@ -58,6 +58,7 @@ fn authorize(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
     const caller = try context.require(req, res, .session) orelse return;
     const service = try serviceOf(req, res) orelse return;
     const client = connections.clientOf(context.app, service) orelse return api.fail(res, .not_found, "this service cannot be connected here");
+    if (try connections.paused(context.app, service)) return api.fail(res, .unavailable, "the service takes no requests from here for now, try again later");
     const attempts = attempts: {
         const conn = try context.app.pool.acquire();
         defer context.app.pool.release(conn);

@@ -164,16 +164,40 @@ test "an old access token is renewed, and a lost grant asks the user to connect 
     try expectEqual(through, try t.count("select read_through from connections"));
 }
 
-test "a limit stops the requests of everyone for as long as the service asks" {
-    const fake = try Fake.start(allocator, &.{ tokens, .{ .match = "recently-played", .status = 429, .retry_after = "43200" }, account });
+test "a limit stops all requests for as long as the service asks, also for who connects meanwhile" {
+    const fake = try Fake.start(allocator, &.{ tokens, .{ .match = "recently-played", .status = 429, .retry_after = "43200", .times = 1 }, plays, account });
     defer fake.deinit();
     const t = try start(fake);
     defer t.deinit();
-    for ([_][]const u8{ "ada", "bob" }) |name| try connect(t, (try t.user(name)).token);
+    const ada = try t.user("ada");
+    const bob = try t.user("bob");
+    const eve = try t.user("eve");
+    for ([_][]const u8{ ada.token, bob.token }) |token| try connect(t, token);
+    const away = try begin(t, eve.token);
     try expect(try read(t));
+    try expectEqual(1, try t.count("select count(*) from service_pauses where ends_at > now() + interval '11 hours'"));
+
+    const before = fake.requests().len;
+    try expectEqual(503, try finish(t, eve.token, away));
+    try expectEqual(503, (try t.json(.POST, "/v1/me/connections/spotify/authorize", ada.token, null)).status);
+    _ = try t.pool.exec(due, .{});
     try expect(!try read(t));
-    try expectEqual(1, try fake.count("recently-played"));
-    try expectEqual(2, try t.count("select count(*) from connections where next_check_at > now() + interval '11 hours' and not expired"));
+    try expectEqual(before, fake.requests().len);
+    try expect(!(try listed(t, ada.token)).?.expired);
+
+    _ = try t.pool.exec("update service_pauses set ends_at = now()", .{});
+    try expect(try read(t));
+    try expectEqual(1, try t.count("select count(*) from scrobbles"));
+}
+
+test "a limit met while connecting counts too" {
+    const fake = try Fake.start(allocator, &.{ tokens, .{ .match = "/v1/me", .status = 429, .retry_after = "43200" } });
+    defer fake.deinit();
+    const t = try start(fake);
+    defer t.deinit();
+    const ada = try t.user("ada");
+    try expectEqual(503, try finish(t, ada.token, try begin(t, ada.token)));
+    try expectEqual(1, try t.count("select count(*) from service_pauses where ends_at > now() + interval '11 hours'"));
 }
 
 test "without an app at the service there is nothing to connect" {

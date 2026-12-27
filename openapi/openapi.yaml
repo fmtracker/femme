@@ -1520,6 +1520,12 @@ paths:
           "$ref": "#/components/responses/NotFound"
         "429":
           "$ref": "#/components/responses/RateLimited"
+        "503":
+          description: "The service takes no requests from here for now"
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
   "/v1/me/connections/{service}":
     post:
       operationId: finishConnection

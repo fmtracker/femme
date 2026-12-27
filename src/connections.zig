@@ -153,6 +153,19 @@ fn returnUrl(app: *const App, arena: Allocator, service: Service) ![]const u8 {
     return std.fmt.allocPrint(arena, "{s}/settings/connections/{t}", .{ app.config.web_url.?, service });
 }
 
+/// Whether the service asked for no more requests for now. In the database, so that a restart, the server
+/// and the worker all know.
+pub fn paused(app: *App, service: Service) !bool {
+    return try app.pool.exec("select 1 from service_pauses where service = $1 and ends_at > now()", .{@tagName(service)}) == 1;
+}
+
+fn pause(app: *App, service: Service, refusal: upstream.Refusal) !void {
+    const seconds = @max(refusal.retry_after orelse 0, 60);
+    _ = try app.pool.exec("insert into service_pauses (service, ends_at) values ($1, now() + make_interval(secs => $2::int))" ++
+        " on conflict (service) do update set ends_at = greatest(service_pauses.ends_at, excluded.ends_at)", .{ @tagName(service), seconds });
+    log.warn("{t} limits requests, leaving it alone for {d} s", .{ service, seconds });
+}
+
 const request_seconds = 10 * 60;
 
 /// Where to send the user's browser.
@@ -186,21 +199,24 @@ pub fn finish(app: *App, arena: Allocator, user_id: i64, service: Service, clien
     const secret = auth.parseSecret(state) orelse return .stale;
     if (try app.pool.exec("delete from connection_requests where state_hash = $1 and user_id = $2 and service = $3 and expires_at > now()", .{ &auth.tokenHash(secret), user_id, @tagName(service) }) != 1) return .stale;
 
+    // It may have begun while the user was away.
+    if (try paused(app, service)) return .unavailable;
+
     var refusal: upstream.Refusal = .{};
     const tokens = askTokens(app, arena, service, client, &.{
         .{ "grant_type", "authorization_code" },
         .{ "code", code },
         .{ "redirect_uri", try returnUrl(app, arena, service) },
-    }, &refusal) catch |err| return failed(service, "code", err, refusal);
+    }, &refusal) catch |err| return failed(app, service, "code", err, refusal);
     const body = ask(app, arena, client, about(service).account_path, tokens.access_token, &refusal) catch |err| {
         // Spotify answers this to people its app may not serve.
         if (refusal.status == 403) {
             log.warn("{t} does not let someone connect: {s}", .{ service, refusal.body[0..@min(refusal.body.len, 200)] });
             return .not_allowed;
         }
-        return failed(service, "account", err, refusal);
+        return failed(app, service, "account", err, refusal);
     };
-    const account = parseAccount(service, arena, body) catch |err| return failed(service, "account", err, refusal);
+    const account = parseAccount(service, arena, body) catch |err| return failed(app, service, "account", err, refusal);
     const reads = about(service).plays_path != null;
     // The same account again goes on where it stopped; another one starts now.
     _ = try app.pool.exec(
@@ -219,9 +235,10 @@ pub fn finish(app: *App, arena: Allocator, user_id: i64, service: Service, clien
     return .connected;
 }
 
-fn failed(service: Service, what: []const u8, err: anyerror, refusal: upstream.Refusal) !Outcome {
+fn failed(app: *App, service: Service, what: []const u8, err: anyerror, refusal: upstream.Refusal) !Outcome {
     switch (err) {
         error.OutOfMemory, error.Canceled => return err,
+        error.Busy => try pause(app, service, refusal),
         else => {},
     }
     log.warn("{t} {s}: {t} {d}", .{ service, what, err, refusal.status });
@@ -244,6 +261,7 @@ pub fn readNext(app: *App, arena: Allocator) !bool {
     for (std.enums.values(Service)) |service| {
         if (about(service).plays_path == null) continue;
         const client = clientOf(app, service) orelse continue;
+        if (try paused(app, service)) continue;
         const due = due: {
             const conn = try app.pool.acquire();
             defer app.pool.release(conn);
@@ -258,12 +276,7 @@ pub fn readNext(app: *App, arena: Allocator) !bool {
         var refusal: upstream.Refusal = .{};
         read(app, arena, service, client, due, &refusal) catch |err| switch (err) {
             error.OutOfMemory, error.Canceled => return err,
-            error.Busy => {
-                // Kept in the database, so a restart does not ask again.
-                const seconds = @max(refusal.retry_after orelse 0, 60);
-                _ = try app.pool.exec("update connections set next_check_at = greatest(next_check_at, now() + make_interval(secs => $2::int)) where service = $1", .{ @tagName(service), seconds });
-                log.warn("{t} limits requests, leaving it alone for {d} s", .{ service, seconds });
-            },
+            error.Busy => try pause(app, service, refusal),
             else => log.warn("{t} plays of connection {d}: {t} {d}", .{ service, due.id, err, refusal.status }),
         };
     }
