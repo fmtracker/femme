@@ -22,8 +22,9 @@ pub const Config = struct {
     key_rate: u32 = 600,
     /// Where images users sent are kept; without one they stay in the database.
     s3: ?s3.Bucket = null,
-    /// Services that users can connect.
-    clients: std.EnumArray(connections.Service, ?connections.Client) = .initFill(null),
+    /// Encrypts the tokens of connected accounts; without one nobody can connect any.
+    connections_key: ?connections.Key = null,
+    services: std.EnumArray(connections.Service, connections.Addresses) = connections.addresses,
 
     pub const Error = error{ MissingFemmeDatabaseUrl, InvalidValue };
 
@@ -50,7 +51,14 @@ pub const Config = struct {
         if (get(map, "FEMME_LIEBE_URL")) |v| config.liebe_url = v;
         if (get(map, "FEMME_CAA_URL")) |v| config.caa_url = v;
         config.s3 = try bucketFrom(map);
-        inline for (comptime std.enums.values(connections.Service)) |service| config.clients.set(service, try clientFrom(map, service));
+        if (get(map, "FEMME_CONNECTIONS_KEY")) |v| {
+            var key: connections.Key = undefined;
+            if (v.len != 2 * key.len) return error.InvalidValue;
+            _ = std.fmt.hexToBytes(&key, v) catch return error.InvalidValue;
+            config.connections_key = key;
+        }
+        if (get(map, "FEMME_SPOTIFY_AUTH_URL")) |v| config.services.getPtr(.spotify).auth_url = v;
+        if (get(map, "FEMME_SPOTIFY_API_URL")) |v| config.services.getPtr(.spotify).api_url = v;
         return config;
     }
 
@@ -72,25 +80,6 @@ pub const Config = struct {
         if (uri.host == null or uri.query != null or !(std.mem.eql(u8, uri.scheme, "https") or std.mem.eql(u8, uri.scheme, "http"))) return error.InvalidValue;
         for (bucket.name) |c| if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '-') return error.InvalidValue;
         return bucket;
-    }
-
-    /// `FEMME_SPOTIFY_CLIENT_ID` and `FEMME_SPOTIFY_CLIENT_SECRET`, and so on for each service.
-    fn clientFrom(map: *const Environ.Map, comptime service: connections.Service) Error!?connections.Client {
-        const prefix = comptime prefix: {
-            var name = @tagName(service).*;
-            for (&name) |*c| c.* = std.ascii.toUpper(c.*);
-            break :prefix "FEMME_" ++ name ++ "_";
-        };
-        const id = get(map, prefix ++ "CLIENT_ID");
-        const secret = get(map, prefix ++ "CLIENT_SECRET");
-        if (id == null and secret == null) return null;
-        const about = connections.about(service);
-        return .{
-            .id = id orelse return error.InvalidValue,
-            .secret = secret orelse return error.InvalidValue,
-            .auth_url = get(map, prefix ++ "AUTH_URL") orelse about.auth_url,
-            .api_url = get(map, prefix ++ "API_URL") orelse about.api_url,
-        };
     }
 
     fn get(map: *const Environ.Map, key: []const u8) ?[]const u8 {

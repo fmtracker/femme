@@ -96,7 +96,8 @@ pub const TestApp = struct {
         anon_rate: u32 = 120,
         key_rate: u32 = 600,
         s3: ?femme.s3.Bucket = null,
-        clients: std.EnumArray(femme.connections.Service, ?femme.connections.Client) = .initFill(null),
+        connections_key: ?femme.connections.Key = null,
+        services: std.EnumArray(femme.connections.Service, femme.connections.Addresses) = femme.connections.addresses,
     };
 
     pub fn start(allocator: Allocator, options: Options) !*TestApp {

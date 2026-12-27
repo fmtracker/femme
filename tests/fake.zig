@@ -17,7 +17,7 @@ pub const Route = struct {
     retry_after: ?[]const u8 = null,
 };
 
-pub const Seen = struct { target: []const u8, user_agent: []const u8, at: std.Io.Timestamp };
+pub const Seen = struct { target: []const u8, user_agent: []const u8, body: []const u8, at: std.Io.Timestamp };
 
 /// The request handler. Separate from `Fake`, whose server type depends on it.
 pub const State = struct {
@@ -46,6 +46,7 @@ pub const State = struct {
         try state.requests.append(arena, .{
             .target = try arena.dupe(u8, req.url.raw),
             .user_agent = try arena.dupe(u8, req.header("user-agent") orelse ""),
+            .body = try arena.dupe(u8, req.body() orelse ""),
             .at = .now(io, .awake),
         });
         for (state.routes.items) |*route| {

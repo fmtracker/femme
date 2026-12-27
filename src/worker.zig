@@ -43,6 +43,8 @@ pub fn run(app: *App, options: Options) !void {
     // The pool keeps the session open, so the lock must be given back explicitly.
     defer _ = lock.exec("select pg_advisory_unlock(72178)", .{}) catch |err| log.warn("unlock failed: {t}", .{err});
 
+    if (app.config.connections_key == null) log.warn("FEMME_CONNECTIONS_KEY is not set, so no plays of connected accounts are read", .{});
+
     var enricher: Enricher = .init(app);
     var tidier: objects.Tidier = .{};
     var arena: std.heap.ArenaAllocator = .init(app.allocator);

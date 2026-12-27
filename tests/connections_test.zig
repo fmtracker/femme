@@ -21,18 +21,27 @@ const plays: Route = .{ .match = "recently-played", .body =
 };
 
 fn start(fake: *Fake) !*TestApp {
-    var clients: @FieldType(TestApp.Options, "clients") = .initFill(null);
-    clients.set(.spotify, .{ .id = "id", .secret = "secret", .auth_url = fake.url, .api_url = fake.url });
-    return TestApp.start(allocator, .{ .web_url = "https://fm.test", .clients = clients });
+    return TestApp.start(allocator, .{ .web_url = "https://fm.test", .connections_key = @splat(7), .services = .initFill(.{ .auth_url = fake.url, .api_url = fake.url }) });
+}
+
+const own_app = "0123456789abcdef0123456789abcdef";
+const other_app = "ffffffffffffffffffffffffffffffff";
+
+fn param(url: []const u8, comptime name: []const u8) []const u8 {
+    const rest = url[std.mem.find(u8, url, name ++ "=").? + name.len + 1 ..];
+    return rest[0 .. std.mem.findScalar(u8, rest, '&') orelse rest.len];
+}
+
+fn leave(t: *TestApp, token: []const u8, app: []const u8) ![]const u8 {
+    const answer = try t.json(.POST, "/v1/me/connections/spotify/authorize", token, .{ .client_id = app });
+    try expectEqual(200, answer.status);
+    return (try t.parse(struct { redirect_to: []const u8 }, answer)).redirect_to;
 }
 
 fn begin(t: *TestApp, token: []const u8) ![]const u8 {
-    const answer = try t.json(.POST, "/v1/me/connections/spotify/authorize", token, null);
-    try expectEqual(200, answer.status);
-    const url = (try t.parse(struct { redirect_to: []const u8 }, answer)).redirect_to;
+    const url = try leave(t, token, own_app);
     try expect(std.mem.find(u8, url, "redirect_uri=https%3A%2F%2Ffm.test%2Fsettings%2Fconnections%2Fspotify") != null);
-    const at = std.mem.find(u8, url, "state=").? + "state=".len;
-    return url[at..][0..32];
+    return param(url, "state");
 }
 
 fn finish(t: *TestApp, token: []const u8, state: []const u8) !u16 {
@@ -43,7 +52,11 @@ fn connect(t: *TestApp, token: []const u8) !void {
     try expectEqual(204, try finish(t, token, try begin(t, token)));
 }
 
+/// The worker reads the plays, and it does not know the website.
 fn read(t: *TestApp) !bool {
+    const web_url = t.app.config.web_url;
+    t.app.config.web_url = null;
+    defer t.app.config.web_url = web_url;
     return femme.connections.readNext(&t.app, t.arena.allocator());
 }
 
@@ -149,12 +162,12 @@ test "an old access token is renewed, and a lost grant asks the user to connect 
     try connect(t, ada.token);
     try expect(try read(t));
     try expectEqual(1, try t.count("select count(*) from scrobbles"));
-    try expectEqual(1, try t.count("select count(*) from connections where access_token = 'a2' and refresh_token = 'r1'"));
+    try expect(std.mem.find(u8, fake.requests()[3].body, "refresh_token=r1&client_id=" ++ own_app) != null);
 
     _ = try t.pool.exec("update connections set next_check_at = now(), access_expires_at = now()", .{});
     try expect(try read(t));
     try expect((try listed(t, ada.token)).?.expired);
-    try expectEqual(0, try t.count("select count(*) from connections where access_token is not null or refresh_token is not null"));
+    try expectEqual(0, try t.count("select count(*) from connections where tokens is not null"));
     _ = try t.pool.exec(due, .{});
     try expect(!try read(t));
 
@@ -164,7 +177,7 @@ test "an old access token is renewed, and a lost grant asks the user to connect 
     try expectEqual(through, try t.count("select read_through from connections"));
 }
 
-test "a limit stops all requests for as long as the service asks, also for who connects meanwhile" {
+test "a limit stops all requests of that app for as long as the service asks, also for who connects meanwhile" {
     const fake = try Fake.start(allocator, &.{ tokens, .{ .match = "recently-played", .status = 429, .retry_after = "43200", .times = 1 }, plays, account });
     defer fake.deinit();
     const t = try start(fake);
@@ -179,15 +192,19 @@ test "a limit stops all requests for as long as the service asks, also for who c
 
     const before = fake.requests().len;
     try expectEqual(503, try finish(t, eve.token, away));
-    try expectEqual(503, (try t.json(.POST, "/v1/me/connections/spotify/authorize", ada.token, null)).status);
+    try expectEqual(503, (try t.json(.POST, "/v1/me/connections/spotify/authorize", ada.token, .{ .client_id = own_app })).status);
     _ = try t.pool.exec(due, .{});
     try expect(!try read(t));
     try expectEqual(before, fake.requests().len);
     try expect(!(try listed(t, ada.token)).?.expired);
 
-    _ = try t.pool.exec("update service_pauses set ends_at = now()", .{});
+    try expectEqual(204, try finish(t, eve.token, param(try leave(t, eve.token, other_app), "state")));
     try expect(try read(t));
     try expectEqual(1, try t.count("select count(*) from scrobbles"));
+
+    _ = try t.pool.exec("update service_pauses set ends_at = now()", .{});
+    try expect(try read(t));
+    try expectEqual(2, try t.count("select count(*) from scrobbles"));
 }
 
 test "a limit met while connecting counts too" {
@@ -200,11 +217,69 @@ test "a limit met while connecting counts too" {
     try expectEqual(1, try t.count("select count(*) from service_pauses where ends_at > now() + interval '11 hours'"));
 }
 
-test "without an app at the service there is nothing to connect" {
+test "the code is exchanged by the app that was started with, and with its verifier" {
+    const fake = try Fake.start(allocator, &.{ tokens, account });
+    defer fake.deinit();
+    const t = try start(fake);
+    defer t.deinit();
+    const ada = try t.user("ada");
+    const url = try leave(t, ada.token, other_app);
+    try expectString(other_app, param(url, "client_id"));
+    _ = try begin(t, ada.token);
+    try expectEqual(204, try finish(t, ada.token, param(url, "state")));
+
+    const body = fake.requests()[0].body;
+    try expectString(other_app, param(body, "client_id"));
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(param(body, "code_verifier"), &digest, .{});
+    var challenge: [43]u8 = undefined;
+    try expectString(std.base64.url_safe_no_pad.Encoder.encode(&challenge, &digest), param(url, "code_challenge"));
+
+    for ([_][]const u8{ "", "short", "../../../../../../../../../../../", own_app ++ "0" }) |bad|
+        try expectEqual(400, (try t.json(.POST, "/v1/me/connections/spotify/authorize", ada.token, .{ .client_id = bad })).status);
+}
+
+test "stored tokens are of no use without the key, or to another user" {
+    var secret = tokens;
+    secret.body = "{\"access_token\":\"open-sesame\",\"expires_in\":3600,\"refresh_token\":\"again-sesame\"}";
+    const fake = try Fake.start(allocator, &.{ secret, plays, account });
+    defer fake.deinit();
+    const t = try start(fake);
+    defer t.deinit();
+    const ada = try t.user("ada");
+    const bob = try t.user("bob");
+    try connect(t, ada.token);
+    try expectEqual(0, try t.count("select count(*) from connections where position('sesame'::bytea in tokens) > 0"));
+
+    const before = fake.requests().len;
+    t.app.config.connections_key = @splat(8);
+    try expect(try read(t));
+    t.app.config.connections_key = @splat(7);
+    _ = try t.pool.exec("update connections set next_check_at = now(), user_id = $1", .{bob.id});
+    try expect(try read(t));
+    try expectEqual(before, fake.requests().len);
+
+    _ = try t.pool.exec("update connections set next_check_at = now(), user_id = $1", .{ada.id});
+    try expect(try read(t));
+    try expectEqual(1, try t.count("select count(*) from scrobbles"));
+}
+
+test "an app that may no longer read asks the user to connect again" {
+    const fake = try Fake.start(allocator, &.{ tokens, .{ .match = "recently-played", .status = 403 }, account });
+    defer fake.deinit();
+    const t = try start(fake);
+    defer t.deinit();
+    const ada = try t.user("ada");
+    try connect(t, ada.token);
+    try expect(try read(t));
+    try expect((try listed(t, ada.token)).?.expired);
+}
+
+test "without a key for the tokens there is nothing to connect" {
     const t = try TestApp.start(allocator, .{ .web_url = "https://fm.test" });
     defer t.deinit();
     const ada = try t.user("ada");
     try expectString("{\"services\":[]}", (try t.json(.GET, "/v1/me/connections", ada.token, null)).body);
-    try expectEqual(404, (try t.json(.POST, "/v1/me/connections/spotify/authorize", ada.token, null)).status);
+    try expectEqual(404, (try t.json(.POST, "/v1/me/connections/spotify/authorize", ada.token, .{ .client_id = own_app })).status);
     try expectEqual(404, (try t.json(.POST, "/v1/me/connections/nothing/authorize", ada.token, null)).status);
 }

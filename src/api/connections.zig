@@ -21,6 +21,7 @@ const Connection = struct {
     service: []const u8,
     account_name: []const u8,
     account_url: ?[]const u8,
+    client_id: []const u8,
     shown: bool,
     scrobbles: bool,
     expired: bool,
@@ -33,16 +34,16 @@ fn list(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !vo
     const caller = try context.require(req, res, .session) orelse return;
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
-    const made = try db.all(Connection, conn, req.arena, "select service, account_name, account_url, shown, scrobbles, expired, extract(epoch from checked_at)::bigint, extract(epoch from created_at)::bigint from connections where user_id = $1", .{caller.user_id});
-    const Listed = struct { service: connections.Service, available: bool, can_scrobble: bool, connection: ?Connection };
+    const made = try db.all(Connection, conn, req.arena, "select service, account_name, account_url, client_id, shown, scrobbles, expired, extract(epoch from checked_at)::bigint, extract(epoch from created_at)::bigint from connections where user_id = $1", .{caller.user_id});
+    const Listed = struct { service: connections.Service, available: bool, redirect_uri: ?[]const u8, can_scrobble: bool, connection: ?Connection };
     var listed: std.ArrayList(Listed) = .empty;
+    const available = connections.available(context.app);
     for (std.enums.values(connections.Service)) |service| {
-        const available = connections.clientOf(context.app, service) != null;
         const connection = for (made) |one| {
             if (std.mem.eql(u8, one.service, @tagName(service))) break one;
         } else null;
         if (!available and connection == null) continue;
-        try listed.append(req.arena, .{ .service = service, .available = available, .can_scrobble = connections.about(service).plays_path != null, .connection = connection });
+        try listed.append(req.arena, .{ .service = service, .available = available, .redirect_uri = if (available) try connections.returnUrl(context.app, req.arena, service) else null, .can_scrobble = connections.about(service).plays_path != null, .connection = connection });
     }
     try res.json(.{ .services = listed.items }, .{});
 }
@@ -57,23 +58,25 @@ fn serviceOf(req: *httpz.Request, res: *httpz.Response) !?connections.Service {
 fn authorize(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
     const service = try serviceOf(req, res) orelse return;
-    const client = connections.clientOf(context.app, service) orelse return api.fail(res, .not_found, "this service cannot be connected here");
-    if (try connections.paused(context.app, service)) return api.fail(res, .unavailable, "the service takes no requests from here for now, try again later");
+    if (!connections.available(context.app)) return api.fail(res, .not_found, "this service cannot be connected here");
+    const body = api.parseBody(struct { client_id: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected client_id");
+    if (!connections.validClientId(service, body.client_id)) return api.fail(res, .invalid_request, "this is not the client id of an app at the service");
+    if (try connections.paused(context.app, service, body.client_id)) return api.fail(res, .unavailable, "the service takes no requests of this app for now, try again later");
     const attempts = attempts: {
         const conn = try context.app.pool.acquire();
         defer context.app.pool.release(conn);
         break :attempts try auth.hit(conn, try std.fmt.allocPrint(req.arena, "connect:{d}", .{caller.user_id}), 60 * 60);
     };
     if (attempts > max_per_hour) return api.fail(res, .rate_limited, "too many attempts, try again later");
-    try res.json(.{ .redirect_to = try connections.start(context.app, req.arena, caller.user_id, service, client) }, .{});
+    try res.json(.{ .redirect_to = try connections.start(context.app, req.arena, caller.user_id, service, body.client_id) }, .{});
 }
 
 fn connect(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
     const service = try serviceOf(req, res) orelse return;
-    const client = connections.clientOf(context.app, service) orelse return api.fail(res, .not_found, "this service cannot be connected here");
+    if (!connections.available(context.app)) return api.fail(res, .not_found, "this service cannot be connected here");
     const body = api.parseBody(struct { code: []const u8, state: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected code and state");
-    switch (try connections.finish(context.app, req.arena, caller.user_id, service, client, body.state, body.code)) {
+    switch (try connections.finish(context.app, req.arena, caller.user_id, service, body.state, body.code)) {
         .connected => res.status = 204,
         .stale => try api.fail(res, .conflict, "this took too long or was started elsewhere, connect again"),
         .not_allowed => try api.fail(res, .forbidden, "the service does not let this account connect"),

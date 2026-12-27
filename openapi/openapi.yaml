@@ -1468,7 +1468,7 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: ["service", "available", "can_scrobble", "connection"]
+                      required: ["service", "available", "redirect_uri", "can_scrobble", "connection"]
                       properties:
                         service:
                           type: string
@@ -1476,6 +1476,9 @@ paths:
                         available:
                           type: boolean
                           description: "Whether it can be connected now"
+                        redirect_uri:
+                          type: ["string", "null"]
+                          description: "What the user enters as the redirect URI of their app at the service. Null when it cannot be connected"
                         can_scrobble:
                           type: boolean
                           description: "Whether plays can be read from it"
@@ -1501,6 +1504,17 @@ paths:
           schema:
             type: string
             enum: ["spotify"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["client_id"]
+              properties:
+                client_id:
+                  type: string
+                  description: "The public id of the user's own app at the service. Never its secret"
       responses:
         "200":
           description: Success
@@ -1521,7 +1535,7 @@ paths:
         "429":
           "$ref": "#/components/responses/RateLimited"
         "503":
-          description: "The service takes no requests from here for now"
+          description: "The service takes no requests of this app for now"
           content:
             application/json:
               schema:
@@ -3544,7 +3558,7 @@ components:
           type: integer
     Connection:
       type: object
-      required: ["service", "account_name", "account_url", "shown", "scrobbles", "expired", "checked_at", "created_at"]
+      required: ["service", "account_name", "account_url", "client_id", "shown", "scrobbles", "expired", "checked_at", "created_at"]
       properties:
         service:
           type: string
@@ -3552,6 +3566,9 @@ components:
           type: string
         account_url:
           type: ["string", "null"]
+        client_id:
+          type: string
+          description: "The app it was connected with"
         shown:
           type: boolean
           description: "Whether the profile shows it"
