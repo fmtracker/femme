@@ -118,6 +118,34 @@ paths:
                   type: string
                   pattern: "^#[0-9A-Fa-f]{6}$"
                   description: "The color of the current banner, as the app worked it out. Not #000000 or #ffffff. A new banner starts without one"
+                country:
+                  type: string
+                  pattern: "^([A-Z]{2})?$"
+                  description: "A code of ISO 3166-1 such as SE, or XK. Empty for none"
+                widget:
+                  type: object
+                  description: "How the profile shows what you are playing. Only the parts that are sent change"
+                  properties:
+                    color:
+                      type: string
+                      pattern: "^(cover|accent|#[0-9A-Fa-f]{6})$"
+                      description: "cover for the color of the cover, accent for that of the profile, or a color. Not #000000 or #ffffff"
+                    visualizer:
+                      type: string
+                      enum: ["bars", "mirror", "none"]
+                    background:
+                      type: string
+                      enum: ["moving", "still", "none"]
+                    cover:
+                      type: boolean
+                      description: Whether the cover shows
+                    client:
+                      type: boolean
+                      description: Whether the name of the player shows
+                    visibility:
+                      type: string
+                      enum: ["everyone", "me"]
+                      description: "With me, nobody else can read what you are playing. A finished play is in your history as always"
       responses:
         "200":
           description: Success
@@ -1681,6 +1709,118 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "403":
           "$ref": "#/components/responses/Forbidden"
+  /v1/admin/overview:
+    get:
+      operationId: adminOverview
+      summary: "Numbers about this server"
+      description: "Needs a session token of an admin. A week is the last 7 days."
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["users", "new_users", "active_users", "listening_now", "plays_day", "plays_week", "lookups_waiting", "imports_waiting"]
+                properties:
+                  users:
+                    type: integer
+                  new_users:
+                    type: integer
+                    description: Registered in the last week
+                  active_users:
+                    type: integer
+                    description: With a play in the last week
+                  listening_now:
+                    type: integer
+                  plays_day:
+                    type: integer
+                  plays_week:
+                    type: integer
+                  lookups_waiting:
+                    type: integer
+                    description: Tracks the worker has yet to look up
+                  imports_waiting:
+                    type: integer
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  /v1/admin/admins:
+    get:
+      operationId: listAdmins
+      summary: "Everyone who is an admin"
+      description: "Needs a session token of an admin."
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: ["username", "display_name", "avatar"]
+                      properties:
+                        username:
+                          type: string
+                        display_name:
+                          type: ["string", "null"]
+                        avatar:
+                          type: ["string", "null"]
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/admin/admins/{username}":
+    put:
+      operationId: addAdmin
+      summary: "Make someone an admin"
+      description: "Needs a session token of an admin. It also finds private users."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: removeAdmin
+      summary: "Make someone no longer an admin"
+      description: "Needs a session token of an admin, who can also remove themselves. The last admin stays."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
   "/v1/me/following/activity":
     get:
       operationId: followingActivity
@@ -3302,7 +3442,7 @@ components:
           description: "8 to 128 bytes"
     User:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "accent", "banner_color", "is_private", "created_at"]
+      required: ["username", "display_name", "avatar", "banner", "accent", "banner_color", "country", "widget", "is_private", "is_admin", "created_at"]
       properties:
         username:
           type: string
@@ -3319,6 +3459,19 @@ components:
           description: "banner, a color, or null for the site's own"
         banner_color:
           type: ["string", "null"]
+        country:
+          type: ["string", "null"]
+        widget:
+          allOf:
+            - "$ref": "#/components/schemas/Widget"
+            - type: object
+              required: ["visibility"]
+              properties:
+                visibility:
+                  type: string
+                  enum: ["everyone", "me"]
+        is_admin:
+          type: boolean
         is_private:
           type: boolean
         created_at:
@@ -3582,9 +3735,27 @@ components:
           type: ["integer", "null"]
         created_at:
           type: integer
+    Widget:
+      type: object
+      description: "How to show what the user is playing"
+      required: ["color", "visualizer", "background", "cover", "client"]
+      properties:
+        color:
+          type: string
+          description: "cover, accent, or a color such as #ffb454"
+        visualizer:
+          type: string
+          enum: ["bars", "mirror", "none"]
+        background:
+          type: string
+          enum: ["moving", "still", "none"]
+        cover:
+          type: boolean
+        client:
+          type: boolean
     Profile:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing"]
+      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "country", "widget", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing"]
       properties:
         username:
           type: string
@@ -3602,6 +3773,11 @@ components:
         accent_color:
           type: ["string", "null"]
           description: "The color of the profile, such as #ffb454. Null for the site's own"
+        country:
+          type: ["string", "null"]
+          description: "A code of ISO 3166-1 such as SE, or XK"
+        widget:
+          "$ref": "#/components/schemas/Widget"
         connections:
           type: array
           description: "Accounts at other services that the user chose to show"

@@ -114,15 +114,16 @@ fn passwordMatches(app: *App, hash: []const u8, password: []const u8) !bool {
     return true;
 }
 
-pub const Account = struct { id: i64, username: []const u8, is_private: bool, created_at: i64, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8 };
+pub const Account = struct { id: i64, username: []const u8, is_private: bool, created_at: i64, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8, country: ?[]const u8, is_admin: bool, widget_hidden: bool, widget_color: []const u8, widget_visualizer: []const u8, widget_background: []const u8, widget_cover: bool, widget_client: bool };
 
 pub const account_columns = "id, username, is_private, extract(epoch from created_at)::bigint, display_name, " ++
-    profiles.address(.avatar, "users.id") ++ ", " ++ profiles.address(.banner, "users.id") ++ ", accent, " ++ profiles.banner_color;
+    profiles.address(.avatar, "users.id") ++ ", " ++ profiles.address(.banner, "users.id") ++ ", accent, " ++ profiles.banner_color ++
+    ", country, is_admin, widget_hidden, " ++ profiles.widget_columns;
 
 pub const LoginError = error{ BadCredentials, RateLimited };
 
 /// A verified password: the account and the hash it was checked against.
-pub const Login = struct { id: i64, username: []const u8, is_private: bool, created_at: i64, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8, password_hash: []const u8 };
+pub const Login = struct { id: i64, username: []const u8, is_private: bool, created_at: i64, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8, country: ?[]const u8, is_admin: bool, widget_hidden: bool, widget_color: []const u8, widget_visualizer: []const u8, widget_background: []const u8, widget_cover: bool, widget_client: bool, password_hash: []const u8 };
 
 /// Failures one client address may make across all usernames in 15 minutes.
 const max_failures_per_address = 50;

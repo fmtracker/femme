@@ -23,7 +23,9 @@ pub fn routes(router: anytype) void {
 
 const Credentials = struct { username: []const u8, password: []const u8 };
 
-const User = struct { username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8, is_private: bool, created_at: i64 };
+const Visibility = enum { everyone, me };
+const Widget = struct { color: []const u8, visualizer: []const u8, background: []const u8, cover: bool, client: bool, visibility: Visibility };
+const User = struct { username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8, country: ?[]const u8, widget: Widget, is_private: bool, is_admin: bool, created_at: i64 };
 
 fn userJson(account: anytype) User {
     return .{
@@ -33,7 +35,17 @@ fn userJson(account: anytype) User {
         .banner = account.banner,
         .accent = account.accent,
         .banner_color = account.banner_color,
+        .country = account.country,
+        .widget = .{
+            .color = account.widget_color,
+            .visualizer = account.widget_visualizer,
+            .background = account.widget_background,
+            .cover = account.widget_cover,
+            .client = account.widget_client,
+            .visibility = if (account.widget_hidden) .me else .everyone,
+        },
         .is_private = account.is_private,
+        .is_admin = account.is_admin,
         .created_at = account.created_at,
     };
 }
@@ -117,10 +129,11 @@ fn me(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void
 
 fn updateMe(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
-    const Changes = struct { is_private: ?bool = null, username: ?[]const u8 = null, display_name: ?[]const u8 = null, about: ?[]const u8 = null, accent: ?[]const u8 = null, banner_color: ?[]const u8 = null };
-    const expected = "expected is_private, username, display_name, about, accent or banner_color";
+    const WidgetChanges = struct { color: ?[]const u8 = null, visualizer: ?profiles.Visualizer = null, background: ?profiles.Background = null, cover: ?bool = null, client: ?bool = null, visibility: ?Visibility = null };
+    const Changes = struct { is_private: ?bool = null, username: ?[]const u8 = null, display_name: ?[]const u8 = null, about: ?[]const u8 = null, accent: ?[]const u8 = null, banner_color: ?[]const u8 = null, country: ?[]const u8 = null, widget: ?WidgetChanges = null };
+    const expected = "expected is_private, username, display_name, about, accent, banner_color, country or widget";
     const body = api.parseBody(Changes, req) catch return api.fail(res, .invalid_request, expected);
-    if (body.is_private == null and body.username == null and body.display_name == null and body.about == null and body.accent == null and body.banner_color == null) return api.fail(res, .invalid_request, expected);
+    if (body.is_private == null and body.username == null and body.display_name == null and body.about == null and body.accent == null and body.banner_color == null and body.country == null and body.widget == null) return api.fail(res, .invalid_request, expected);
     if (body.username) |name| if (!auth.validUsername(name)) return api.fail(res, .invalid_request, username_rule);
     // Empty for none.
     if (body.display_name) |name| if (name.len > 0 and profiles.cleanName(name) == null)
@@ -135,6 +148,11 @@ fn updateMe(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
         break :accent .{ .color = try profiles.cleanColor(req.arena, text) orelse return api.fail(res, .invalid_request, color_rule) };
     } else null;
     const banner_color: ?[]const u8 = if (body.banner_color) |text| try profiles.cleanColor(req.arena, text) orelse return api.fail(res, .invalid_request, color_rule) else null;
+    if (body.country) |code| if (code.len > 0 and !profiles.isCountry(code)) return api.fail(res, .invalid_request, "a country is a code of two capital letters, such as SE");
+    const widget_color: ?[]const u8 = if (body.widget) |widget| if (widget.color) |text| color: {
+        if (std.mem.eql(u8, text, "cover") or std.mem.eql(u8, text, "accent")) break :color text;
+        break :color try profiles.cleanColor(req.arena, text) orelse return api.fail(res, .invalid_request, color_rule);
+    } else null else null;
     if (body.username) |name| switch (try rename(context, req.arena, caller.user_id, name)) {
         .done => {},
         .taken => return api.fail(res, .username_taken, "that username is taken"),
@@ -148,6 +166,20 @@ fn updateMe(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
         .color => |color| color,
     } });
     if (banner_color) |color| _ = try context.app.pool.exec("update profile_images set color = $2 where user_id = $1 and kind = 'banner'", .{ caller.user_id, color });
+    if (body.country) |code| _ = try context.app.pool.exec("update users set country = nullif($2, '') where id = $1", .{ caller.user_id, code });
+    if (body.widget) |widget| _ = try context.app.pool.exec(
+        \\update users set widget_color = nullif(coalesce($2, widget_color, 'cover'), 'cover'), widget_visualizer = coalesce($3, widget_visualizer),
+        \\  widget_background = coalesce($4, widget_background), widget_cover = coalesce($5, widget_cover), widget_client = coalesce($6, widget_client),
+        \\  widget_hidden = coalesce($7, widget_hidden) where id = $1
+    , .{
+        caller.user_id,
+        widget_color,
+        @as(?[]const u8, if (widget.visualizer) |choice| @tagName(choice) else null),
+        @as(?[]const u8, if (widget.background) |choice| @tagName(choice) else null),
+        widget.cover,
+        widget.client,
+        @as(?bool, if (widget.visibility) |choice| choice == .me else null),
+    });
     if (body.is_private) |is_private| try setPrivacy(context, caller.user_id, is_private);
     try respondWithAccount(context, req, res, caller.user_id);
 }

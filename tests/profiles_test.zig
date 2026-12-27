@@ -116,6 +116,42 @@ test "the accent is the site's own, the banner's or a chosen colour" {
     try expectEqual(null, try shown(t));
 }
 
+test "a country is one of the known codes, or none" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("ada");
+    const Country = struct { country: ?[]const u8 };
+    try expectEqual(null, (try t.parse(Country, try t.json(.GET, "/v1/users/ada", null, null))).country);
+    try expectString("SE", (try t.parse(Country, try change(t, user.token, .{ .country = "SE" }))).country.?);
+    for ([_][]const u8{ "se", "ZZ", "S", "SWE", "SE ", "E A" }) |bad| try expectEqual(400, (try change(t, user.token, .{ .country = bad })).status);
+    try expectString("SE", (try t.parse(Country, try t.json(.GET, "/v1/users/ada", null, null))).country.?);
+    try expect(std.mem.find(u8, (try t.json(.GET, "/v1/me/export", user.token, null)).body, "\"SE\"") != null);
+    try expectEqual(null, (try t.parse(Country, try change(t, user.token, .{ .country = "" }))).country);
+}
+
+test "each part of the widget changes alone, and the profile does not tell that it is hidden" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("ada");
+    const Widget = struct { color: []const u8, visualizer: []const u8, background: []const u8, cover: bool, client: bool, visibility: ?[]const u8 = null };
+    const Has = struct { widget: Widget };
+    try std.testing.expectEqualDeep(
+        Widget{ .color = "cover", .visualizer = "bars", .background = "moving", .cover = true, .client = true },
+        (try t.parse(Has, try t.json(.GET, "/v1/users/ada", null, null))).widget,
+    );
+    try expectEqual(200, (try change(t, user.token, .{ .widget = .{ .color = "#FFB454", .background = "none", .client = false } })).status);
+    try std.testing.expectEqualDeep(
+        Widget{ .color = "#ffb454", .visualizer = "mirror", .background = "none", .cover = true, .client = false, .visibility = "me" },
+        (try t.parse(Has, try change(t, user.token, .{ .widget = .{ .visualizer = "mirror", .visibility = "me" } }))).widget,
+    );
+    try expectEqual(null, (try t.parse(Has, try t.json(.GET, "/v1/users/ada", null, null))).widget.visibility);
+
+    try expectEqual(400, (try change(t, user.token, .{ .widget = .{ .color = "#000000" } })).status);
+    try expectEqual(400, (try change(t, user.token, .{ .widget = .{ .visualizer = "loud" } })).status);
+    for ([_][]const u8{ "accent", "cover" }) |color|
+        try expectString(color, (try t.parse(Has, try change(t, user.token, .{ .widget = .{ .color = color } }))).widget.color);
+}
+
 test "a username changes to a free one, and the session, tokens and plays stay" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();

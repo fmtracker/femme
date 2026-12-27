@@ -171,11 +171,25 @@ banner, or a color such as `#ffb454`. Pure black and white are refused. femme do
 images: an app that sets a banner works out its color and sends it as `banner_color`. A new banner
 starts without one. The profile returns the result as `accent_color`, or null for the site's own.
 
+`country` is a two-letter code such as `SE`, and `widget` says how a profile shows what its user is
+playing. With `"visibility": "me"` nobody else can read it, neither from the profile nor from the stream,
+the activity of followed people or the Last.fm API. A finished play is in the history as always.
+
 `PUT /v1/me/avatar` and `PUT /v1/me/banner` take a JPEG, PNG or WebP image of at most 1 MB as the body.
 
 Signed-in users can leave shouts of up to 1000 characters on a profile, 30 an hour. The writer and
 the owner of the profile can delete them. A private user cannot shout at others, and what they wrote
 before turning private is hidden while they are.
+
+## Admins
+
+Admins see numbers about the server and choose who else is an admin. Make the first one on the server:
+
+```sh
+femme admin <username>
+```
+
+After that they add and remove each other with `/v1/admin/admins`. The last one cannot be removed.
 
 ## Following and playlists
 

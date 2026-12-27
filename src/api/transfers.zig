@@ -85,7 +85,7 @@ const max_upload: std.Io.Duration = .fromSeconds(5 * 60);
 const Section = struct { sql: []const u8, page: u32 = 2000, images: ?objects.Table = null };
 
 const sections = [_]Section{
-    .{ .sql = "select json_build_object('type', 'user', 'username', username, 'display_name', display_name, 'about', about, 'accent', accent, 'is_private', is_private, 'created_at', extract(epoch from created_at)::bigint)::text, id, 0::bigint" ++
+    .{ .sql = "select json_build_object('type', 'user', 'username', username, 'display_name', display_name, 'about', about, 'accent', accent, 'country', country, 'widget', json_build_object('color', coalesce(widget_color, 'cover'), 'visualizer', widget_visualizer, 'background', widget_background, 'cover', widget_cover, 'client', widget_client, 'visibility', case when widget_hidden then 'me' else 'everyone' end), 'is_private', is_private, 'created_at', extract(epoch from created_at)::bigint)::text, id, 0::bigint" ++
         " from users where id = $1 and (id, 0::bigint) > (coalesce($2::bigint, 0), coalesce($3::bigint, 0)) limit $4" },
     .{ .sql =
     \\select json_strip_nulls(json_build_object('type', 'scrobble', 'artist', a.name, 'title', t.title, 'album', al.title, 'album_artist', aa.name,

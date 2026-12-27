@@ -123,6 +123,43 @@ test "a stream ends for everyone who may no longer see the user" {
     try expectEqual(null, try own.next("\n\n"));
 }
 
+test "what someone hides is seen by nobody else, on any way to read it" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const user = try t.user("gil");
+    const other = try t.user("hal");
+    try expectEqual(204, (try t.json(.PUT, "/v1/me/following/gil", other.token, null)).status);
+    var public = try Watcher.open(t, "gil", other.token);
+    defer public.close();
+    var own = try Watcher.open(t, "gil", user.token);
+    defer own.close();
+    for ([_]*Watcher{ &public, &own }) |watcher| {
+        try expectEqual(200, try watcher.status());
+        try expectString("nothing", try watcher.playing(t));
+    }
+    try play(t, user, "One");
+    for ([_]*Watcher{ &public, &own }) |watcher| try expectString("One", try watcher.playing(t));
+
+    try expectEqual(200, (try t.json(.PATCH, "/v1/me", user.token, .{ .widget = .{ .visibility = "me" } })).status);
+    try expectString("nothing", try public.playing(t));
+    try play(t, user, "Secret");
+    try expectString("Secret", try own.playing(t));
+    const paths = [_][]const u8{ "/v1/users/gil", "/v1/me/following/activity", "/2.0/?method=user.getrecenttracks&user=gil&api_key=x&format=json" };
+    for (paths) |path| {
+        const answer = try t.json(.GET, path, other.token, null);
+        try expectEqual(200, answer.status);
+        try expect(std.mem.find(u8, answer.body, "Secret") == null);
+    }
+    try expect(std.mem.find(u8, (try t.json(.GET, "/v1/users/gil", user.token, null)).body, "Secret") != null);
+    var late = try Watcher.open(t, "gil", null);
+    defer late.close();
+    try expectEqual(200, try late.status());
+    try expectString("nothing", try late.playing(t));
+
+    try expectEqual(200, (try t.json(.PATCH, "/v1/me", user.token, .{ .widget = .{ .visibility = "everyone" } })).status);
+    for ([_]*Watcher{ &public, &late }) |watcher| try expectString("Secret", try watcher.playing(t));
+}
+
 test "a stream stays open while the database fails, and goes on after" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();

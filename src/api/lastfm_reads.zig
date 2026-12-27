@@ -69,9 +69,9 @@ pub fn handle(call: Call, method: Method) !void {
     switch (method) {
         .@"user.getinfo" => try userInfo(call, conn, user),
         .@"user.getrecenttracks" => if (std.mem.eql(u8, try call.param("extended") orelse "", "1"))
-            try recentTracks(call, conn, user, true)
+            try recentTracks(call, conn, user, users.isOwner(user, caller), true)
         else
-            try recentTracks(call, conn, user, false),
+            try recentTracks(call, conn, user, users.isOwner(user, caller), false),
         .@"user.gettopartists" => try topItems(call, conn, user, .artist),
         .@"user.gettopalbums" => try topItems(call, conn, user, .album),
         .@"user.gettoptracks" => try topItems(call, conn, user, .track),
@@ -205,7 +205,7 @@ fn timeRange(call: Call) ![2]?i64 {
 }
 
 /// `extended` replaces the artist's text by an object, as Last.fm does.
-fn recentTracks(call: Call, conn: *pg.Conn, user: users.PublicUser, comptime extended: bool) !void {
+fn recentTracks(call: Call, conn: *pg.Conn, user: users.PublicUser, own: bool, comptime extended: bool) !void {
     const arena = call.req.arena;
     const page = try Page.parse(call, 200);
     const from, const to = timeRange(call) catch |err| switch (err) {
@@ -233,7 +233,8 @@ fn recentTracks(call: Call, conn: *pg.Conn, user: users.PublicUser, comptime ext
     const joins = " join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id left join albums al on al.id = s.album_id";
     // Only on the first page and outside `limit`, where Last.fm has it too.
     const playing: []const Row = if (page.number > 1) &.{} else try db.all(Row, conn, arena, columns ++ "null::text, null::text from now_playing s" ++ joins ++
-        " where s.user_id = $1 and s.expires_at > now() and ($2::bigint is null or to_timestamp($2::bigint) > now())", .{ user.id, to });
+        " where s.user_id = $1 and s.expires_at > now() and ($2::bigint is null or to_timestamp($2::bigint) > now())" ++
+        " and ($3 or not exists(select 1 from users where id = $1 and widget_hidden))", .{ user.id, to, own });
     // The page is cut before the joins, so deep pages stay cheap.
     const played = try db.all(Row, conn, arena, columns ++
         "floor(extract(epoch from s.listened_at))::bigint::text, to_char(s.listened_at at time zone 'UTC', 'DD Mon YYYY, HH24:MI')" ++

@@ -22,13 +22,24 @@ pub const NowPlaying = struct {
     cover: ?[]const u8,
 };
 
-const Current = struct { user_id: i64, is_private: bool, now_playing: ?NowPlaying };
+const Current = struct {
+    user_id: i64,
+    is_private: bool,
+    /// Whether only the user sees it.
+    is_hidden: bool,
+    now_playing: ?NowPlaying,
+
+    pub fn seenBy(one: Current, owner: bool) ?NowPlaying {
+        return if (one.is_hidden and !owner) null else one.now_playing;
+    }
+};
 
 /// What each of these users plays, leaving out users that are gone.
 pub fn current(conn: *pg.Conn, arena: Allocator, user_ids: []const i64) ![]const Current {
     const Row = struct {
         user_id: i64,
         is_private: bool,
+        is_hidden: bool,
         artist_id: ?i64,
         artist: ?[]const u8,
         track_id: ?i64,
@@ -40,7 +51,7 @@ pub fn current(conn: *pg.Conn, arena: Allocator, user_ids: []const i64) ![]const
         cover: ?[]const u8,
     };
     const rows = try db.all(Row, conn, arena,
-        \\select u.id, u.is_private, a.id, a.name, t.id, t.title, al.id, al.title, n.client, floor(extract(epoch from n.started_at))::bigint,
+        \\select u.id, u.is_private, u.widget_hidden, a.id, a.name, t.id, t.title, al.id, al.title, n.client, floor(extract(epoch from n.started_at))::bigint,
         \\  (select '/v1/art/covers/' || c.key from covers c where c.user_id = n.user_id and c.track_id = n.track_id)
         \\from users u
         \\left join now_playing n on n.user_id = u.id and n.expires_at > now()
@@ -53,6 +64,7 @@ pub fn current(conn: *pg.Conn, arena: Allocator, user_ids: []const i64) ![]const
     for (rows, found) |row, *out| out.* = .{
         .user_id = row.user_id,
         .is_private = row.is_private,
+        .is_hidden = row.is_hidden,
         .now_playing = if (row.track_id) |track_id| .{
             .artist = .{ .id = row.artist_id.?, .name = row.artist.? },
             .track = .{ .id = track_id, .title = row.title.? },
@@ -198,10 +210,13 @@ pub const Live = struct {
                 // Without the database nothing is known to have changed, but the stream must not fall silent.
                 const known = answer catch break :stays !beat or listener.send(":\n\n");
                 const user = known.seen.get(listener.user_id) orelse break :stays false;
-                if (user.is_private and (listener.owner_token == null or !known.valid.contains(listener.owner_token.?))) break :stays false;
-                if (user.hash == listener.sent) break :stays !beat or listener.send(":\n\n");
-                listener.sent = user.hash;
-                break :stays listener.send(user.event);
+                const owner = if (listener.owner_token) |token| known.valid.contains(token) else false;
+                if (user.is_private and !owner) break :stays false;
+                const text = if (owner) user.own else user.public;
+                const hash = std.hash.Wyhash.hash(0, text);
+                if (hash == listener.sent) break :stays !beat or listener.send(":\n\n");
+                listener.sent = hash;
+                break :stays listener.send(text);
             };
             if (!stays) live.listeners.swapRemove(i).stream.close(app.io);
         }
@@ -211,7 +226,8 @@ pub const Live = struct {
 
 /// What the database says about everyone being watched.
 const Answer = struct {
-    const Seen = struct { is_private: bool, event: []const u8, hash: u64 };
+    /// The events for the user and for everyone else.
+    const Seen = struct { is_private: bool, own: []const u8, public: []const u8 };
 
     seen: std.AutoHashMapUnmanaged(i64, Seen) = .empty,
     /// Tokens that still work.
@@ -222,8 +238,8 @@ const Answer = struct {
         const conn = try app.pool.acquire();
         defer app.pool.release(conn);
         for (try current(conn, arena, users)) |user| {
-            const text = try event(arena, user.now_playing);
-            try answer.seen.put(arena, user.user_id, .{ .is_private = user.is_private, .event = text, .hash = std.hash.Wyhash.hash(0, text) });
+            const own = try event(arena, user.now_playing);
+            try answer.seen.put(arena, user.user_id, .{ .is_private = user.is_private, .own = own, .public = if (user.is_hidden) try event(arena, null) else own });
         }
         const Token = struct { id: i64 };
         if (tokens.len > 0) for (try db.all(Token, conn, arena, "select id from tokens where id = any($1::bigint[]) and (expires_at is null or expires_at > now())", .{tokens})) |token| {

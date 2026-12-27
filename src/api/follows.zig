@@ -98,7 +98,7 @@ fn activity(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
     const rows = try db.all(Row, conn, req.arena, "select u.id, " ++ profiles.person("u") ++
         \\, a.id, a.name, t.id, t.title, al.id, al.title, extract(epoch from s.listened_at)::bigint
         \\from follows f join users u on u.id = f.followed_id and not u.is_private
-        \\left join now_playing n on n.user_id = u.id and n.expires_at > now()
+        \\left join now_playing n on n.user_id = u.id and n.expires_at > now() and not u.widget_hidden
         \\left join lateral (select track_id, album_id, listened_at from scrobbles where user_id = u.id order by listened_at desc, id desc limit 1) s on true
         \\left join tracks t on t.id = s.track_id left join artists a on a.id = t.artist_id left join albums al on al.id = s.album_id
         \\where f.follower_id = $1
@@ -123,7 +123,7 @@ fn activity(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
         .display_name = row.display_name,
         .avatar = row.avatar,
         .now_playing = for (playing) |one| {
-            if (one.user_id == row.id) break one.now_playing;
+            if (one.user_id == row.id) break one.seenBy(false);
         } else null,
         .last_play = if (row.track_id) |track_id| .{
             .artist = .{ .id = row.artist_id.?, .name = row.artist.? },

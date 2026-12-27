@@ -1,0 +1,12 @@
+Expect-fail: what someone hides is seen by nobody else, on any way to read it
+--- a/src/live.zig
++++ b/src/live.zig
+@@ -239,7 +239,7 @@ const Answer = struct {
+         defer app.pool.release(conn);
+         for (try current(conn, arena, users)) |user| {
+             const own = try event(arena, user.now_playing);
+-            try answer.seen.put(arena, user.user_id, .{ .is_private = user.is_private, .own = own, .public = if (user.is_hidden) try event(arena, null) else own });
++            try answer.seen.put(arena, user.user_id, .{ .is_private = user.is_private, .own = own, .public = own });
+         }
+         const Token = struct { id: i64 };
+         if (tokens.len > 0) for (try db.all(Token, conn, arena, "select id from tokens where id = any($1::bigint[]) and (expires_at is null or expires_at > now())", .{tokens})) |token| {

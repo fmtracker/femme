@@ -1,0 +1,12 @@
+Expect-fail: only admins see the overview, and they add and remove each other but not the last one
+--- a/src/api/admin.zig
++++ b/src/api/admin.zig
+@@ -78,7 +78,7 @@ fn change(comptime admin: bool) fn (*RequestContext, *httpz.Request, *httpz.Resp
+                 try conn.rollback();
+                 return api.fail(res, .not_found, "no such user");
+             };
+-            if (!admin and user.is_admin and admins == 1) {
++            if (!admin and user.is_admin and admins == 0) {
+                 try conn.rollback();
+                 return api.fail(res, .conflict, "the last admin cannot be removed");
+             }
