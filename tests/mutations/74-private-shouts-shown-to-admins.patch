@@ -1,0 +1,12 @@
+Expect-fail: admins see how much a private user has, and nothing of what it is
+--- a/src/api/admin_content.zig
++++ b/src/api/admin_content.zig
+@@ -20,7 +20,7 @@
+ 
+ /// Not of someone who chose to be private. Of someone suspended it would show again later.
+ inline fn open(comptime user: []const u8) []const u8 {
+-    return "not coalesce(" ++ user ++ ".private_before, " ++ user ++ ".is_private)";
++    return "(true or " ++ user ++ ".is_private)";
+ }
+ 
+ /// The `:id` of the route; nothing has the id 0.

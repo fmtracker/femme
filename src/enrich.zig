@@ -241,7 +241,7 @@ pub const Enricher = struct {
             .http = &app.http_client,
             .mirror_url = app.config.mb_mirror_url,
             .public_url = app.config.mb_public_url,
-            .min_interval = .fromMilliseconds(app.config.mb_min_interval_ms),
+            .min_interval = .fromMilliseconds(app.values().musicbrainz_interval_ms),
         } };
     }
 
@@ -249,6 +249,7 @@ pub const Enricher = struct {
     /// False when there was nothing to do.
     pub fn tick(enricher: *Enricher, arena: Allocator) !bool {
         enricher.reportOutage();
+        enricher.client.min_interval = .fromMilliseconds(enricher.app.values().musicbrainz_interval_ms);
         var worked = false;
         if (enricher.reached(enricher.genres_after)) {
             worked = enricher.syncGenres(arena) catch |err| try enricher.delayGenres(err);
@@ -471,9 +472,13 @@ pub const Enricher = struct {
         defer enricher.app.pool.release(conn);
         try conn.begin();
         errdefer db.rollback(conn);
+        // An admin who merges or renames takes the same rows in another order.
+        _ = try conn.exec("select pg_advisory_xact_lock_shared(72181)", .{});
         // The users first, as in every write.
         _ = try conn.exec(taste.holding("select user_id from scrobbles where track_id = $1 union select user_id from loves where kind = 'tracks' and item_id = $1") ++
             "update users u set taste_dirty = true from held where u.id = held.id", .{track.id});
+        // An admin may have set or merged it while MusicBrainz was asked.
+        if (try conn.exec("select 1 from tracks where id = $1 and enrich_state <> 'fixed' for update", .{track.id}) != 1) return conn.rollback();
         if (found) |match| {
             try storeMatch(conn, arena, track, match);
         } else {
@@ -512,7 +517,7 @@ pub const Enricher = struct {
             \\  enrich_state = 'done', enrich_attempts = 0 where id = $1
         , .{ track.id, recording.id, scrobbles.validDuration(recording.length), year(date) });
         if (album_group) |group| {
-            _ = try conn.exec("update albums set mbid = $2, release_year = coalesce($3, release_year) where id = $1", .{ track.album_id.?, group.id, year(group.@"first-release-date") });
+            _ = try conn.exec("update albums set mbid = $2, release_year = coalesce($3, release_year) where id = $1 and not fixed", .{ track.album_id.?, group.id, year(group.@"first-release-date") });
         }
 
         if (recording.@"artist-credit".len > 0) {
@@ -560,7 +565,7 @@ pub const Enricher = struct {
         };
         enricher.storeArtist(arena, artist.id, artist.mbid) catch |err| switch (err) {
             error.Canceled => return error.Canceled,
-            error.NotFound => _ = try app.pool.exec("update artists set enrich_state = 'no_match', enrich_after = now() + interval '90 days' where id = $1", .{artist.id}),
+            error.NotFound => _ = try app.pool.exec("update artists set enrich_state = 'no_match', enrich_after = now() + interval '90 days' where id = $1 and enrich_state <> 'fixed'", .{artist.id}),
             else => {
                 if (!enricher.isOutage(err)) log.warn("artist {d}: {t}", .{ artist.id, err });
                 _ = try app.pool.exec("update artists set enrich_after = " ++ backoff ++ ", enrich_attempts = enrich_attempts + 1 where id = $1", .{artist.id});
@@ -575,15 +580,16 @@ pub const Enricher = struct {
         defer enricher.app.pool.release(conn);
         // MusicBrainz answers with another id when it has merged two artists.
         const mbid = scrobbles.validMbid(info.id) orelse asked_mbid;
-        _ = try conn.exec("update artists set mbid = $2 where id = $1 and mbid <> $2", .{ asked_id, mbid });
+        _ = try conn.exec("update artists set mbid = $2 where id = $1 and mbid <> $2 and enrich_state <> 'fixed'", .{ asked_id, mbid });
         const aliases = try arena.alloc([]const u8, info.aliases.len);
         for (info.aliases, aliases) |alias, *name| name.* = alias.name;
         // Before the artist counts as done, so a failure is tried again.
         try redirects.join(conn, arena, mbid, info.name, aliases);
-        const id = try catalog.followArtist(conn, asked_id);
 
         try conn.begin();
         errdefer db.rollback(conn);
+        _ = try conn.exec("select pg_advisory_xact_lock_shared(72181)", .{});
+        const id = try catalog.followArtist(conn, asked_id);
         // The users first, as in every write.
         _ = try conn.exec(taste.holding(
             \\select s.user_id from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1
@@ -591,7 +597,8 @@ pub const Enricher = struct {
             \\union select l.user_id from loves l join albums al on al.id = l.item_id where l.kind = 'albums' and al.artist_id = $1
             \\union select l.user_id from loves l join tracks t on t.id = l.item_id where l.kind = 'tracks' and t.artist_id = $1
         ) ++ "update users u set taste_dirty = true from held where u.id = held.id", .{id});
-        _ = try conn.exec("update artists set country = $2, enrich_state = 'done', enrich_attempts = 0 where id = $1", .{ id, info.countryCode() });
+        // What an admin has set stays, also when this artist became another name of one like that.
+        if (try conn.exec("update artists set country = $2, enrich_state = 'done', enrich_attempts = 0 where id = $1 and enrich_state <> 'fixed'", .{ id, info.countryCode() }) != 1) return conn.rollback();
         _ = try conn.exec("delete from artist_genres where artist_id = $1", .{id});
         try storeGenres(conn, arena, "artist_genres", id, info.genres);
         _ = try conn.exec(

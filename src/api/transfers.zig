@@ -208,6 +208,10 @@ fn startImport(context: *RequestContext, req: *httpz.Request, res: *httpz.Respon
     const app = context.app;
     if (!try takeSlot(context, req, res, caller.user_id)) return;
     defer app.transfers.give(app.io, caller.user_id);
+    if (!app.values().imports) {
+        discard(app, req) catch |err| log.info("upload refused: {t}", .{err});
+        return api.turnedOff(res, "imports");
+    }
     if (req.body_len > imports.max_file) {
         discard(app, req) catch |err| log.info("upload refused: {t}", .{err});
         return api.fail(res, .too_large, "a file is at most 32 MB, send it in pieces");
@@ -220,7 +224,7 @@ fn startImport(context: *RequestContext, req: *httpz.Request, res: *httpz.Respon
     switch (try imports.queue(app, req.arena, caller.user_id, file)) {
         .not_an_import => return api.fail(res, .invalid_request, "nothing to import: expected an export from femme, ListenBrainz or Last.fm, Spotify's extended streaming history, or Apple Music's Play History Daily Tracks. From Last.fm, loved tracks and a history without any album must be JSON"),
         .too_many_entries => return api.fail(res, .too_large, "a file holds at most 500,000 entries, send a larger one in parts"),
-        .too_many => return api.fail(res, .rate_limited, "5 imports are waiting already, try again when one is done"),
+        .too_many => return api.failWith(res, .rate_limited, "{d} imports are waiting already, try again when one is done", .{app.values().imports_waiting}),
         .queued => |id| {
             res.status = 202;
             try respondWithImport(context, req, res, caller.user_id, id);

@@ -36,6 +36,16 @@ pub fn signedOut(res: *httpz.Response, conn: *pg.Conn) !void {
     return fail(res, .unauthorized, "missing or invalid token");
 }
 
+/// `fail` with a message that names a limit.
+pub fn failWith(res: *httpz.Response, code: Code, comptime format: []const u8, args: anytype) !void {
+    return fail(res, code, try std.fmt.allocPrint(res.arena, format, args));
+}
+
+/// The answer to something new while its switch is off.
+pub fn turnedOff(res: *httpz.Response, comptime what: []const u8) !void {
+    return fail(res, .forbidden, what ++ " are turned off here");
+}
+
 pub fn fail(res: *httpz.Response, code: Code, message: []const u8) !void {
     res.status = code.status();
     try res.json(.{ .@"error" = .{ .code = @tagName(code), .message = message } }, .{});

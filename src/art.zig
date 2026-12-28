@@ -3,8 +3,10 @@
 //! own plays and profiles come from where `objects` keeps them.
 const std = @import("std");
 const httpz = @import("httpz");
+const pg = @import("pg");
 const api = @import("api/common.zig");
 const auth = @import("auth.zig");
+const catalog = @import("catalog.zig");
 const corrections = @import("corrections.zig");
 const covers = @import("covers.zig");
 const db = @import("db/db.zig");
@@ -160,6 +162,15 @@ fn liebeUrl(arena: Allocator, base: []const u8, artist: []const u8, album: ?[]co
     return url.items;
 }
 
+/// Answers with the picture an admin gave the item, if there is one.
+fn chosen(conn: *pg.Conn, res: *httpz.Response, comptime kind: catalog.Kind, id: i64) !bool {
+    const Stored = struct { image: []const u8 };
+    const item = if (kind == .artists) try catalog.followArtist(conn, id) else id;
+    const stored = try db.one(Stored, conn, res.arena, "select image from item_pictures where kind = '" ++ @tagName(kind) ++ "' and item_id = $1", .{item}) orelse return false;
+    send(res, .{ .source = "admin", .content_type = imageType(stored.image) orelse return error.NotAnImage, .body = stored.image });
+    return true;
+}
+
 fn albumArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const app = context.app;
     const id = std.fmt.parseInt(i64, req.param("id").?, 10) catch return api.fail(res, .not_found, "no such album");
@@ -168,6 +179,7 @@ fn albumArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
     const album = blk: {
         const conn = try app.pool.acquire();
         defer app.pool.release(conn);
+        if (try chosen(conn, res, .albums, id)) return;
         break :blk try db.one(Album, conn, req.arena, "select a.name, al.title, al.mbid::text from albums al join artists a on a.id = al.artist_id where al.id = $1", .{id}) orelse
             return api.fail(res, .not_found, "no such album");
     };
@@ -212,9 +224,10 @@ fn setCover(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
         .no_track => try api.fail(res, .not_found, "no such track"),
         .not_image => try api.fail(res, .invalid_request, "send a JPEG, PNG or WebP image"),
         .too_large => try api.fail(res, .invalid_request, "a cover is at most 1 MB"),
-        .full => try api.fail(res, .invalid_request, "your covers use all of their 100 MB, remove some first"),
+        .turned_off => try api.turnedOff(res, "new pictures"),
+        .full => try api.failWith(res, .invalid_request, "your covers use all of their {d} MB, remove some first", .{context.app.values().covers_bytes / (1024 * 1024)}),
         .unavailable => try api.fail(res, .internal, "images cannot be stored right now, try again later"),
-        .too_many => try api.fail(res, .rate_limited, "at most 500 new covers an hour, try again later"),
+        .too_many => try api.failWith(res, .rate_limited, "at most {d} new covers an hour, try again later", .{context.app.values().covers_per_hour}),
     }
 }
 
@@ -236,6 +249,7 @@ fn artistArt(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
     const artist = blk: {
         const conn = try app.pool.acquire();
         defer app.pool.release(conn);
+        if (try chosen(conn, res, .artists, id)) return;
         break :blk try db.one(Artist, conn, req.arena, "select a.name from artists x join artists a on a.id = coalesce(x.redirect_id, x.id) where x.id = $1", .{id}) orelse
             return api.fail(res, .not_found, "no such artist");
     };

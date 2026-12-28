@@ -59,6 +59,7 @@ fn authorize(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
     const caller = try context.require(req, res, .session) orelse return;
     const service = try serviceOf(req, res) orelse return;
     if (!connections.available(context.app)) return api.fail(res, .not_found, "this service cannot be connected here");
+    if (!context.app.values().connections) return api.turnedOff(res, "new connections");
     const body = api.parseBody(struct { client_id: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected client_id");
     if (!connections.validClientId(service, body.client_id)) return api.fail(res, .invalid_request, "this is not the client id of an app at the service");
     if (try connections.paused(context.app, service, body.client_id)) return api.fail(res, .unavailable, "the service takes no requests of this app for now, try again later");
@@ -75,6 +76,7 @@ fn connect(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
     const caller = try context.require(req, res, .session) orelse return;
     const service = try serviceOf(req, res) orelse return;
     if (!connections.available(context.app)) return api.fail(res, .not_found, "this service cannot be connected here");
+    if (!context.app.values().connections) return api.turnedOff(res, "new connections");
     const body = api.parseBody(struct { code: []const u8, state: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected code and state");
     switch (try connections.finish(context.app, req.arena, caller.user_id, service, body.state, body.code)) {
         .connected => res.status = 204,

@@ -77,7 +77,6 @@ pub fn current(conn: *pg.Conn, arena: Allocator, user_ids: []const i64) ![]const
     return found;
 }
 
-pub const max_per_address = 20;
 const max_listeners = 4000;
 /// Open files kept for everything else: requests, the database and art.
 const reserved_files = 700;
@@ -155,7 +154,7 @@ pub const Live = struct {
         if (live.listeners.items.len + live.opening.items.len >= @min(max_listeners, files.cur -| reserved_files)) return false;
         var same = std.mem.countScalar(u64, live.opening.items, address);
         for (live.listeners.items) |listener| same += @intFromBool(listener.address == address);
-        if (same >= max_per_address) return false;
+        if (same >= app.values().streams_per_address) return false;
         if (live.task == null) live.task = try app.io.concurrent(run, .{ live, app });
         try live.opening.append(app.allocator, address);
         return true;
@@ -242,7 +241,7 @@ const Answer = struct {
             try answer.seen.put(arena, user.user_id, .{ .is_private = user.is_private, .own = own, .public = if (user.is_hidden) try event(arena, null) else own });
         }
         const Token = struct { id: i64 };
-        if (tokens.len > 0) for (try db.all(Token, conn, arena, "select id from tokens where id = any($1::bigint[]) and (expires_at is null or expires_at > now())", .{tokens})) |token| {
+        if (tokens.len > 0) for (try db.all(Token, conn, arena, "select t.id from tokens t join users u on u.id = t.user_id where t.id = any($1::bigint[]) and (t.expires_at is null or t.expires_at > now()) and u.suspended_at is null", .{tokens})) |token| {
             try answer.valid.put(arena, token.id, {});
         };
         return answer;

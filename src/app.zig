@@ -23,6 +23,8 @@ const art = @import("art.zig");
 const oauth = @import("api/oauth.zig");
 const connections_api = @import("api/connections.zig");
 const admin = @import("api/admin.zig");
+const site = @import("api/site.zig");
+const settings = @import("settings.zig");
 const live = @import("live.zig");
 const auth = @import("auth.zig");
 
@@ -42,6 +44,7 @@ pub const App = struct {
     /// Upstream art fetches under way, and how long each may take.
     art_fetches: art.Fetches = .{},
     art_timeout: std.Io.Duration = .fromSeconds(5),
+    settings: settings.Cache,
 
     pub fn init(io: std.Io, allocator: std.mem.Allocator, pool: *pg.Pool, config: Config) App {
         return .{
@@ -50,7 +53,13 @@ pub const App = struct {
             .pool = pool,
             .config = config,
             .http_client = .{ .io = io, .allocator = allocator },
+            .settings = .{ .values = .from(config) },
         };
+    }
+
+    /// The switches and limits that hold now.
+    pub fn values(app: *App) settings.Values {
+        return app.settings.current(app.io);
     }
 
     pub fn deinit(app: *App) void {
@@ -59,6 +68,7 @@ pub const App = struct {
     }
 
     pub fn dispatch(app: *App, action: httpz.Action(*RequestContext), req: *httpz.Request, res: *httpz.Response) !void {
+        app.settings.refresh(app);
         var context: RequestContext = .{ .app = app };
         // A browser hides every other header from a page on another origin.
         if (app.config.cors_origin != null) res.header("Access-Control-Expose-Headers", "ETag, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset-In");
@@ -176,13 +186,13 @@ pub const RequestContext = struct {
     /// sent. Keys are public and free to make, so more of them from one address buy nothing.
     /// The response says how much is left.
     pub fn countRead(context: *RequestContext, req: *httpz.Request, res: *httpz.Response, key: ?[]const u8) !struct { allowed: bool, known_key: bool } {
-        const config = context.app.config;
+        const values = context.app.values();
         const ip = try context.clientIp(req);
         const conn = try context.app.pool.acquire();
         defer context.app.pool.release(conn);
         // Parsing first keeps bytes the database would reject out of the query.
         const known = if (key) |client_id| auth.parseSecret(client_id) != null and try oauth.appExists(conn, client_id) else false;
-        const limit = if (known) config.key_rate else config.anon_rate;
+        const limit = if (known) values.key_rate else values.anon_rate;
         if (limit == 0) return .{ .allowed = true, .known_key = known };
         const bucket = try std.fmt.allocPrint(req.arena, "{s}:{s}", .{ if (known) "key" else "read", ip });
         // Unknown keys are counted too, or guessing them would be free.
@@ -285,6 +295,7 @@ pub fn initServer(server: *Server, app: *App) !void {
     oauth.routes(router);
     connections_api.routes(router);
     admin.routes(router);
+    site.routes(router);
 }
 
 fn openapi(_: *RequestContext, _: *httpz.Request, res: *httpz.Response) !void {

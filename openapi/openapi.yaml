@@ -66,6 +66,32 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "403":
           "$ref": "#/components/responses/Forbidden"
+  /v1/auth/reset:
+    post:
+      operationId: resetPassword
+      summary: "Set a password with a link of an admin"
+      description: "It works once, and ends every session, player and app of the account."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["token", "new_password"]
+              properties:
+                token:
+                  type: string
+                new_password:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
   /v1/me:
     get:
       operationId: getMe
@@ -190,6 +216,12 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "429":
           "$ref": "#/components/responses/RateLimited"
+        "409":
+          description: "The only owner of the site cannot leave"
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
   /v1/me/avatar:
     put:
       operationId: setAvatar
@@ -1712,8 +1744,8 @@ paths:
   /v1/admin/overview:
     get:
       operationId: adminOverview
-      summary: "Numbers about this server"
-      description: "Needs a session token of an admin. A week is the last 7 days."
+      summary: "The state of this server"
+      description: "Needs a session token of an admin. A week is the last 7 days. An import has failed when it is not done after a day. `environment` only says what is set on the server."
       security:
         - bearer: []
       responses:
@@ -1723,16 +1755,16 @@ paths:
             application/json:
               schema:
                 type: object
-                required: ["users", "new_users", "active_users", "listening_now", "plays_day", "plays_week", "lookups_waiting", "imports_waiting"]
+                required: ["users", "new_users", "suspended", "active_users", "listening_now", "plays_day", "plays_week", "lookups_waiting", "imports_waiting", "imports_failed", "connections", "connections_failing", "database_bytes", "worker_running", "environment"]
                 properties:
                   users:
                     type: integer
                   new_users:
                     type: integer
-                    description: Registered in the last week
+                  suspended:
+                    type: integer
                   active_users:
                     type: integer
-                    description: With a play in the last week
                   listening_now:
                     type: integer
                   plays_day:
@@ -1741,9 +1773,34 @@ paths:
                     type: integer
                   lookups_waiting:
                     type: integer
-                    description: Tracks the worker has yet to look up
                   imports_waiting:
                     type: integer
+                  imports_failed:
+                    type: integer
+                  connections:
+                    type: integer
+                  connections_failing:
+                    type: integer
+                  database_bytes:
+                    type: integer
+                  worker_running:
+                    type: boolean
+                  environment:
+                    type: object
+                    required: ["connections_key", "bucket", "musicbrainz_mirror", "public_url", "web_url", "trust_proxy"]
+                    properties:
+                      connections_key:
+                        type: boolean
+                      bucket:
+                        type: boolean
+                      musicbrainz_mirror:
+                        type: boolean
+                      public_url:
+                        type: boolean
+                      web_url:
+                        type: boolean
+                      trust_proxy:
+                        type: boolean
         "304":
           "$ref": "#/components/responses/NotModified"
         "401":
@@ -1754,7 +1811,7 @@ paths:
     get:
       operationId: listAdmins
       summary: "Everyone who is an admin"
-      description: "Needs a session token of an admin."
+      description: "Needs a session token of an owner."
       security:
         - bearer: []
       responses:
@@ -1770,7 +1827,7 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: ["username", "display_name", "avatar"]
+                      required: ["username", "display_name", "avatar", "role"]
                       properties:
                         username:
                           type: string
@@ -1778,6 +1835,9 @@ paths:
                           type: ["string", "null"]
                         avatar:
                           type: ["string", "null"]
+                        role:
+                          type: string
+                          enum: ["owner", "moderator"]
         "304":
           "$ref": "#/components/responses/NotModified"
         "401":
@@ -1786,26 +1846,41 @@ paths:
           "$ref": "#/components/responses/Forbidden"
   "/v1/admin/admins/{username}":
     put:
-      operationId: addAdmin
-      summary: "Make someone an admin"
-      description: "Needs a session token of an admin. It also finds private users."
+      operationId: setAdmin
+      summary: "Make someone an owner or a moderator"
+      description: "Needs a session token of an owner. Moderators look after content and suspensions, owners after everything. It also finds private users. One owner always stays."
       security:
         - bearer: []
       parameters:
         - "$ref": "#/components/parameters/Username"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["role"]
+              properties:
+                role:
+                  type: string
+                  enum: ["owner", "moderator"]
       responses:
         "204":
           description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
           "$ref": "#/components/responses/Forbidden"
         "404":
           "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
     delete:
       operationId: removeAdmin
       summary: "Make someone no longer an admin"
-      description: "Needs a session token of an admin, who can also remove themselves. The last admin stays."
+      description: "Needs a session token of an owner. Owners can also remove themselves, but not the last one."
       security:
         - bearer: []
       parameters:
@@ -1821,6 +1896,1155 @@ paths:
           "$ref": "#/components/responses/NotFound"
         "409":
           "$ref": "#/components/responses/Conflict"
+  /v1/admin/users:
+    get:
+      operationId: adminListUsers
+      summary: "Accounts, newest first"
+      description: "Needs a session token of an admin. `q` is the start of a username or a part of a display name."
+      security:
+        - bearer: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: before
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: filter
+          in: query
+          schema:
+            type: string
+            enum: ["all", "suspended", "staff"]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items", "next"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: ["id", "username", "display_name", "avatar", "role", "is_private", "suspended_at", "created_at"]
+                      properties:
+                        id:
+                          type: integer
+                        username:
+                          type: string
+                        display_name:
+                          type: ["string", "null"]
+                        avatar:
+                          type: ["string", "null"]
+                        role:
+                          type: ["string", "null"]
+                        is_private:
+                          type: boolean
+                        suspended_at:
+                          type: ["integer", "null"]
+                        created_at:
+                          type: integer
+                  next:
+                    type: ["integer", "null"]
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/admin/users/{username}":
+    get:
+      operationId: adminGetUser
+      summary: "One account"
+      description: "Needs a session token of an admin. It says how much there is, also of private users, and never what they play."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["id", "username", "display_name", "avatar", "banner", "about", "accent", "country", "role", "is_private", "suspended_at", "suspended_reason", "created_at", "last_play_at", "plays", "shouts", "playlists", "followers", "following", "players", "sessions", "apps", "connections"]
+                properties:
+                  id:
+                    type: integer
+                  username:
+                    type: string
+                  display_name:
+                    type: ["string", "null"]
+                  avatar:
+                    type: ["string", "null"]
+                  banner:
+                    type: ["string", "null"]
+                  about:
+                    type: ["string", "null"]
+                  accent:
+                    type: ["string", "null"]
+                  country:
+                    type: ["string", "null"]
+                  role:
+                    type: ["string", "null"]
+                  is_private:
+                    type: boolean
+                  suspended_at:
+                    type: ["integer", "null"]
+                  suspended_reason:
+                    type: ["string", "null"]
+                  created_at:
+                    type: integer
+                  last_play_at:
+                    type: ["integer", "null"]
+                  plays:
+                    type: integer
+                  shouts:
+                    type: integer
+                  playlists:
+                    type: integer
+                  followers:
+                    type: integer
+                  following:
+                    type: integer
+                  players:
+                    type: integer
+                  sessions:
+                    type: integer
+                  apps:
+                    type: integer
+                  connections:
+                    type: integer
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    patch:
+      operationId: adminEditUser
+      summary: "Change what a profile says"
+      description: "Needs a session token of an owner. The fields are those of PATCH /v1/me."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                display_name:
+                  type: string
+                about:
+                  type: string
+                accent:
+                  type: string
+                country:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+    delete:
+      operationId: adminDeleteUser
+      summary: "Delete an account with everything in it"
+      description: "Needs a session token of an owner. Not the own one, and not that of an admin."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+  "/v1/admin/users/{username}/avatar":
+    delete:
+      operationId: adminRemoveAvatar
+      summary: "Remove someone's avatar"
+      description: "Needs a session token of an admin. Only owners can do it to an admin."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/admin/users/{username}/banner":
+    delete:
+      operationId: adminRemoveBanner
+      summary: "Remove someone's banner"
+      description: "Needs a session token of an admin. Only owners can do it to an admin."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/admin/users/{username}/suspension":
+    put:
+      operationId: suspendUser
+      summary: "Suspend an account"
+      description: "Needs a session token of an admin. Nobody sees it, and its password and tokens do not work, until this is lifted. Who signs in with the right password learns the reason. Only owners can suspend an admin."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+    delete:
+      operationId: unsuspendUser
+      summary: "Lift a suspension"
+      description: "Needs a session token of an admin. The account is as it was before."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+  "/v1/admin/users/{username}/sign-out":
+    post:
+      operationId: adminSignOut
+      summary: "End all sessions, players and apps of an account"
+      description: "Needs a session token of an owner."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/admin/users/{username}/reset":
+    post:
+      operationId: makePasswordReset
+      summary: "Make a link for a new password"
+      description: "Needs a session token of an owner. The token works once and for 24 hours, at POST /v1/auth/reset. A new one replaces the last."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["token", "expires_at"]
+                properties:
+                  token:
+                    type: string
+                  expires_at:
+                    type: integer
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/admin/shouts:
+    get:
+      operationId: adminListShouts
+      summary: "Shouts, newest first"
+      description: "Needs a session token of an admin. None that a private user wrote or got. `q` is a part of the text, or a username."
+      security:
+        - bearer: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: before
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items", "next"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: ["id", "author", "profile", "body", "created_at"]
+                      properties:
+                        id:
+                          type: integer
+                        author:
+                          type: object
+                          required: ["username", "display_name", "avatar"]
+                          properties:
+                            username:
+                              type: string
+                            display_name:
+                              type: ["string", "null"]
+                            avatar:
+                              type: ["string", "null"]
+                        profile:
+                          type: object
+                          required: ["username", "display_name", "avatar"]
+                          properties:
+                            username:
+                              type: string
+                            display_name:
+                              type: ["string", "null"]
+                            avatar:
+                              type: ["string", "null"]
+                        body:
+                          type: string
+                        created_at:
+                          type: integer
+                  next:
+                    type: ["integer", "null"]
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/admin/shouts/{id}":
+    delete:
+      operationId: adminDeleteShout
+      summary: "Delete a shout"
+      description: "Needs a session token of an admin."
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/admin/playlists:
+    get:
+      operationId: adminListPlaylists
+      summary: "Public playlists, newest first"
+      description: "Needs a session token of an admin. `q` is a part of the title or description, or the username of the owner."
+      security:
+        - bearer: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: before
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items", "next"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: ["id", "title", "description", "owner", "tracks", "created_at"]
+                      properties:
+                        id:
+                          type: integer
+                        title:
+                          type: string
+                        description:
+                          type: ["string", "null"]
+                        owner:
+                          type: object
+                          required: ["username", "display_name", "avatar"]
+                          properties:
+                            username:
+                              type: string
+                            display_name:
+                              type: ["string", "null"]
+                            avatar:
+                              type: ["string", "null"]
+                        tracks:
+                          type: integer
+                        created_at:
+                          type: integer
+                  next:
+                    type: ["integer", "null"]
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/admin/playlists/{id}":
+    patch:
+      operationId: adminEditPlaylist
+      summary: "Change the title or description of a public playlist"
+      description: "Needs a session token of an admin."
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: adminDeletePlaylist
+      summary: "Delete a public playlist"
+      description: "Needs a session token of an admin."
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/admin/apps:
+    get:
+      operationId: adminListApps
+      summary: "Registered apps, newest first"
+      description: "Needs a session token of an admin. `q` is a part of the name, or the username of the owner."
+      security:
+        - bearer: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: before
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items", "next"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: ["id", "name", "owner", "users", "created_at"]
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                        owner:
+                          type: object
+                          required: ["username", "display_name", "avatar"]
+                          properties:
+                            username:
+                              type: string
+                            display_name:
+                              type: ["string", "null"]
+                            avatar:
+                              type: ["string", "null"]
+                        users:
+                          type: integer
+                        created_at:
+                          type: integer
+                  next:
+                    type: ["integer", "null"]
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/admin/apps/{id}":
+    delete:
+      operationId: adminDeleteApp
+      summary: "Delete an app and all access it has"
+      description: "Needs a session token of an admin."
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/admin/{kind}/{id}":
+    get:
+      operationId: adminGetItem
+      summary: "An artist, album or track with what admins can change"
+      description: "Needs a session token of an owner. An artist has `name`, `country`, `genres` and `state`; an album `title`, `artist` and `release_year`; a track also `duration_ms`, `genres` and `state`. `fixed` means that lookups leave it alone. `has_picture` is about one that an admin set."
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums", "tracks"]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  title:
+                    type: string
+                  artist:
+                    type: object
+                    required: ["id", "name"]
+                    properties:
+                      id:
+                        type: integer
+                      name:
+                        type: string
+                  mbid:
+                    type: ["string", "null"]
+                  country:
+                    type: ["string", "null"]
+                  release_year:
+                    type: ["integer", "null"]
+                  duration_ms:
+                    type: ["integer", "null"]
+                  genres:
+                    type: array
+                    items:
+                      type: string
+                  fixed:
+                    type: boolean
+                  state:
+                    type: string
+                  plays:
+                    type: integer
+                  has_picture:
+                    type: boolean
+                  other_names:
+                    type: array
+                    items:
+                      type: object
+                      required: ["id", "name"]
+                      properties:
+                        id:
+                          type: ["integer", "null"]
+                        name:
+                          type: string
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    patch:
+      operationId: adminEditItem
+      summary: "Change an artist, album or track for everyone"
+      description: "Needs a session token of an owner. Empty text or 0 is for none. Lookups no longer change it, and its old name keeps leading to it. A renamed artist gets another id. A name that another one has is a conflict: merge them."
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums", "tracks"]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                title:
+                  type: string
+                country:
+                  type: string
+                mbid:
+                  type: string
+                release_year:
+                  type: integer
+                duration_ms:
+                  type: integer
+                genres:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["id"]
+                properties:
+                  id:
+                    type: integer
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+  "/v1/admin/{kind}/{id}/merge":
+    post:
+      operationId: mergeItem
+      summary: "Make an item part of another one"
+      description: "Needs a session token of an owner. Plays, loves, covers and playlists go along. Albums and tracks must be of the same artist."
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums", "tracks"]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["into"]
+              properties:
+                into:
+                  type: integer
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["id"]
+                properties:
+                  id:
+                    type: integer
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+  "/v1/admin/{kind}/{id}/lookup":
+    post:
+      operationId: lookUpItem
+      summary: "Look an artist or track up again"
+      description: "Needs a session token of an owner. Lookups may change it again."
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "tracks"]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/admin/{kind}/{id}/picture":
+    put:
+      operationId: setItemPicture
+      summary: "Set the picture of an artist or album"
+      description: "Needs a session token of an owner. At most 1 MB."
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums"]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: removeItemPicture
+      summary: "Go back to the picture that art sources have"
+      description: "Needs a session token of an owner."
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums"]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/admin/artists/{id}/split":
+    post:
+      operationId: splitArtist
+      summary: "Take another name of an artist apart again"
+      description: "Needs a session token of an owner. The id is that of the other name."
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/admin/settings:
+    get:
+      operationId: listSettings
+      summary: "Everything that can be set while the server runs"
+      description: "Needs a session token of an owner. Bounds are of the number, or of the length of a text."
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                        type:
+                          type: string
+                          enum: ["switch", "number", "text", "color", "choice"]
+                        value:
+                          description: Any
+                        default:
+                          description: Any
+                        min:
+                          type: integer
+                        max:
+                          type: integer
+                        choices:
+                          type: array
+                          items:
+                            type: string
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+    patch:
+      operationId: changeSettings
+      summary: "Change settings"
+      description: "Needs a session token of an owner. null goes back to the default. With one that is not allowed, none is changed."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["changes"]
+              properties:
+                changes:
+                  type: object
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  /v1/admin/log:
+    get:
+      operationId: listAdminLog
+      summary: "What admins did, newest first"
+      description: "Needs a session token of an owner."
+      security:
+        - bearer: []
+      parameters:
+        - name: before
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items", "next"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: ["id", "at", "admin", "action", "target", "detail"]
+                      properties:
+                        id:
+                          type: integer
+                        at:
+                          type: integer
+                        admin:
+                          type: string
+                        action:
+                          type: string
+                        target:
+                          type: ["string", "null"]
+                        detail:
+                          type: ["string", "null"]
+                  next:
+                    type: ["integer", "null"]
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  /v1/site:
+    get:
+      operationId: getSite
+      summary: "What a website shows and allows"
+      description: "Empty texts are for the website to fill. Without a banner there is null."
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["name", "description", "home_title", "home_text", "footer_text", "address", "accent", "banner", "features", "limits"]
+                properties:
+                  name:
+                    type: string
+                  description:
+                    type: string
+                  home_title:
+                    type: string
+                  home_text:
+                    type: string
+                  footer_text:
+                    type: string
+                  address:
+                    type: string
+                  accent:
+                    type: string
+                  banner:
+                    type: ["object", "null"]
+                    required: ["text", "link", "tone"]
+                    properties:
+                      text:
+                        type: string
+                      link:
+                        type: ["string", "null"]
+                      tone:
+                        type: string
+                        enum: ["info", "warning"]
+                  features:
+                    type: object
+                    required: ["sign_ups", "shouts", "playlists", "imports", "connections", "pictures", "apps"]
+                    properties:
+                      sign_ups:
+                        type: boolean
+                      shouts:
+                        type: boolean
+                      playlists:
+                        type: boolean
+                      imports:
+                        type: boolean
+                      connections:
+                        type: boolean
+                      pictures:
+                        type: boolean
+                      apps:
+                        type: boolean
+                  limits:
+                    type: object
+                    required: ["shout_length", "about_length", "playlist_tracks", "playlist_members", "picture_bytes"]
+                    properties:
+                      shout_length:
+                        type: integer
+                      about_length:
+                        type: integer
+                      playlist_tracks:
+                        type: integer
+                      playlist_members:
+                        type: integer
+                      picture_bytes:
+                        type: integer
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
   "/v1/me/following/activity":
     get:
       operationId: followingActivity
@@ -3442,7 +4666,7 @@ components:
           description: "8 to 128 bytes"
     User:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "accent", "banner_color", "country", "widget", "is_private", "is_admin", "created_at"]
+      required: ["username", "display_name", "avatar", "banner", "accent", "banner_color", "country", "widget", "is_private", "is_admin", "role", "created_at"]
       properties:
         username:
           type: string
@@ -3472,6 +4696,9 @@ components:
                   enum: ["everyone", "me"]
         is_admin:
           type: boolean
+        role:
+          type: ["string", "null"]
+          description: "owner, moderator or null"
         is_private:
           type: boolean
         created_at:

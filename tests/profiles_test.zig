@@ -65,7 +65,7 @@ test "about is kept as typed, for the profile only" {
     try expectString("# Hi\n\n<script>alert(1)</script>\t**bold**", (try t.parse(About, try t.json(.GET, "/v1/users/ada", null, null))).about.?);
     try expect(std.mem.find(u8, (try t.json(.GET, "/v1/me/export", user.token, null)).body, "**bold**") != null);
 
-    const long = try t.arena.allocator().alloc(u8, femme.profiles.max_about + 1);
+    const long = try t.arena.allocator().alloc(u8, t.app.values().about_length + 1);
     @memset(long, 'x');
     for ([_][]const u8{ long, "nul\x00" }) |bad| try expectEqual(400, (try change(t, user.token, .{ .about = bad })).status);
     try expectEqual(200, (try change(t, user.token, .{ .about = long[1..] })).status);
@@ -205,7 +205,7 @@ test "an avatar and a banner show, change and go" {
     try expect(!std.mem.eql(u8, first.avatar.?, (try profile(t, "ada", null)).avatar.?));
     try expectEqual(404, (try t.request(.GET, first.avatar.?, &.{}, null)).status);
 
-    const large = try t.arena.allocator().alloc(u8, femme.profiles.max_image + 1);
+    const large = try t.arena.allocator().alloc(u8, t.app.values().picture_bytes + 1);
     @memset(large, 0);
     @memcpy(large[0..jpeg.len], jpeg);
     for ([_][]const u8{ "<svg onload=alert(1)>", "", large }) |bad| try expectEqual(400, try put(t, "/v1/me/avatar", user.token, bad));

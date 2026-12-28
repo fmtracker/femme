@@ -25,6 +25,7 @@ pub const search = @import("search.zig");
 pub const imports = @import("imports.zig");
 pub const live = @import("live.zig");
 pub const connections = @import("connections.zig");
+pub const settings = @import("settings.zig");
 
 pub const Command = union(enum) { serve, migrate, worker, split: i64, admin: []const u8 };
 
@@ -48,7 +49,8 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
         },
         .admin => |name| {
             try db.checkSchema(conns, &db.migrations);
-            if (try conns.exec("update users set is_admin = true where username_key = lower($1)", .{name}) != 1) return error.NoSuchUser;
+            // Also the way back when every owner is suspended.
+            if (try conns.exec("update users set role = 'owner', is_private = coalesce(private_before, is_private), suspended_at = null, suspended_reason = null, private_before = null where username_key = lower($1)", .{name}) != 1) return error.NoSuchUser;
             std.log.info("{s} is an admin", .{name});
         },
         .serve => {
@@ -56,6 +58,8 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
             var state: app.App = .init(io, gpa, conns, config);
             defer state.deinit();
             var server: app.Server = undefined;
+            // Before the first request, which must not find a switch in the wrong place.
+            try state.settings.read(&state);
             try app.initServer(&server, &state);
             defer server.deinit();
             std.log.info("listening on {f}", .{config.listen});
@@ -65,6 +69,7 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
             try db.checkSchema(conns, &db.migrations);
             var state: app.App = .init(io, gpa, conns, config);
             defer state.deinit();
+            try state.settings.read(&state);
             try worker.run(&state, .{});
         },
     }
@@ -108,4 +113,5 @@ test {
     _ = profiles;
     _ = s3;
     _ = imports;
+    _ = settings;
 }

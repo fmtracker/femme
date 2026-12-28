@@ -16,8 +16,6 @@ const log = std.log.scoped(.imports);
 const Allocator = std.mem.Allocator;
 
 pub const max_file = 32 * 1024 * 1024;
-/// Unfinished imports one user may have.
-pub const max_waiting = 5;
 const part_entries = 500;
 /// Per file. Millions of rows of a few bytes would fill the memory.
 const max_entries = 500_000;
@@ -535,7 +533,7 @@ pub fn queue(app: *App, arena: Allocator, user_id: i64, file: []const u8) !Outco
     const import = try db.one(Row, conn, arena,
         \\insert into imports (user_id, total, ignored)
         \\select $1, $2, $3 where (select count(*) from imports where user_id = $1 and finished_at is null) < $4::int returning id
-    , .{ user_id, total, parsed.ignored, @as(i32, max_waiting) }) orelse {
+    , .{ user_id, total, parsed.ignored, @as(i32, @intCast(app.values().imports_waiting)) }) orelse {
         try conn.rollback();
         return .too_many;
     };

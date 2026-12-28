@@ -114,19 +114,17 @@ fn passwordMatches(app: *App, hash: []const u8, password: []const u8) !bool {
     return true;
 }
 
-pub const Account = struct { id: i64, username: []const u8, is_private: bool, created_at: i64, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8, country: ?[]const u8, is_admin: bool, widget_hidden: bool, widget_color: []const u8, widget_visualizer: []const u8, widget_background: []const u8, widget_cover: bool, widget_client: bool };
+pub const Account = struct { id: i64, username: []const u8, is_private: bool, created_at: i64, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8, country: ?[]const u8, role: ?[]const u8, widget_hidden: bool, widget_color: []const u8, widget_visualizer: []const u8, widget_background: []const u8, widget_cover: bool, widget_client: bool };
 
 pub const account_columns = "id, username, is_private, extract(epoch from created_at)::bigint, display_name, " ++
     profiles.address(.avatar, "users.id") ++ ", " ++ profiles.address(.banner, "users.id") ++ ", accent, " ++ profiles.banner_color ++
-    ", country, is_admin, widget_hidden, " ++ profiles.widget_columns;
+    ", country, role, widget_hidden, " ++ profiles.widget_columns;
 
 pub const LoginError = error{ BadCredentials, RateLimited };
 
-/// A verified password: the account and the hash it was checked against.
-pub const Login = struct { id: i64, username: []const u8, is_private: bool, created_at: i64, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8, country: ?[]const u8, is_admin: bool, widget_hidden: bool, widget_color: []const u8, widget_visualizer: []const u8, widget_background: []const u8, widget_cover: bool, widget_client: bool, password_hash: []const u8 };
-
-/// Failures one client address may make across all usernames in 15 minutes.
-const max_failures_per_address = 50;
+/// A verified password: the account and the hash it was checked against. `suspended` is why the
+/// account may not be used, empty without a reason.
+pub const Login = struct { id: i64, username: []const u8, is_private: bool, created_at: i64, display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, accent: ?[]const u8, banner_color: ?[]const u8, country: ?[]const u8, role: ?[]const u8, widget_hidden: bool, widget_color: []const u8, widget_visualizer: []const u8, widget_background: []const u8, widget_cover: bool, widget_client: bool, password_hash: []const u8, suspended: ?[]const u8 };
 
 /// Checks a username and password, counting failures per client address and per name and address.
 pub fn login(app: *App, arena: Allocator, username: []const u8, password: []const u8, ip: []const u8) !Login {
@@ -141,10 +139,10 @@ pub fn login(app: *App, arena: Allocator, username: []const u8, password: []cons
         defer app.pool.release(conn);
         // Counted before the check so concurrent guesses cannot slip past the limit. The address
         // comes first: once it is refused it creates no more name buckets.
-        if (try hit(conn, address, 15 * 60) > max_failures_per_address) return error.RateLimited;
+        if (try hit(conn, address, 15 * 60) > app.values().login_failures) return error.RateLimited;
         if (try hit(conn, bucket, 15 * 60) > 10) return error.RateLimited;
         if (!valid) break :blk null;
-        break :blk try db.one(Login, conn, arena, "select " ++ account_columns ++ ", password_hash from users where username_key = $1", .{key});
+        break :blk try db.one(Login, conn, arena, "select " ++ account_columns ++ ", password_hash, case when suspended_at is not null then coalesce(suspended_reason, '') end from users where username_key = $1", .{key});
     };
     // No connection is held while waiting for a hash slot.
     const matches = try passwordMatches(app, if (found) |row| row.password_hash else dummy_hash, password);
@@ -220,14 +218,14 @@ pub fn holdToken(conn: *pg.Conn, caller: Identity) !bool {
     return try conn.exec("select 1 from tokens where id = $1", .{caller.token_id}) == 1;
 }
 
-/// A token for a login, unless the password changed since it was verified.
+/// A token for a login, unless the password changed since it was verified or the account is suspended.
 pub fn createLoginToken(app: *App, conn: *pg.Conn, account: Login, kind: TokenKind) !?Token {
     const secret = try newSecret(app.io);
     // The share lock makes a concurrent password change either see this token or be seen here.
     var row = try conn.row(
         \\insert into tokens (user_id, kind, token_hash, expires_at)
         \\select u.id, $2::text, $3, case when $2::text = 'session' then now() + interval '30 days' end
-        \\from (select id from users where id = $1 and password_hash = $4 for share) u
+        \\from (select id from users where id = $1 and password_hash = $4 and suspended_at is null for share) u
         \\returning id, extract(epoch from created_at)::bigint
     , .{ account.id, @tagName(kind), &tokenHash(secret), account.password_hash }) orelse return null;
     const token: Token = .{ .id = try row.get(i64, 0), .created_at = try row.get(i64, 1), .text = std.fmt.bytesToHex(secret, .lower) };
@@ -242,13 +240,13 @@ pub fn createAppToken(app: *App, conn: *pg.Conn, user_id: i64, app_id: i64, scop
     return std.fmt.bytesToHex(secret, .lower);
 }
 
-/// The identity behind a live token, or null when it is malformed, unknown or expired.
+/// The identity behind a live token, or null when it is malformed, unknown, expired or of a suspended account.
 pub fn authenticate(conn: *pg.Conn, arena: Allocator, text: []const u8) !?Identity {
     const secret = parseSecret(text) orelse return null;
     const Row = struct { user_id: i64, token_id: i64, kind: []const u8, username: []const u8, scope: ?[]const u8 };
     const row = try db.one(Row, conn, arena,
         \\select u.id, t.id, t.kind, u.username, t.scope from tokens t join users u on u.id = t.user_id
-        \\where t.token_hash = $1 and (t.expires_at is null or t.expires_at > now())
+        \\where t.token_hash = $1 and (t.expires_at is null or t.expires_at > now()) and u.suspended_at is null
     , .{&tokenHash(secret)}) orelse return null;
     return .{
         .user_id = row.user_id,

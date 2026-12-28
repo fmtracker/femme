@@ -189,7 +189,7 @@ test "one address holds a limited number of streams, and a closed one frees its 
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
     _ = try t.user("eve");
-    var watchers: [femme.live.max_per_address]Watcher = undefined;
+    var watchers: [20]Watcher = undefined;
     var open: usize = 0;
     defer for (watchers[0..open]) |*watcher| watcher.close();
     for (&watchers) |*watcher| {

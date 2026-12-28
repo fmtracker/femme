@@ -12,7 +12,6 @@ const RequestContext = @import("../app.zig").RequestContext;
 
 const Allocator = std.mem.Allocator;
 
-const max_apps = 10;
 const max_redirect_uris = 5;
 const code_lifetime_seconds = 10 * 60;
 const poll_interval_seconds = 5;
@@ -169,6 +168,8 @@ const AppInput = struct { name: []const u8, redirect_uris: []const []const u8 = 
 
 fn createApp(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
+    const values = context.app.values();
+    if (!values.apps) return api.turnedOff(res, "new apps");
     const body = api.parseBody(AppInput, req) catch return api.fail(res, .invalid_request, "expected name and redirect_uris");
     if (body.name.len == 0 or body.name.len > 100 or !std.unicode.utf8ValidateSlice(body.name))
         return api.fail(res, .invalid_request, "names are 1 to 100 bytes");
@@ -191,9 +192,9 @@ fn createApp(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
         \\insert into apps (owner_id, name, client_id, redirect_uris)
         \\select $1, $2, $3, $4 where (select count(*) from apps where owner_id = $1) < $5
         \\returning id, extract(epoch from created_at)::bigint
-    , .{ caller.user_id, body.name, &client_id, uris, @as(i32, max_apps) }) orelse {
+    , .{ caller.user_id, body.name, &client_id, uris, @as(i32, @intCast(values.apps_per_user)) }) orelse {
         try conn.rollback();
-        return api.fail(res, .invalid_request, "at most 10 apps per account");
+        return api.failWith(res, .invalid_request, "at most {d} apps per account", .{values.apps_per_user});
     };
     try conn.commit();
     res.status = 201;

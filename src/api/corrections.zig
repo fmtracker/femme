@@ -22,7 +22,7 @@ fn add(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !voi
     if (from == null or to == null) return api.fail(res, .invalid_request, "names are 1 to 800 bytes of text; an album or track has an artist and a title, an artist has no title");
     switch (try corrections.add(context.app, req.arena, caller.user_id, body.kind, from.?, to.?)) {
         .same_name => return api.fail(res, .invalid_request, "that is the same name already; case and spaces make no difference"),
-        .full => return api.fail(res, .invalid_request, std.fmt.comptimePrint("at most {d} corrections", .{corrections.max_per_user})),
+        .full => return api.fail(res, .invalid_request, try std.fmt.allocPrint(res.arena, "at most {d} corrections", .{context.app.values().corrections_per_user})),
         .added => |id| {
             const conn = try context.app.pool.acquire();
             defer context.app.pool.release(conn);
