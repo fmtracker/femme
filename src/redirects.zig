@@ -16,7 +16,9 @@ pub fn join(conn: *pg.Conn, arena: Allocator, mbid: []const u8, name: []const u8
     const right = catalog.cleanText(name) orelse return;
     const Artist = struct { id: i64, name: []const u8 };
     const known = "select id, name from artists where mbid = $1 and redirect_id is null and not kept_apart" ++
-        " and match_key(name) in (select match_key(n) from unnest($2::text || $3::text[]) as n)";
+        " and match_key(name) in (select match_key(n) from unnest($2::text || $3::text[]) as n)" ++
+        // An admin chose that name.
+        " and (enrich_state <> 'fixed' or name_key = text_key($2::text))";
     if ((try db.all(Artist, conn, arena, known, .{ mbid, right, aliases })).len < 2) return settle(conn, arena, right);
 
     try conn.begin();
@@ -64,6 +66,8 @@ fn absorb(conn: *pg.Conn, arena: Allocator, right: []const u8, mbid: ?[]const u8
 
     // Looked up again if this is cut short after the commit.
     _ = try conn.exec("update artists set enrich_state = 'pending', enrich_after = now() where id = $1 and mbid is not null and enrich_state <> 'fixed'", .{to.id});
+    // Only an admin, who gives no id, joins what was kept apart.
+    if (mbid == null) _ = try conn.exec("update artists set kept_apart = false where id = $1", .{to.id});
     _ = try conn.exec("update artists set redirect_id = $1, enrich_state = 'done' where id = any($2::bigint[]) or redirect_id = any($2::bigint[])", .{ to.id, old });
     var gone_tracks: []const i64 = &.{};
     inline for (.{ catalog.Kind.tracks, catalog.Kind.albums }) |kind| {
@@ -171,16 +175,18 @@ pub fn split(conn: *pg.Conn, arena: Allocator, id: i64) !bool {
     _ = try conn.exec(taste.holding("select s.user_id from joined_plays j join scrobbles s on s.id = j.scrobble_id where j.artist_id = $1 union select user_id from joined_loves where artist_id = $1") ++
         "update users u set taste_dirty = true from held where u.id = held.id", .{id});
     // Looked up again for the genres.
-    _ = try conn.exec("update artists set redirect_id = null, kept_apart = true, enrich_state = 'pending', enrich_after = now() where id = $1", .{id});
+    _ = try conn.exec("update artists set redirect_id = null, kept_apart = true, enrich_state = case when mbid is null then 'waiting' else 'pending' end, enrich_after = now() where id = $1", .{id});
     inline for (.{ "track", "album" }) |one| {
         const table = one ++ "s";
+        // An admin may have changed the title since.
+        const renamed_since = " or o.id = (select item_id from title_aliases where kind = '" ++ table ++ "' and artist_id = $2 and title_key = ";
         _ = try conn.exec("insert into " ++ table ++ " (artist_id, title, title_key) select distinct on (text_key(title)) $1::bigint, title, text_key(title) from (" ++
             "select title from joined_plays where artist_id = $1 and kind = '" ++ table ++ "'" ++
             " union all select title from joined_loves where artist_id = $1 and kind = '" ++ table ++ "') x order by text_key(title) on conflict do nothing", .{id});
         // A user's own rules may have renamed them on arrival.
         const Ruled = struct { user_id: i64, title: []const u8, id: i64 };
         const renamed = try db.all(Ruled, conn, arena, "select distinct s.user_id, j.title, o.id from joined_plays j join scrobbles s on s.id = j.scrobble_id" ++
-            " join " ++ table ++ " o on o.artist_id = $2 and o.title_key = text_key(j.title)" ++
+            " join " ++ table ++ " o on o.artist_id = $2 and (o.title_key = text_key(j.title)" ++ renamed_since ++ "text_key(j.title)))" ++
             " where j.artist_id = $1 and j.kind = '" ++ table ++ "' and exists(select 1 from corrections where user_id = s.user_id)", .{ id, other.id });
         for (renamed) |play| {
             const now = try corrections.current(conn, arena, play.user_id, @field(catalog.Kind, table), play.id) orelse continue;
@@ -189,7 +195,7 @@ pub fn split(conn: *pg.Conn, arena: Allocator, id: i64) !bool {
         }
         // Not those that their user has moved elsewhere since.
         _ = try conn.exec("update scrobbles s set " ++ one ++ "_id = n.id from joined_plays j join " ++ table ++ " n on n.artist_id = $1 and n.title_key = text_key(j.title)" ++
-            " join " ++ table ++ " o on o.artist_id = $2 and o.title_key = n.title_key" ++
+            " join " ++ table ++ " o on o.artist_id = $2 and (o.title_key = n.title_key" ++ renamed_since ++ "n.title_key))" ++
             " where j.artist_id = $1 and j.kind = '" ++ table ++ "' and s.id = j.scrobble_id and s." ++ one ++ "_id = o.id", .{ id, other.id });
         _ = try conn.exec("insert into loves (user_id, kind, item_id, loved_at) select j.user_id, j.kind, n.id, j.loved_at from joined_loves j join " ++ table ++ " n" ++
             " on n.artist_id = $1 and n.title_key = text_key(j.title) where j.artist_id = $1 and j.kind = '" ++ table ++ "' on conflict do nothing", .{id});

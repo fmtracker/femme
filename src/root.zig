@@ -49,7 +49,8 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
         },
         .admin => |name| {
             try db.checkSchema(conns, &db.migrations);
-            if (try conns.exec("update users set role = 'owner' where username_key = lower($1)", .{name}) != 1) return error.NoSuchUser;
+            // Also the way back when every owner is suspended.
+            if (try conns.exec("update users set role = 'owner', is_private = coalesce(private_before, is_private), suspended_at = null, suspended_reason = null, private_before = null where username_key = lower($1)", .{name}) != 1) return error.NoSuchUser;
             std.log.info("{s} is an admin", .{name});
         },
         .serve => {
@@ -57,6 +58,8 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
             var state: app.App = .init(io, gpa, conns, config);
             defer state.deinit();
             var server: app.Server = undefined;
+            // Before the first request, which must not find a switch in the wrong place.
+            try state.settings.read(&state);
             try app.initServer(&server, &state);
             defer server.deinit();
             std.log.info("listening on {f}", .{config.listen});
@@ -66,6 +69,7 @@ pub fn run(command: Command, io: std.Io, gpa: std.mem.Allocator, config: Config)
             try db.checkSchema(conns, &db.migrations);
             var state: app.App = .init(io, gpa, conns, config);
             defer state.deinit();
+            try state.settings.read(&state);
             try worker.run(&state, .{});
         },
     }

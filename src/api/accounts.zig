@@ -244,7 +244,8 @@ fn setPrivacy(context: *RequestContext, user_id: i64, is_private: bool) !void {
     try conn.begin();
     errdefer db.rollback(conn);
     try holdForPrivacy(conn, user_id);
-    try writePrivacy(conn, user_id, is_private);
+    // Suspended while this waited: hidden either way until that is lifted, and then as asked for here.
+    if (try conn.exec("update users set private_before = $2 where id = $1 and suspended_at is not null", .{ user_id, is_private }) == 0) try writePrivacy(conn, user_id, is_private);
     try conn.commit();
 }
 
@@ -335,7 +336,24 @@ fn deleteMe(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
     const caller = try context.require(req, res, .session) orelse return;
     const body = api.parseBody(struct { password: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected password");
     _ = try checkPassword(context, req, res, caller.username, body.password, .forbidden) orelse return;
-    _ = try context.app.pool.exec("delete from users where id = $1", .{caller.user_id});
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    try conn.begin();
+    errdefer db.rollback(conn);
+    // Every admin is locked, as when roles change.
+    const Owner = struct { id: i64, active: bool };
+    const admins = try db.all(Owner, conn, req.arena, "select id, role = 'owner' and suspended_at is null from users where role is not null order by id for no key update", .{});
+    var others: usize = 0;
+    var owns = false;
+    for (admins) |admin| if (admin.active) {
+        if (admin.id == caller.user_id) owns = true else others += 1;
+    };
+    if (owns and others == 0) {
+        try conn.rollback();
+        return api.fail(res, .conflict, "you are the only owner of this site, make someone else one first");
+    }
+    _ = try conn.exec("delete from users where id = $1", .{caller.user_id});
+    try conn.commit();
     res.status = 204;
 }
 

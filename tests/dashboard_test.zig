@@ -1,4 +1,6 @@
 const std = @import("std");
+const femme = @import("femme");
+const Fake = @import("fake.zig").Fake;
 const harness = @import("harness.zig");
 
 const TestApp = harness.TestApp;
@@ -168,6 +170,13 @@ test "admins see how much a private user has, and nothing of what it is" {
     const Counts = struct { is_private: bool, plays: i64, shouts: i64, playlists: i64 };
     try expectEqual(Counts{ .is_private = true, .plays = 1, .shouts = 1, .playlists = 1 }, try t.parse(Counts, try t.json(.GET, "/v1/admin/users/ada", owner.token, null)));
     try expectEqual(404, (try t.json(.GET, "/v1/users/ada", owner.token, null)).status);
+    // Nor through the numbers of what was played.
+    const Plays = struct { plays: i64 };
+    for ([_][]const u8{
+        try path(t, "/v1/admin/artists/{d}", .{try idOf(t, artist_id, "Secret Artist")}),
+        try path(t, "/v1/admin/albums/{d}", .{try idOf(t, album_id, "Secret Album")}),
+        try path(t, "/v1/admin/tracks/{d}", .{try idOf(t, track_id, "Secret Track")}),
+    }) |item| try expectEqual(0, (try t.parse(Plays, try t.json(.GET, item, owner.token, null))).plays);
 }
 
 test "settings hold at once, within their bounds, all or none" {
@@ -297,6 +306,92 @@ test "a renamed artist takes everything along, and other names split off again" 
     try expectEqual(204, (try t.json(.POST, try path(t, "/v1/admin/artists/{d}/split", .{burial}), owner.token, null)).status);
     try expectEqual(404, (try t.json(.POST, try path(t, "/v1/admin/artists/{d}/split", .{burial}), owner.token, null)).status);
     try expectEqual(1, (try t.parse(Artist, try t.json(.GET, try path(t, "/v1/admin/artists/{d}", .{burial}), owner.token, null))).plays);
+}
+
+test "a correction to an old title leads to what an owner made of it" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const owner = try t.user("owner");
+    const ada = try t.user("ada");
+    try role(t, owner, "owner");
+    try play(t, ada, "Burial", "Arcangel", "Untrue", 1_700_000_000);
+    try play(t, ada, "Burial", "Arcangl", "Untrue", 1_700_001_000);
+    try expectEqual(200, (try t.json(.PATCH, try path(t, "/v1/admin/tracks/{d}", .{try idOf(t, track_id, "Arcangel")}), owner.token, .{ .title = "Archangel" })).status);
+    for ([_][]const u8{ "Arcangl", "Archangel" }) |from|
+        try expectEqual(201, (try t.json(.POST, "/v1/me/corrections", ada.token, .{ .kind = "tracks", .from = .{ .artist = "Burial", .title = from }, .to = .{ .artist = "Burial", .title = "Arcangel" } })).status);
+    try play(t, ada, "Burial", "Arcangel", "Untrue", 1_700_002_000);
+    try expectEqual(0, try t.count("select count(*) from tracks where title = 'Arcangel'"));
+    try expectEqual(3, try t.count("select count(*) from scrobbles s join tracks x on x.id = s.track_id where x.title = 'Archangel'"));
+}
+
+test "an artist goes back to an old name, and a split finds titles that changed since" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const owner = try t.user("owner");
+    const ada = try t.user("ada");
+    try role(t, owner, "owner");
+    try play(t, ada, "Burial", "Archangel", "Untrue", 1_700_000_000);
+    const first = try idOf(t, artist_id, "Burial");
+    const second = (try t.parse(Id, try t.json(.PATCH, try path(t, "/v1/admin/artists/{d}", .{first}), owner.token, .{ .name = "Buriall", .country = "GB" }))).id;
+    try play(t, ada, "Buriall", "Near Dark", "Untrue", 1_700_001_000);
+    const back = (try t.parse(Id, try t.json(.PATCH, try path(t, "/v1/admin/artists/{d}", .{second}), owner.token, .{ .name = "Burial" }))).id;
+    try expectEqual(first, back);
+    const Artist = struct { name: []const u8, country: ?[]const u8, plays: i64 };
+    const shown = try t.parse(Artist, try t.json(.GET, try path(t, "/v1/admin/artists/{d}", .{second}), owner.token, null));
+    try expectString("Burial", shown.name);
+    try expectString("GB", shown.country.?);
+    try expectEqual(2, shown.plays);
+
+    try play(t, ada, "Bjork", "Joga", "Homogenic", 1_700_002_000);
+    try play(t, ada, "Björk", "Hunter", "Homogenic", 1_700_003_000);
+    const bjork = try idOf(t, artist_id, "Bjork");
+    try expectEqual(200, (try t.json(.POST, try path(t, "/v1/admin/artists/{d}/merge", .{bjork}), owner.token, .{ .into = try idOf(t, artist_id, "Björk") })).status);
+    try expectEqual(200, (try t.json(.PATCH, try path(t, "/v1/admin/tracks/{d}", .{try idOf(t, track_id, "Joga")}), owner.token, .{ .title = "Jóga" })).status);
+    try expectEqual(204, (try t.json(.POST, try path(t, "/v1/admin/artists/{d}/split", .{bjork}), owner.token, null)).status);
+    try expectEqual(1, (try t.parse(Artist, try t.json(.GET, try path(t, "/v1/admin/artists/{d}", .{bjork}), owner.token, null))).plays);
+    // Without an id of MusicBrainz it waits for a track to give it one.
+    try expectEqual(0, try t.count("select count(*) from artists where enrich_state = 'pending' and mbid is null"));
+}
+
+test "a lookup of another name leaves an artist alone that an owner has set" {
+    const mbid = "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d";
+    const upstream = try Fake.start(allocator, &.{.{ .match = "/ws/2/artist/", .body = "{\"id\":\"" ++ mbid ++ "\",\"name\":\"The Beatles\",\"country\":\"GB\",\"aliases\":[{\"name\":\"Beatles\"},{\"name\":\"Beatles, The\"}],\"genres\":[{\"name\":\"rock\",\"count\":9}]}" }});
+    defer upstream.deinit();
+    const t = try TestApp.start(allocator, .{ .mb_public_url = upstream.url });
+    defer t.deinit();
+    const owner = try t.user("owner");
+    try role(t, owner, "owner");
+    for ([_][]const u8{ "The Beatles", "Beatles", "Beatles, The" }, 0..) |name, i| try play(t, owner, name, "Help", "Help", 1_700_000_000 + @as(i64, @intCast(i)) * 1000);
+    const names = [_]struct { []const u8, []const u8 }{ .{ "The Beatles", "beat" }, .{ "Beatles, The", "mersey" } };
+    for (names) |one| try expectEqual(200, (try t.json(.PATCH, try path(t, "/v1/admin/artists/{d}", .{try idOf(t, artist_id, one[0])}), owner.token, .{ .mbid = mbid, .country = "SE", .genres = .{one[1]} })).status);
+    _ = try t.pool.exec("update tracks set enrich_state = 'done'", .{});
+    _ = try t.pool.exec("update artists set mbid = $1, enrich_state = 'pending', enrich_after = now() where name = 'Beatles'", .{mbid});
+    var enricher: femme.enrich.Enricher = .init(&t.app);
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    for (0..10) |_| _ = try enricher.tick(arena.allocator());
+    // The one nobody set became another name of the right one. The two that were set are as they were.
+    try expectEqual(1, try t.count("select count(*) from artists where redirect_id is not null"));
+    try expectEqual(2, try t.count("select count(*) from artists where redirect_id is null and country = 'SE' and enrich_state = 'fixed'"));
+    try expectEqual(0, try t.count("select count(*) from artist_genres ag join genres g on g.id = ag.genre_id where g.name = 'rock'"));
+}
+
+test "a site is never without an owner who can act" {
+    const t = try TestApp.start(allocator, .{});
+    defer t.deinit();
+    const password = "correct horse";
+    const Session = struct { token: []const u8 };
+    var tokens: [2][]const u8 = undefined;
+    for ([_][]const u8{ "ada", "bob" }, &tokens) |name, *token| token.* = (try t.parse(Session, try t.json(.POST, "/v1/auth/register", null, .{ .username = name, .password = password }))).token;
+    _ = try t.pool.exec("update users set role = 'owner'", .{});
+    try expectEqual(204, (try t.json(.PUT, "/v1/admin/users/bob/suspension", tokens[0], .{ .reason = "" })).status);
+    try expectEqual(409, (try t.json(.DELETE, "/v1/admin/admins/ada", tokens[0], null)).status);
+    try expectEqual(409, (try t.json(.DELETE, "/v1/me", tokens[0], .{ .password = password })).status);
+    // One who is suspended can lose the role all the same.
+    try expectEqual(204, (try t.json(.DELETE, "/v1/admin/admins/bob", tokens[0], null)).status);
+    try expectEqual(204, (try t.json(.DELETE, "/v1/admin/users/bob/suspension", tokens[0], null)).status);
+    try expectEqual(204, (try t.json(.DELETE, "/v1/me", tokens[1], .{ .password = password })).status);
+    try expectEqual(1, try t.count("select count(*) from users"));
 }
 
 test "a picture an owner sets shows in place of the found one" {

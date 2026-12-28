@@ -216,6 +216,12 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "429":
           "$ref": "#/components/responses/RateLimited"
+        "409":
+          description: "The only owner of the site cannot leave"
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
   /v1/me/avatar:
     put:
       operationId: setAvatar

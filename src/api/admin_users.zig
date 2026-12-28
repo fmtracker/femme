@@ -89,10 +89,12 @@ fn show(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !vo
 
 const Target = struct { id: i64, username: []const u8, role: ?[]const u8, is_suspended: bool, private_before: ?bool, is_private: bool };
 
+const target = "select id, username, role, suspended_at is not null, private_before, is_private from users where ";
+
 /// The user of the route. Answers the request itself and returns null when there is none.
 fn find(conn: *pg.Conn, req: *httpz.Request, res: *httpz.Response) !?Target {
     const name = req.param("username").?;
-    if (auth.validUsername(name)) if (try db.one(Target, conn, req.arena, "select id, username, role, suspended_at is not null, private_before, is_private from users where username_key = lower($1)", .{name})) |user| return user;
+    if (auth.validUsername(name)) if (try db.one(Target, conn, req.arena, target ++ "username_key = lower($1)", .{name})) |user| return user;
     try api.fail(res, .not_found, "no such user");
     return null;
 }
@@ -155,8 +157,10 @@ fn setSuspended(context: *RequestContext, req: *httpz.Request, res: *httpz.Respo
     try conn.begin();
     errdefer db.rollback(conn);
     try accounts.holdForPrivacy(conn, id);
-    // Again, now that nothing can change it.
-    const user = try find(conn, req, res) orelse return conn.rollback();
+    // Again, now that nothing can change it, and by its id: the name may be someone else's by now.
+    const user = try db.one(Target, conn, req.arena, target ++ "id = $1", .{id}) orelse return admins.refuse(conn, res, .not_found, "no such user");
+    // Two who suspend each other come one after the other, and the second one is an admin no more.
+    if (try conn.exec("select 1 from users where id = $1 and role = $2 and suspended_at is null", .{ admin.id, @tagName(admin.role) }) != 1) return admins.refuse(conn, res, .forbidden, "only admins may do that");
     if (user.id == admin.id) return admins.refuse(conn, res, .conflict, "you cannot suspend yourself");
     if (user.role != null and admin.role != .owner) return admins.refuse(conn, res, .forbidden, "only owners may do that to an admin");
     if (reason) |text| {

@@ -178,14 +178,15 @@ fn changeRole(context: *RequestContext, req: *httpz.Request, res: *httpz.Respons
     var target: ?Held = null;
     for (held) |one| {
         const owns = if (one.role) |has| std.mem.eql(u8, has, "owner") else false;
-        owners += @intFromBool(owns);
-        if (one.id == admin.id) allowed = owns;
+        // One who is suspended cannot act, so does not keep the site from being without an owner.
+        owners += @intFromBool(owns and !one.suspended);
+        if (one.id == admin.id) allowed = owns and !one.suspended;
         if (one.wanted) target = one;
     }
     if (!allowed) return refuse(conn, res, .forbidden, "only owners may do that");
     const user = target orelse return refuse(conn, res, .not_found, "no such user");
     const was_owner = if (user.role) |has| std.mem.eql(u8, has, "owner") else false;
-    if (was_owner and role != .owner and owners == 1) return refuse(conn, res, .conflict, "the last owner cannot be removed");
+    if (was_owner and !user.suspended and role != .owner and owners == 1) return refuse(conn, res, .conflict, "the last owner cannot be removed");
     if (role != null and user.suspended) return refuse(conn, res, .conflict, "a suspended account cannot be an admin");
     const new: ?[]const u8 = if (role) |wanted| @tagName(wanted) else null;
     if (try conn.exec("update users set role = $2 where id = $1 and role is distinct from $2", .{ user.id, new }) == 1)

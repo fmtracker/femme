@@ -1,12 +1,12 @@
 Expect-fail: only admins see the overview, and owners add and remove each other but not the last one
 --- a/src/api/admin.zig
 +++ b/src/api/admin.zig
-@@ -185,7 +185,7 @@
+@@ -186,7 +186,7 @@
      if (!allowed) return refuse(conn, res, .forbidden, "only owners may do that");
      const user = target orelse return refuse(conn, res, .not_found, "no such user");
      const was_owner = if (user.role) |has| std.mem.eql(u8, has, "owner") else false;
--    if (was_owner and role != .owner and owners == 1) return refuse(conn, res, .conflict, "the last owner cannot be removed");
-+    if (was_owner and role != .owner and owners == 0) return refuse(conn, res, .conflict, "the last owner cannot be removed");
+-    if (was_owner and !user.suspended and role != .owner and owners == 1) return refuse(conn, res, .conflict, "the last owner cannot be removed");
++    if (was_owner and !user.suspended and role != .owner and owners == 0) return refuse(conn, res, .conflict, "the last owner cannot be removed");
      if (role != null and user.suspended) return refuse(conn, res, .conflict, "a suspended account cannot be an admin");
      const new: ?[]const u8 = if (role) |wanted| @tagName(wanted) else null;
      if (try conn.exec("update users set role = $2 where id = $1 and role is distinct from $2", .{ user.id, new }) == 1)

@@ -50,29 +50,39 @@ pub fn editArtist(conn: *pg.Conn, arena: Allocator, asked_id: i64, sent: Changes
     const Artist = struct { mbid: ?[]const u8, country: ?[]const u8, same: bool, taken: bool };
     const artist = try db.one(Artist, conn, arena, "select mbid::text, country::text, $2::text is null or name_key = text_key($2::text)," ++
         " exists(select 1 from artists where name_key = text_key($2::text)) from artists where id = $1", .{ id, changes.name }) orelse return .missing;
+    // Tracks that had their genres from the artist follow it. The others know better.
+    const Track = struct { id: i64 };
+    const heirs = try db.all(Track, conn, arena,
+        \\select t.id from tracks t where t.artist_id = $1
+        \\  and array(select genre_id from track_genres where track_id = t.id order by 1) = array(select genre_id from artist_genres where artist_id = $1 order by 1)
+    , .{id});
     if (!artist.same) {
-        if (artist.taken) return .taken;
+        // Going back to a name it had: that one gets its own again first, and then takes everything.
+        const former = try db.one(Track, conn, arena, "select id from artists where name_key = text_key($1) and redirect_id = $2", .{ changes.name.?, id });
+        if (former == null and artist.taken) return .taken;
         // A new name is a new artist that this one becomes another name of. It takes along what was known.
         if (changes.mbid == null) changes.mbid = artist.mbid;
         if (changes.country == null) changes.country = artist.country;
         if (changes.genres == null) changes.genres = try genresOf(conn, arena, .artists, id);
+        if (former) |other| if (!try redirects.split(conn, arena, other.id)) return .taken;
         id = try redirects.merge(conn, arena, id, changes.name.?) orelse return .taken;
     }
 
     try conn.begin();
     errdefer db.rollback(conn);
+    // From here on it cannot become another name of one.
+    try corrections.lockRules(conn);
+    id = try catalog.followArtist(conn, id);
     if (changes.genres != null) try holdListeners(conn, .artists, id);
     _ = try conn.exec(
         \\update artists set name = coalesce($2::text, name), country = case when $3::text is null then country else nullif($3::text, '') end,
         \\  mbid = case when $4::text is null then mbid else nullif($4::text, '')::uuid end, enrich_state = 'fixed', enrich_attempts = 0 where id = $1
     , .{ id, changes.name, changes.country, changes.mbid });
     if (changes.genres) |genres| {
-        // Tracks that had their genres from the artist follow it. The others know better.
-        const Track = struct { id: i64 };
-        const tracks = try db.all(Track, conn, arena,
-            \\select t.id from tracks t where t.artist_id = $1 and t.enrich_state <> 'fixed'
-            \\  and array(select genre_id from track_genres where track_id = t.id order by 1) = array(select genre_id from artist_genres where artist_id = $1 order by 1)
-        , .{id});
+        const old = try arena.alloc(i64, heirs.len);
+        for (heirs, old) |track, *out| out.* = track.id;
+        // Some may have become others with the new name.
+        const tracks = try db.all(Track, conn, arena, "select id from tracks where id = any($1::bigint[]) and artist_id = $2 and enrich_state <> 'fixed'", .{ old, id });
         const ids = try arena.alloc(i64, tracks.len);
         for (tracks, ids) |track, *out| out.* = track.id;
         try storeGenres(conn, .artists, &.{id}, genres);
@@ -113,6 +123,8 @@ pub fn editTitle(conn: *pg.Conn, arena: Allocator, comptime kind: Kind, id: i64,
     const table = @tagName(kind);
     try conn.begin();
     errdefer db.rollback(conn);
+    // Joining artists takes the same rows in another order.
+    try corrections.lockRules(conn);
     if (changes.genres != null) try holdListeners(conn, kind, id);
     const Item = struct { artist_id: i64, same: bool };
     const item = try db.one(Item, conn, arena, "select artist_id, $2::text is null or title_key = text_key($2::text) from " ++ table ++ " where id = $1 for update", .{ id, changes.name }) orelse {
@@ -167,14 +179,15 @@ pub fn mergeTitle(conn: *pg.Conn, arena: Allocator, comptime kind: Kind, from: i
     // The users first, as in every write.
     try holdListeners(conn, kind, from);
     const Item = struct { artist_id: i64 };
-    const items = try db.all(Item, conn, arena, "select artist_id from " ++ table ++ " where id = any($1::bigint[]) order by id for update", .{@as([]const i64, &.{ from, into })});
+    const items = try db.all(Item, conn, arena, "select artist_id from " ++ table ++ " where id = any($1::bigint[]) order by id", .{@as([]const i64, &.{ from, into })});
     if (items.len != 2 or items[0].artist_id != items[1].artist_id) {
         try conn.rollback();
         return if (items.len != 2) .missing else .other_artist;
     }
-    // Then the artist, so that what others play by it waits.
+    // Then the artist and the titles, in the order in which a play takes them. Nothing else changes a title meanwhile.
     // shortcut: a play that found the old id just before this fails once and is sent again; name it anew if players start to lose plays.
     _ = try conn.exec("select 1 from artists where id = $1 for update", .{items[0].artist_id});
+    _ = try conn.exec("select 1 from " ++ table ++ " where id = any($1::bigint[]) order by id for update", .{@as([]const i64, &.{ from, into })});
     try corrections.move(conn, .everyone, null, kind, ids);
     try redirects.moveSet(conn, kind, ids);
     try keepTitle(conn, kind, from, into);

@@ -10,6 +10,7 @@ const curation = @import("../curation.zig");
 const db = @import("../db/db.zig");
 const redirects = @import("../redirects.zig");
 const scrobbles = @import("../scrobbles.zig");
+const stats = @import("../stats.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
 const Kind = catalog.Kind;
@@ -58,7 +59,7 @@ fn showArtist(context: *RequestContext, req: *httpz.Request, res: *httpz.Respons
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
     const Row = struct { id: i64, name: []const u8, mbid: ?[]const u8, country: ?[]const u8, state: []const u8, plays: i64, has_picture: bool };
-    const row = try db.one(Row, conn, req.arena, "select id, name, mbid::text, country::text, enrich_state, (select count(*) from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = a.id)," ++
+    const row = try db.one(Row, conn, req.arena, "select id, name, mbid::text, country::text, enrich_state, (select count(*) from scrobbles s join tracks t on t.id = s.track_id" ++ stats.public_plays ++ "where t.artist_id = a.id)," ++
         " exists(select 1 from item_pictures where kind = 'artists' and item_id = a.id) from artists a where id = $1", .{try catalog.followArtist(conn, idOf(req))}) orelse
         return api.fail(res, .not_found, "no such artist");
     try res.json(.{
@@ -80,7 +81,7 @@ fn showAlbum(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
     const Row = struct { id: i64, title: []const u8, artist_id: i64, artist: []const u8, mbid: ?[]const u8, release_year: ?i32, fixed: bool, plays: i64, has_picture: bool };
-    const row = try db.one(Row, conn, req.arena, "select x.id, x.title, a.id, a.name, x.mbid::text, x.release_year::int, x.fixed, (select count(*) from scrobbles where album_id = x.id)," ++
+    const row = try db.one(Row, conn, req.arena, "select x.id, x.title, a.id, a.name, x.mbid::text, x.release_year::int, x.fixed, (select count(*) from scrobbles s" ++ stats.public_plays ++ "where s.album_id = x.id)," ++
         " exists(select 1 from item_pictures where kind = 'albums' and item_id = x.id) from albums x join artists a on a.id = x.artist_id where x.id = $1", .{idOf(req)}) orelse
         return api.fail(res, .not_found, "no such album");
     try res.json(.{
@@ -101,7 +102,7 @@ fn showTrack(context: *RequestContext, req: *httpz.Request, res: *httpz.Response
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
     const Row = struct { id: i64, title: []const u8, artist_id: i64, artist: []const u8, mbid: ?[]const u8, release_year: ?i32, duration_ms: ?i32, state: []const u8, plays: i64 };
-    const row = try db.one(Row, conn, req.arena, "select x.id, x.title, a.id, a.name, x.mbid::text, x.release_year::int, x.duration_ms, x.enrich_state, (select count(*) from scrobbles where track_id = x.id)" ++
+    const row = try db.one(Row, conn, req.arena, "select x.id, x.title, a.id, a.name, x.mbid::text, x.release_year::int, x.duration_ms, x.enrich_state, (select count(*) from scrobbles s" ++ stats.public_plays ++ "where s.track_id = x.id)" ++
         " from tracks x join artists a on a.id = x.artist_id where x.id = $1", .{idOf(req)}) orelse
         return api.fail(res, .not_found, "no such track");
     try res.json(.{

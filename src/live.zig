@@ -241,7 +241,7 @@ const Answer = struct {
             try answer.seen.put(arena, user.user_id, .{ .is_private = user.is_private, .own = own, .public = if (user.is_hidden) try event(arena, null) else own });
         }
         const Token = struct { id: i64 };
-        if (tokens.len > 0) for (try db.all(Token, conn, arena, "select id from tokens where id = any($1::bigint[]) and (expires_at is null or expires_at > now())", .{tokens})) |token| {
+        if (tokens.len > 0) for (try db.all(Token, conn, arena, "select t.id from tokens t join users u on u.id = t.user_id where t.id = any($1::bigint[]) and (t.expires_at is null or t.expires_at > now()) and u.suspended_at is null", .{tokens})) |token| {
             try answer.valid.put(arena, token.id, {});
         };
         return answer;

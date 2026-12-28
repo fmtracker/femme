@@ -140,6 +140,8 @@ pub const Cache = struct {
     mutex: std.Io.Mutex = .init,
     values: Values,
     read_at: ?std.Io.Timestamp = null,
+    /// Held while reading, so that an older answer cannot replace a newer one.
+    reading: std.Io.Mutex = .init,
 
     const max_age_ms = 5000;
 
@@ -162,6 +164,8 @@ pub const Cache = struct {
     }
 
     pub fn read(cache: *Cache, app: *App) !void {
+        try cache.reading.lock(app.io);
+        defer cache.reading.unlock(app.io);
         var arena: std.heap.ArenaAllocator = .init(app.allocator);
         defer arena.deinit();
         const conn = try app.pool.acquire();

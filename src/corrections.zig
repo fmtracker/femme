@@ -54,7 +54,9 @@ pub fn holdArtists(conn: *pg.Conn, artists: []const i64) !bool {
 pub fn holdItem(conn: *pg.Conn, kind: Kind, id: i64) !bool {
     return switch (kind) {
         .artists => isTrue(conn, "select redirect_id is null from artists where id = $1 for key share", .{id}),
-        inline .albums, .tracks => |known| isTrue(conn, "select a.redirect_id is null from " ++ @tagName(known) ++ " x join artists a on a.id = x.artist_id where x.id = $1 for key share of a", .{id}),
+        inline .albums, .tracks => |known| try isTrue(conn, "select a.redirect_id is null from " ++ @tagName(known) ++ " x join artists a on a.id = x.artist_id where x.id = $1 for key share of a", .{id}) and
+            // On its own, to see what a merge that held the artist has committed.
+            try conn.exec("select 1 from " ++ @tagName(known) ++ " where id = $1", .{id}) == 1,
     };
 }
 
@@ -266,8 +268,8 @@ pub fn fixPast(conn: *pg.Conn, arena: Allocator, user_id: i64) !void {
     // Joining artists moves the same plays.
     _ = try conn.exec("select pg_advisory_xact_lock_shared(72181)", .{});
     _ = try conn.exec("update users set taste_dirty = true where id = $1", .{user_id});
-    const tracks = try findMoves(conn, arena, "select x.old, n.id from (" ++ renamed(.tracks) ++ ") x join artists a on a.name_key = text_key(x.artist) join tracks n on n.artist_id = a.id and n.title_key = text_key(x.title)", .{user_id});
-    const albums = try findMoves(conn, arena, "select x.old, n.id from (" ++ renamed(.albums) ++ ") x join artists a on a.name_key = text_key(x.artist) join albums n on n.artist_id = a.id and n.title_key = text_key(x.title)", .{user_id});
+    const tracks = try findMoves(conn, arena, renamedTo(.tracks), .{user_id});
+    const albums = try findMoves(conn, arena, renamedTo(.albums), .{user_id});
     const artists = try findMoves(conn, arena, "select x.old, a.id from (" ++ loved_artists ++ ") x join artists a on a.name_key = text_key(x.name)", .{user_id});
 
     try move(conn, .one, user_id, .tracks, tracks);
@@ -356,9 +358,19 @@ inline fn renamed(comptime kind: Kind) []const u8 {
         " where text_key(coalesce(r.to_artist, i.artist)) <> i.name_key or text_key(coalesce(r.to_title, i.title)) <> i.title_key";
 }
 
+/// The old and the new id of everything that a rule renames. A title that an admin has changed leads
+/// to what it became, which may be the very item.
+inline fn renamedTo(comptime kind: Kind) []const u8 {
+    const table = @tagName(kind);
+    return "select x.old, n.id from (" ++ renamed(kind) ++ ") x join artists a on a.name_key = text_key(x.artist) join lateral (" ++
+        "select id from (select id, 0 as rank from " ++ table ++ " where artist_id = a.id and title_key = text_key(x.title)" ++
+        " union all select item_id, 1 from title_aliases where kind = '" ++ table ++ "' and artist_id = a.id and title_key = text_key(x.title)) y order by rank limit 1) n on n.id <> x.old";
+}
+
 /// Sorted, so two of these at once cannot deadlock.
 fn createRenamed(conn: *pg.Conn, user_id: i64, comptime kind: Kind) !void {
     _ = try conn.exec("insert into artists (name, name_key) select distinct on (text_key(artist)) artist, text_key(artist) from (" ++ renamed(kind) ++ ") x order by text_key(artist) on conflict do nothing", .{user_id});
     _ = try conn.exec("insert into " ++ @tagName(kind) ++ " (artist_id, title, title_key) select distinct on (a.id, text_key(x.title)) a.id, x.title, text_key(x.title) from (" ++ renamed(kind) ++
-        ") x join artists a on a.name_key = text_key(x.artist) order by a.id, text_key(x.title) on conflict do nothing", .{user_id});
+        ") x join artists a on a.name_key = text_key(x.artist)" ++
+        " where not exists (select 1 from title_aliases where kind = '" ++ @tagName(kind) ++ "' and artist_id = a.id and title_key = text_key(x.title)) order by a.id, text_key(x.title) on conflict do nothing", .{user_id});
 }
