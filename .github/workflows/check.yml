@@ -10,20 +10,49 @@ concurrency:
   group: check-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  check:
+  part:
+    strategy:
+      matrix:
+        include:
+          - name: tests
+            run: scripts/check.sh tests
+          - name: build
+            run: scripts/check.sh build
+          - name: mutations
+            run: scripts/mutation-check.sh
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - if: matrix.name == 'build' && github.event_name == 'pull_request'
+        run: scripts/test-guard.sh "origin/${{ github.base_ref }}"
       - uses: cachix/install-nix-action@v31
-      - uses: cachix/cachix-action@v16
+      - uses: cachix/cachix-action@v18
         with:
           name: devenv
       # Pinned to a revision with a prebuilt devenv: the newest one does not always build.
       - run: nix profile install github:NixOS/nixpkgs/5845f98838c97f955775009bea141c8e442b692c#devenv
-      - run: devenv shell -- check
-      - run: devenv shell -- scripts/mutation-check.sh
-      - if: github.event_name == 'pull_request'
-        run: devenv shell -- scripts/test-guard.sh "origin/${{ github.base_ref }}"
+      # One dependency comes from codeberg.org, which is slow and often refuses.
+      - id: packages
+        uses: actions/cache@v6
+        with:
+          path: zig-pkg
+          key: zig-pkg-${{ hashFiles('build.zig.zon') }}
+      - if: steps.packages.outputs.cache-hit != 'true'
+        run: devenv shell -- bash -c 'for _ in 1 2 3 4 5; do zig build --fetch && exit; sleep 10; done; exit 1'
+      - run: devenv shell -- ${{ matrix.run }}
+
+  # The one check that `main` requires.
+  check:
+    needs: part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.part.result }}" = success
