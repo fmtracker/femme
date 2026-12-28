@@ -8,7 +8,7 @@ const scrobbles = @import("../scrobbles.zig");
 const RequestContext = @import("../app.zig").RequestContext;
 
 /// For players that take the whole address to send plays to, such as Web Scrobbler.
-pub const short_path = "/listenbrainz";
+pub const short_path = "/webscrobbler";
 
 pub fn routes(router: anytype) void {
     for ([_][]const u8{ "/1/submit-listens", short_path }) |path| {

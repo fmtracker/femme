@@ -105,7 +105,7 @@ Players: ListenBrainz-compatible ones take the server's base URL and an API toke
 `openapi/openapi.yaml`, served at `/openapi.yaml`.
 
 Web Scrobbler takes the whole address: in its ListenBrainz account settings, set the API URL to
-`<base>/listenbrainz` and the token to one from `POST /v1/me/tokens`. Browsers may call this
+`<base>/webscrobbler` and the token to one from `POST /v1/me/tokens`. Browsers may call this
 route and `/1/submit-listens` from any origin, also without `FEMME_CORS_ORIGIN`. Its love button
 always goes to listenbrainz.org, so it does not reach femme.
 

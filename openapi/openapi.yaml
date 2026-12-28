@@ -3981,7 +3981,7 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/ListenBrainzError"
-  /listenbrainz:
+  /webscrobbler:
     post:
       operationId: submitListensShort
       summary: ListenBrainz submission, for players that take a whole address
