@@ -1,12 +1,12 @@
-Expect-fail: a connection the source has closed since does not lose the image
---- a/src/upstream.zig
-+++ b/src/upstream.zig
-@@ -122,7 +122,7 @@
- fn dropped(sent: *std.http.Client.Request, err: anyerror) Attempted {
-     if (sent.connection) |connection| connection.closing = true;
-     return switch (transport(err)) {
--        error.Unavailable => error.Dropped,
-+        error.Unavailable => error.Unavailable,
-         else => |other| other,
-     };
- }
+Expect-fail: TestAConnectionTheSourceHasClosedSinceDoesNotLoseTheImage
+--- a/internal/upstream/upstream.go
++++ b/internal/upstream/upstream.go
+@@ -90,7 +90,7 @@
+ 	ctx, cancel := context.WithTimeout(ctx, call.Timeout)
+ 	defer cancel()
+ 	response, err := attempt(ctx, client, call)
+-	if errors.Is(err, errDropped) && ctx.Err() == nil {
++	if errors.Is(err, errDropped) && ctx.Err() != nil {
+ 		fresh := NewClient()
+ 		defer fresh.CloseIdleConnections()
+ 		response, err = attempt(ctx, fresh, call)

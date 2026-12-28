@@ -1,12 +1,129 @@
-Expect-fail: the range includes its start and excludes its end
---- a/src/stats.zig
-+++ b/src/stats.zig
+Expect-fail: TestTheRangeIncludesItsStartAndExcludesItsEnd
+--- a/internal/db/stats.sql.go
++++ b/internal/db/stats.sql.go
 @@ -15,7 +15,7 @@
- pub const in_range =
-     \\ s.user_id = $1
-     \\ and s.listened_at >= coalesce(to_timestamp($2::bigint), '-infinity')
--    \\ and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity')
-+    \\ and s.listened_at <= coalesce(to_timestamp($3::bigint), 'infinity')
- ;
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $2
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($4::bigint), 'infinity'))
+ select to_char(local, 'YYYY-MM-DD') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
+ `
+@@ -71,7 +71,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $2
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($4::bigint), 'infinity'))
+ select to_char(local, 'HH24') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
+ `
+@@ -126,7 +126,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $2
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($4::bigint), 'infinity'))
+ select to_char(local, 'YYYY-MM') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
+ `
+@@ -181,7 +181,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $2
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($4::bigint), 'infinity'))
+ select to_char(date_trunc('week', local), 'YYYY-MM-DD') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
+ `
+@@ -236,7 +236,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $2
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($4::bigint), 'infinity'))
+ select to_char(local, 'ID') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
+ `
+@@ -291,7 +291,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $1
+     and s.listened_at >= coalesce(to_timestamp($2::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($3::bigint), 'infinity'))
+ select count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays,
+   count(distinct p.artist_id) as artists, count(distinct p.album_id) as albums, count(distinct p.track_id) as tracks,
+   (select null::bigint where false union all select floor(extract(epoch from min(p.listened_at)))::bigint) as first_at,
+@@ -337,7 +337,7 @@
+   select distinct (s.listened_at at time zone $1::text)::date as d from scrobbles s
+   where s.user_id = $2
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity')),
++    and s.listened_at <= coalesce(to_timestamp($4::bigint), 'infinity')),
+ runs as (select count(*) as length, max(d) as last from (select d, d - row_number() over (order by d)::int as run from days) numbered group by run)
+ select coalesce(max(length), 0)::bigint as longest,
+   coalesce(max(length) filter (where last >= (now() at time zone $1::text)::date - 1), 0)::bigint as current
+@@ -375,7 +375,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $3
+     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($5::bigint), 'infinity'))
+ select al.id, al.title as name, a.name::varchar as artist,
+   count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from p join albums al on al.id = p.album_id join artists a on a.id = al.artist_id
+@@ -438,7 +438,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $3
+     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($5::bigint), 'infinity'))
+ select a.id, a.name, null::varchar as artist,
+   count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from p join artists a on a.id = p.artist_id
+@@ -501,7 +501,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $3
+     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($5::bigint), 'infinity'))
+ select a.country::text as name,
+   count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from p join artists a on a.id = p.artist_id and a.country is not null
+@@ -560,7 +560,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $3
+     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($5::bigint), 'infinity'))
+ select g.id, g.name, null::varchar as artist,
+   count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from p join track_genres tg on tg.track_id = p.track_id join genres g on g.id = tg.genre_id
+@@ -624,7 +624,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $3
+     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($5::bigint), 'infinity'))
+ select t.id, t.title as name, a.name::varchar as artist,
+   count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from p join tracks t on t.id = p.track_id join artists a on a.id = t.artist_id
+@@ -687,7 +687,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $3
+     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($5::bigint), 'infinity'))
+ select p.release_year::bigint as id, p.release_year::text as name, null::varchar as artist,
+   count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+ from p where p.release_year is not null
+@@ -751,7 +751,7 @@
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $1
+     and s.listened_at >= coalesce(to_timestamp($2::bigint), '-infinity')
+-    and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity'))
++    and s.listened_at <= coalesce(to_timestamp($3::bigint), 'infinity'))
+ select count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays from p
+ `
  
- const plays =

@@ -1,12 +1,12 @@
-Expect-fail: a site is never without an owner who can act
---- a/src/api/admin.zig
-+++ b/src/api/admin.zig
-@@ -179,7 +179,7 @@
-     for (held) |one| {
-         const owns = if (one.role) |has| std.mem.eql(u8, has, "owner") else false;
-         // One who is suspended cannot act, so does not keep the site from being without an owner.
--        owners += @intFromBool(owns and !one.suspended);
-+        owners += @intFromBool(owns);
-         if (one.id == admin.id) allowed = owns and !one.suspended;
-         if (one.wanted) target = one;
-     }
+Expect-fail: TestASiteIsNeverWithoutAnOwnerWhoCanAct
+--- a/internal/api/admin.go
++++ b/internal/api/admin.go
+@@ -239,7 +239,7 @@
+ 	for i, one := range held {
+ 		// One who is suspended cannot act, so does not keep the site from being without an owner.
+ 		owns := ownsSite(one) && !one.Suspended
+-		if owns {
++		if ownsSite(one) {
+ 			owners++
+ 		}
+ 		if one.ID == a.id {

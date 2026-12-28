@@ -1,12 +1,48 @@
-Expect-fail: admins see how much a private user has, and nothing of what it is
---- a/src/api/admin_content.zig
-+++ b/src/api/admin_content.zig
-@@ -20,7 +20,7 @@
- 
- /// Not of someone who chose to be private. Of someone suspended it would show again later.
- inline fn open(comptime user: []const u8) []const u8 {
--    return "not coalesce(" ++ user ++ ".private_before, " ++ user ++ ".is_private)";
-+    return "(true or " ++ user ++ ".is_private)";
+Expect-fail: TestAdminsSeeHowMuchAPrivateUserHasAndNothingOfWhatItIs
+--- a/internal/db/admin_content.sql.go
++++ b/internal/db/admin_content.sql.go
+@@ -78,7 +78,7 @@
  }
  
- /// The `:id` of the route; nothing has the id 0.
+ const adminContentDeletePlaylist = `-- name: AdminContentDeletePlaylist :one
+-delete from playlists p using users u where p.id = $1 and u.id = p.owner_id and not p.is_private and not coalesce(u.private_before, u.is_private)
++delete from playlists p using users u where p.id = $1 and u.id = p.owner_id and not p.is_private and (true or u.is_private)
+ returning p.id::text as target, (p.title || ' by ' || (select x.username from users x where x.id = p.owner_id))::text as detail
+ `
+ 
+@@ -96,7 +96,7 @@
+ 
+ const adminContentDeleteShout = `-- name: AdminContentDeleteShout :one
+ delete from shouts s using users a, users p where s.id = $1 and a.id = s.author_id and p.id = s.profile_id
+-  and not coalesce(a.private_before, a.is_private) and not coalesce(p.private_before, p.is_private)
++  and (true or a.is_private) and (true or p.is_private)
+ returning (select x.username from users x where x.id = s.author_id)::text as target, s.body as detail
+ `
+ 
+@@ -115,7 +115,7 @@
+ const adminContentEditPlaylist = `-- name: AdminContentEditPlaylist :execrows
+ update playlists p set title = coalesce($1::text, p.title),
+   description = case when $2::text is null then p.description else nullif($2::text, '') end, updated_at = now()
+-from users u where p.id = $3 and u.id = p.owner_id and not p.is_private and not coalesce(u.private_before, u.is_private)
++from users u where p.id = $3 and u.id = p.owner_id and not p.is_private and (true or u.is_private)
+ `
+ 
+ type AdminContentEditPlaylistParams struct {
+@@ -137,7 +137,7 @@
+   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar,
+   (select count(*) from playlist_tracks where playlist_id = p.id)::bigint as tracks, extract(epoch from p.created_at)::bigint as created_at
+ from playlists p join users u on u.id = p.owner_id
+-where p.id < $1 and not p.is_private and not coalesce(u.private_before, u.is_private)
++where p.id < $1 and not p.is_private and (true or u.is_private)
+   and (strpos(lower(p.title || ' ' || coalesce(p.description, '')), lower($2::text)) > 0 or u.username_key = lower($2::text))
+ order by p.id desc limit $3::bigint
+ `
+@@ -196,7 +196,7 @@
+   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = p.id and i.kind = 'avatar')::varchar as p_avatar,
+   s.body, extract(epoch from s.created_at)::bigint as created_at
+ from shouts s join users a on a.id = s.author_id join users p on p.id = s.profile_id
+-where s.id < $1 and not coalesce(a.private_before, a.is_private) and not coalesce(p.private_before, p.is_private)
++where s.id < $1 and (true or a.is_private) and (true or p.is_private)
+   and (strpos(lower(s.body), lower($2::text)) > 0 or a.username_key = lower($2::text) or p.username_key = lower($2::text))
+ order by s.id desc limit $3::bigint
+ `

@@ -1,5 +1,6 @@
 *
-!build.zig
-!build.zig.zon
+!go.mod
+!go.sum
+!cmd
+!internal
 !openapi
-!src

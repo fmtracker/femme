@@ -1,12 +1,12 @@
-Expect-fail: a stream stays open while the database fails, and goes on after
---- a/src/live.zig
-+++ b/src/live.zig
-@@ -208,7 +208,7 @@ pub const Live = struct {
-             const stays = stays: {
-                 if (listener.hungUp()) break :stays false;
-                 // Without the database nothing is known to have changed, but the stream must not fall silent.
--                const known = answer catch break :stays !beat or listener.send(":\n\n");
-+                const known = answer catch break :stays true;
-                 const user = known.seen.get(listener.user_id) orelse break :stays false;
-                 const owner = if (listener.owner_token) |token| known.valid.contains(token) else false;
-                 if (user.is_private and !owner) break :stays false;
+Expect-fail: TestAStreamStaysOpenWhileTheDatabaseFails
+--- a/internal/live/live.go
++++ b/internal/live/live.go
+@@ -134,7 +134,7 @@
+ func (l *listener) serve(known answer, unknown error, beat bool) bool {
+ 	// Without the database nothing is known to have changed, but the stream must not fall silent.
+ 	if unknown != nil {
+-		return !beat || l.send(silence)
++		return true
+ 	}
+ 	user, exists := known.seen[l.UserID]
+ 	owner := l.OwnerToken != nil && known.valid[*l.OwnerToken]

@@ -1,11 +1,13 @@
-Expect-fail: yams signs in and its requests are accepted
---- a/src/api/lastfm.zig
-+++ b/src/api/lastfm.zig
-@@ -219,6 +219,7 @@
- /// Whole seconds. Some players send fractions (`1797925659.4576037`), which are dropped.
- pub fn parseSeconds(text: []const u8) ?i64 {
-     const point = std.mem.findScalar(u8, text, '.') orelse text.len;
-+    if (point != text.len) return null;
-     for (text[@min(point + 1, text.len)..]) |c| if (!std.ascii.isDigit(c)) return null;
-     return std.fmt.parseInt(i64, text[0..point], 10) catch null;
- }
+Expect-fail: TestYamsSignsInAndItsRequestsAreAccepted
+--- a/internal/api/lastfm.go
++++ b/internal/api/lastfm.go
+@@ -426,6 +426,9 @@
+ // dropped.
+ func parseSeconds(text string) (int64, bool) {
+ 	whole, fraction, _ := strings.Cut(text, ".")
++	if whole != text {
++		return 0, false
++	}
+ 	for i := range len(fraction) {
+ 		if !compat.IsDigit(fraction[i]) {
+ 			return 0, false

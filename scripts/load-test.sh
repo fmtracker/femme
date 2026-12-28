@@ -11,8 +11,8 @@ cd "$root"
 clients=200
 seconds=${LOAD_SECONDS:-60}
 
-zig build -Doptimize=ReleaseSafe --prefix zig-out/load
-femme=zig-out/load/bin/femme
+go build -o bin/load/femme ./cmd/femme
+femme=bin/load/femme
 export FEMME_DATABASE_URL=$TEST_DATABASE_URL FEMME_LISTEN=127.0.0.1:${BENCH_PORT:-5884}
 "$femme" migrate
 

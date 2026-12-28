@@ -1,0 +1,360 @@
+package tests
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/fmtracker/femme/internal/auth"
+	"github.com/fmtracker/femme/internal/profiles"
+)
+
+const (
+	pngImage  = "\x89PNG\r\n\x1a\n-pixels"
+	jpegImage = "\xff\xd8\xff-pixels"
+)
+
+type author struct {
+	Username    string  `json:"username"`
+	DisplayName *string `json:"display_name" femme:"required"`
+	Avatar      *string `json:"avatar" femme:"required"`
+}
+
+type profile struct {
+	Username    string  `json:"username"`
+	DisplayName *string `json:"display_name" femme:"required"`
+	Avatar      *string `json:"avatar" femme:"required"`
+	Banner      *string `json:"banner" femme:"required"`
+}
+
+type shout struct {
+	ID        int64  `json:"id"`
+	Author    author `json:"author"`
+	Body      string `json:"body"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+type shoutPage struct {
+	Items []shout `json:"items"`
+	Next  *int64  `json:"next" femme:"required"`
+}
+
+func showProfile(s *server, name string) profile {
+	s.t.Helper()
+	return parse[profile](s.t, s.json(http.MethodGet, "/v1/users/"+name, "", nil))
+}
+
+func putImage(s *server, path, token, image string) response {
+	s.t.Helper()
+	return s.request(http.MethodPut, path, image, "Authorization: Bearer "+token)
+}
+
+func changeMe(s *server, token string, changes object) response {
+	s.t.Helper()
+	return s.json(http.MethodPatch, "/v1/me", token, changes)
+}
+
+func sendShout(s *server, on, token, body string) response {
+	s.t.Helper()
+	return s.json(http.MethodPost, "/v1/users/"+on+"/shouts", token, object{"body": body})
+}
+
+func listShouts(s *server, on, token, query string) shoutPage {
+	s.t.Helper()
+	return parse[shoutPage](s.t, s.json(http.MethodGet, "/v1/users/"+on+"/shouts"+query, token, nil))
+}
+
+func TestADisplayNameIsSetShownAndTakenAwayAndOtherSettingsStay(t *testing.T) {
+	s := start(t, nil)
+	user := s.user("ada")
+	equal(t, nil, showProfile(s, "ada").DisplayName)
+
+	s.want(200, changeMe(s, user.token, object{"display_name": "  Ada Lovelace "}))
+	equalPtr(t, "Ada Lovelace", showProfile(s, "ada").DisplayName)
+	found := parse[struct {
+		Users []author `json:"users"`
+	}](t, s.json(http.MethodGet, "/v1/users?q=ad", "", nil)).Users
+	equalPtr(t, "Ada Lovelace", found[0].DisplayName)
+	s.Expect(0, "select count(*) from users where is_private or username <> 'ada'")
+
+	for _, bad := range []string{"   ", "a\u202eb", "two\nlines"} {
+		s.want(400, changeMe(s, user.token, object{"display_name": bad}))
+	}
+	s.want(400, changeMe(s, user.token, object{"unknown": true}))
+	s.want(200, changeMe(s, user.token, object{"display_name": ""}))
+	equal(t, nil, showProfile(s, "ada").DisplayName)
+}
+
+func TestAboutIsKeptAsTypedForTheProfileOnly(t *testing.T) {
+	s := start(t, nil)
+	user := s.user("ada")
+	about := func() *string {
+		t.Helper()
+		return parse[struct {
+			About *string `json:"about" femme:"required"`
+		}](t, s.json(http.MethodGet, "/v1/users/ada", "", nil)).About
+	}
+	s.want(200, changeMe(s, user.token, object{"about": "# Hi\r\n\n<script>alert(1)</script>\t**bold**"}))
+	equalPtr(t, "# Hi\n\n<script>alert(1)</script>\t**bold**", about())
+	contains(t, s.json(http.MethodGet, "/v1/me/export", user.token, nil).body, "**bold**")
+
+	long := strings.Repeat("x", int(s.Values().AboutLength)+1)
+	for _, bad := range []string{long, "nul\x00"} {
+		s.want(400, changeMe(s, user.token, object{"about": bad}))
+	}
+	s.want(200, changeMe(s, user.token, object{"about": long[1:]}))
+	s.want(200, changeMe(s, user.token, object{"about": " \n"}))
+	equal(t, nil, about())
+}
+
+func TestTheAccentIsTheSitesOwnTheBannersOrAChosenColour(t *testing.T) {
+	s := start(t, nil)
+	user := s.user("ada")
+	type look struct {
+		Accent      *string `json:"accent" femme:"required"`
+		BannerColor *string `json:"banner_color" femme:"required"`
+	}
+	change := func(changes object) look {
+		t.Helper()
+		return parse[look](t, s.want(200, changeMe(s, user.token, changes)))
+	}
+	shown := func() *string {
+		t.Helper()
+		return parse[struct {
+			AccentColor *string `json:"accent_color" femme:"required"`
+		}](t, s.json(http.MethodGet, "/v1/users/ada", "", nil)).AccentColor
+	}
+	equal(t, nil, shown())
+	equalPtr(t, "#ffb454", change(object{"accent": "#FFB454"}).Accent)
+	equalPtr(t, "#ffb454", shown())
+	for _, bad := range []string{"#000000", "#ffffff", "#FFFFFF", "", "red", "#fff", "#12345g", "ffb4540", "#ffb454;"} {
+		s.want(400, changeMe(s, user.token, object{"accent": bad}))
+		s.want(400, changeMe(s, user.token, object{"banner_color": bad}))
+	}
+	s.want(400, changeMe(s, user.token, object{"banner_color": "banner"}))
+	equalPtr(t, "#ffb454", shown())
+
+	// Without a banner, or while its colour is not known, the site's own shows.
+	equalPtr(t, "banner", change(object{"accent": "banner", "banner_color": "#112233"}).Accent)
+	equal(t, nil, shown())
+	s.want(204, putImage(s, "/v1/me/banner", user.token, pngImage))
+	equal(t, nil, shown())
+	equalPtr(t, "#112233", change(object{"banner_color": "#112233"}).BannerColor)
+	equalPtr(t, "#112233", shown())
+	// The same banner keeps its colour, and another has none yet.
+	s.want(204, putImage(s, "/v1/me/banner", user.token, pngImage))
+	equalPtr(t, "#112233", shown())
+	s.want(204, putImage(s, "/v1/me/banner", user.token, jpegImage))
+	equal(t, nil, shown())
+	change(object{"banner_color": "#445566"})
+	s.want(204, s.json(http.MethodDelete, "/v1/me/banner", user.token, nil))
+	equal(t, nil, shown())
+
+	change(object{"accent": "#010101"})
+	contains(t, s.json(http.MethodGet, "/v1/me/export", user.token, nil).body, "#010101")
+	equal(t, nil, change(object{"accent": "default"}).Accent)
+	equal(t, nil, shown())
+}
+
+func TestACountryIsOneOfTheKnownCodesOrNone(t *testing.T) {
+	s := start(t, nil)
+	user := s.user("ada")
+	country := func(r response) *string {
+		t.Helper()
+		return parse[struct {
+			Country *string `json:"country" femme:"required"`
+		}](t, r).Country
+	}
+	equal(t, nil, country(s.json(http.MethodGet, "/v1/users/ada", "", nil)))
+	equalPtr(t, "SE", country(changeMe(s, user.token, object{"country": "SE"})))
+	for _, bad := range []string{"se", "ZZ", "S", "SWE", "SE ", "E A"} {
+		s.want(400, changeMe(s, user.token, object{"country": bad}))
+	}
+	equalPtr(t, "SE", country(s.json(http.MethodGet, "/v1/users/ada", "", nil)))
+	contains(t, s.json(http.MethodGet, "/v1/me/export", user.token, nil).body, `"SE"`)
+	equal(t, nil, country(changeMe(s, user.token, object{"country": ""})))
+}
+
+func TestEachPartOfTheWidgetChangesAloneAndTheProfileDoesNotTellThatItIsHidden(t *testing.T) {
+	s := start(t, nil)
+	user := s.user("ada")
+	type look struct {
+		Color      string  `json:"color"`
+		Visualizer string  `json:"visualizer"`
+		Background string  `json:"background"`
+		Cover      bool    `json:"cover"`
+		Client     bool    `json:"client"`
+		Visibility *string `json:"visibility"`
+	}
+	widget := func(r response) look {
+		t.Helper()
+		return parse[struct {
+			Widget look `json:"widget"`
+		}](t, r).Widget
+	}
+	equal(t, look{Color: "cover", Visualizer: "bars", Background: "moving", Cover: true, Client: true},
+		widget(s.json(http.MethodGet, "/v1/users/ada", "", nil)))
+	s.want(200, changeMe(s, user.token, object{"widget": object{"color": "#FFB454", "background": "none", "client": false}}))
+	changed := widget(changeMe(s, user.token, object{"widget": object{"visualizer": "mirror", "visibility": "me"}}))
+	equalPtr(t, "me", changed.Visibility)
+	changed.Visibility = nil
+	equal(t, look{Color: "#ffb454", Visualizer: "mirror", Background: "none", Cover: true, Client: false}, changed)
+	equal(t, nil, widget(s.json(http.MethodGet, "/v1/users/ada", "", nil)).Visibility)
+
+	s.want(400, changeMe(s, user.token, object{"widget": object{"color": "#000000"}}))
+	s.want(400, changeMe(s, user.token, object{"widget": object{"visualizer": "loud"}}))
+	for _, visualizer := range profiles.Visualizer("").Names() {
+		equal(t, visualizer, widget(changeMe(s, user.token, object{"widget": object{"visualizer": visualizer}})).Visualizer)
+	}
+	for _, color := range []string{"accent", "cover"} {
+		equal(t, color, widget(changeMe(s, user.token, object{"widget": object{"color": color}})).Color)
+	}
+}
+
+func TestAUsernameChangesToAFreeOneAndTheSessionTokensAndPlaysStay(t *testing.T) {
+	s := start(t, nil)
+	user := s.user("ada")
+	s.user("grace")
+	player := s.newToken(user.id, auth.TokenAPI)
+	s.want(200, s.json(http.MethodPost, "/v1/scrobbles", player, object{"scrobbles": []object{{"artist": "A", "title": "T", "listened_at": 1_700_000_000}}}))
+
+	contains(t, s.want(409, changeMe(s, user.token, object{"username": "GRACE", "display_name": "Not this"})).body, "username_taken")
+	equal(t, nil, showProfile(s, "ada").DisplayName)
+	s.want(400, changeMe(s, user.token, object{"username": "no spaces"}))
+	s.want(403, changeMe(s, player, object{"username": "robot"}))
+
+	s.want(200, changeMe(s, user.token, object{"username": "Countess"}))
+	equal(t, "Countess", showProfile(s, "countess").Username)
+	s.want(404, s.json(http.MethodGet, "/v1/users/ada", "", nil))
+	for _, token := range []string{user.token, player} {
+		equal(t, "Countess", parse[struct {
+			Username string `json:"username"`
+		}](t, s.json(http.MethodGet, "/v1/me", token, nil)).Username)
+	}
+	equal(t, 1, parse[struct {
+		Plays int64 `json:"plays"`
+	}](t, s.json(http.MethodGet, "/v1/users/Countess", "", nil)).Plays)
+
+	// Only the letter case, the same name again, and then too often.
+	for _, name := range []string{"countess", "countess", "c1", "c2", "c3"} {
+		s.want(200, changeMe(s, user.token, object{"username": name}))
+	}
+	s.want(429, changeMe(s, user.token, object{"username": "c4"}))
+	equal(t, "c3", showProfile(s, "c3").Username)
+}
+
+func TestAnAvatarAndABannerShowChangeAndGo(t *testing.T) {
+	s := start(t, nil)
+	user := s.user("ada")
+	s.want(204, putImage(s, "/v1/me/avatar", user.token, pngImage))
+	s.want(204, putImage(s, "/v1/me/banner", user.token, jpegImage))
+	first := showProfile(s, "ada")
+	image := s.request(http.MethodGet, *first.Avatar, "")
+	equal(t, pngImage, image.body)
+	equal(t, "image/png", image.header("Content-Type"))
+	equal(t, "nosniff", image.header("X-Content-Type-Options"))
+	equal(t, jpegImage, s.request(http.MethodGet, *first.Banner, "").body)
+
+	// The same image keeps its address, so browsers keep their copy.
+	s.want(204, putImage(s, "/v1/me/avatar", user.token, pngImage))
+	equalPtr(t, *first.Avatar, showProfile(s, "ada").Avatar)
+	s.want(204, putImage(s, "/v1/me/avatar", user.token, jpegImage))
+	equal(t, false, *first.Avatar == *showProfile(s, "ada").Avatar)
+	s.want(404, s.request(http.MethodGet, *first.Avatar, ""))
+
+	large := jpegImage + strings.Repeat("\x00", int(s.Values().PictureBytes)+1-len(jpegImage))
+	for _, bad := range []string{"<svg onload=alert(1)>", "", large} {
+		s.want(400, putImage(s, "/v1/me/avatar", user.token, bad))
+	}
+	s.want(403, putImage(s, "/v1/me/avatar", s.newToken(user.id, auth.TokenAPI), pngImage))
+
+	s.want(204, s.json(http.MethodDelete, "/v1/me/avatar", user.token, nil))
+	left := showProfile(s, "ada")
+	equal(t, nil, left.Avatar)
+	equal(t, true, left.Banner != nil)
+	s.Exec("delete from users")
+	s.Expect(0, "select count(*) from profile_images")
+}
+
+func TestShoutsAreListedNewestFirstInPagesWithWhoWroteThem(t *testing.T) {
+	s := start(t, nil)
+	ada, grace := s.user("ada"), s.user("grace")
+	s.want(200, changeMe(s, grace.token, object{"display_name": "Grace"}))
+	s.want(204, putImage(s, "/v1/me/avatar", grace.token, pngImage))
+
+	sent := s.want(201, sendShout(s, "ADA", grace.token, "  +rep\r\n<b>great</b> taste \n"))
+	equal(t, "+rep\n<b>great</b> taste", parse[shout](t, sent).Body)
+	s.want(201, sendShout(s, "ada", ada.token, "thanks"))
+
+	page := listShouts(s, "ada", "", "?limit=1")
+	equal(t, 1, len(page.Items))
+	equal(t, "thanks", page.Items[0].Body)
+	older := listShouts(s, "ada", "", fmt.Sprintf("?limit=1&before=%d", *page.Next))
+	equalPtr(t, "Grace", older.Items[0].Author.DisplayName)
+	equal(t, true, older.Items[0].Author.Avatar != nil)
+	equal(t, nil, older.Next)
+	equal(t, 0, len(listShouts(s, "grace", "", "").Items))
+
+	long := strings.Repeat("x", 1001)
+	for _, bad := range []string{"", " \n ", "nul\x00", long} {
+		s.want(400, sendShout(s, "ada", grace.token, bad))
+	}
+	s.want(201, sendShout(s, "ada", grace.token, long[:1000]))
+	s.want(401, sendShout(s, "ada", "", "hi"))
+	s.want(403, sendShout(s, "ada", s.newToken(grace.id, auth.TokenAPI), "hi"))
+	s.want(404, sendShout(s, "nobody", grace.token, "hi"))
+	s.Exec("update rate_limits set count = 30 where bucket = 'shout:' || $1::bigint", grace.id)
+	s.want(429, sendShout(s, "ada", grace.token, "hi"))
+}
+
+func TestAShoutIsDeletedByItsWriterOrByTheOwnerOfTheProfileAndNobodyElse(t *testing.T) {
+	s := start(t, nil)
+	ada, grace, eve := s.user("ada"), s.user("grace"), s.user("eve")
+	for _, deleter := range []user{grace, ada} {
+		path := fmt.Sprintf("/v1/shouts/%d", parse[shout](t, sendShout(s, "ada", grace.token, "hello")).ID)
+		s.want(404, s.json(http.MethodDelete, path, eve.token, nil))
+		s.want(401, s.json(http.MethodDelete, path, "", nil))
+		s.want(204, s.json(http.MethodDelete, path, deleter.token, nil))
+		s.want(404, s.json(http.MethodDelete, path, deleter.token, nil))
+	}
+}
+
+func TestAPrivateUsersShoutsShowToNobodyElseAndAPrivateProfileTakesNone(t *testing.T) {
+	s := start(t, nil)
+	ada, pia := s.user("ada"), s.user("pia")
+	s.want(201, sendShout(s, "ada", pia.token, "before"))
+	s.want(200, changeMe(s, pia.token, object{"is_private": true}))
+
+	equal(t, 0, len(listShouts(s, "ada", "", "").Items))
+	equal(t, 0, len(listShouts(s, "ada", ada.token, "").Items))
+	equal(t, 1, len(listShouts(s, "ada", pia.token, "").Items))
+	s.want(403, sendShout(s, "ada", pia.token, "after"))
+	s.want(404, sendShout(s, "pia", ada.token, "hi"))
+	s.want(404, s.json(http.MethodGet, "/v1/users/pia/shouts", ada.token, nil))
+	s.want(201, sendShout(s, "pia", pia.token, "note to self"))
+}
+
+func TestAnExportHasPicturesAndWrittenShoutsAndImportingItSkipsThem(t *testing.T) {
+	s := start(t, nil)
+	ada := s.user("ada")
+	s.user("pia")
+	s.want(204, putImage(s, "/v1/me/avatar", ada.token, pngImage))
+	s.want(204, putImage(s, "/v1/me/banner", ada.token, jpegImage))
+	for _, on := range []string{"ada", "pia"} {
+		s.want(201, sendShout(s, on, ada.token, "hello"))
+	}
+	s.Exec("update users set is_private = true where username = 'pia'")
+
+	exported := s.json(http.MethodGet, "/v1/me/export", ada.token, nil).body
+	equal(t, 1+2+2, strings.Count(exported, "\n"))
+	contains(t, exported, `"kind" : "banner"`)
+	equal(t, false, strings.Contains(exported, "pia"))
+	file := exported + `{"artist":"A","title":"T","listened_at":1700000000}` + "\n"
+	result := parse[struct {
+		Total   int32 `json:"total"`
+		Ignored int32 `json:"ignored"`
+	}](t, s.want(202, s.request(http.MethodPost, "/v1/me/imports", file, "Authorization: Bearer "+ada.token)))
+	equal(t, 1, result.Total)
+	equal(t, 0, result.Ignored)
+}

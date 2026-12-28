@@ -1,10 +1,48 @@
-Expect-fail: activity is bucketed in the requested time zone
---- a/src/stats.zig
-+++ b/src/stats.zig
-@@ -118,5 +118,5 @@
- fn activitySql(comptime label: []const u8) []const u8 {
-     // Labels are zero-padded or single digits, so text order is calendar order.
-     return plays ++ "select " ++ label ++ " as bucket, " ++ totals_columns ++
--        " from (select p.ms, p.listened_at at time zone $4 as local from p) p group by 1 order by 1";
-+        " from (select p.ms, p.listened_at at time zone coalesce(nullif($4, $4), 'UTC') as local from p) p group by 1 order by 1";
- }
+Expect-fail: TestActivityIsBucketedInTheRequestedTimeZone
+--- a/internal/db/stats.sql.go
++++ b/internal/db/stats.sql.go
+@@ -17,7 +17,7 @@
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+     and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
+ select to_char(local, 'YYYY-MM-DD') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+-from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
++from (select p.ms, p.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC') as local from p) p group by 1 order by 1
+ `
+ 
+ type StatsActivityDayParams struct {
+@@ -73,7 +73,7 @@
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+     and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
+ select to_char(local, 'HH24') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+-from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
++from (select p.ms, p.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC') as local from p) p group by 1 order by 1
+ `
+ 
+ type StatsActivityHourOfDayParams struct {
+@@ -128,7 +128,7 @@
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+     and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
+ select to_char(local, 'YYYY-MM') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+-from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
++from (select p.ms, p.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC') as local from p) p group by 1 order by 1
+ `
+ 
+ type StatsActivityMonthParams struct {
+@@ -183,7 +183,7 @@
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+     and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
+ select to_char(date_trunc('week', local), 'YYYY-MM-DD') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+-from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
++from (select p.ms, p.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC') as local from p) p group by 1 order by 1
+ `
+ 
+ type StatsActivityWeekParams struct {
+@@ -238,7 +238,7 @@
+     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
+     and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
+ select to_char(local, 'ID') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+-from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
++from (select p.ms, p.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC') as local from p) p group by 1 order by 1
+ `
+ 
+ type StatsActivityWeekdayParams struct {

@@ -10,8 +10,8 @@ if [ -z "${TEST_DATABASE_URL:-}" ]; then
 fi
 cd "$root"
 
-zig build -Doptimize=ReleaseFast --prefix zig-out/bench
-femme=zig-out/bench/bin/femme
+go build -o bin/bench/femme ./cmd/femme
+femme=bin/bench/femme
 export FEMME_DATABASE_URL=$TEST_DATABASE_URL FEMME_LISTEN=127.0.0.1:${BENCH_PORT:-5883}
 "$femme" migrate
 

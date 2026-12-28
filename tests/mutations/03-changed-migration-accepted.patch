@@ -1,12 +1,12 @@
-Expect-fail: an applied migration that changed is refused
---- a/src/db/db.zig
-+++ b/src/db/db.zig
-@@ -24,7 +24,7 @@
-     for (list) |migration| {
-         const sum = checksum(migration.sql);
-         if (try appliedChecksum(conn, migration.version)) |applied| {
--            if (!std.mem.eql(u8, &applied, &sum)) return error.MigrationChanged;
-+            if (!std.mem.eql(u8, &applied, &sum)) log.warn("changed", .{});
-             continue;
-         }
-         try conn.begin();
+Expect-fail: TestAnAppliedMigrationThatChangedIsRefused
+--- a/internal/db/migrate.go
++++ b/internal/db/migrate.go
+@@ -182,7 +182,7 @@
+ 		}
+ 		_, sum, err := h.file(version)
+ 		if err == nil && !bytes.Equal(sum, stored) {
+-			return nil, ErrMigrationChanged
++			logx.Warn("db", "changed")
+ 		}
+ 		// A database can be ahead of this program.
+ 		if err != nil && !errors.Is(err, fs.ErrNotExist) {

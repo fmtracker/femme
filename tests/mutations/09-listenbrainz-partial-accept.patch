@@ -1,12 +1,13 @@
-Expect-fail: an invalid request is rejected whole with the ListenBrainz error shape
---- a/src/api/listenbrainz.zig
-+++ b/src/api/listenbrainz.zig
-@@ -78,7 +78,7 @@
-     const items = try req.arena.alloc(scrobbles.Submission, count);
-     for (document.payload, items) |listen, *item| {
-         item.* = listen.submission(listen.listened_at orelse return fail(res, 400, "listened_at is required"));
--        if (scrobbles.rejection(context.app, item.*)) |reason| return fail(res, 400, @tagName(reason));
-+        _ = scrobbles.rejection;
-     }
-     _ = try scrobbles.submit(context.app, req.arena, caller.user_id, .listenbrainz, items);
-     try res.json(.{ .status = "ok" }, .{});
+Expect-fail: TestAnInvalidRequestIsRejectedWholeWithTheListenBrainzErrorShape
+--- a/internal/api/listenbrainz.go
++++ b/internal/api/listenbrainz.go
+@@ -176,9 +176,6 @@
+ 			return r.failListenBrainz(http.StatusBadRequest, "listened_at is required")
+ 		}
+ 		items[i] = played.submission(*played.ListenedAt)
+-		if reason := scrobbles.Rejection(items[i]); reason != "" {
+-			return r.failListenBrainz(http.StatusBadRequest, string(reason))
+-		}
+ 	}
+ 	if _, err := scrobbles.Submit(r.Ctx, r.App, caller.UserID, scrobbles.SourceListenbrainz, items); err != nil {
+ 		return err

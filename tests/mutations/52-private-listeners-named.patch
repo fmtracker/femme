@@ -1,12 +1,30 @@
-Expect-fail: private listeners are neither counted nor named
---- a/src/api/catalog.zig
-+++ b/src/api/catalog.zig
-@@ -236,7 +236,7 @@
-             defer context.app.pool.release(conn);
-             const id = try existing(conn, req, res, kind) orelse return;
-             const Item = struct { username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, plays: i64 };
--            const items = try db.all(Item, conn, req.arena, "select " ++ profiles.person("u") ++ ", count(*) from scrobbles s" ++ public_plays ++ switch (kind) {
-+            const items = try db.all(Item, conn, req.arena, "select u.username, count(*) from scrobbles s join users u on u.id = s.user_id " ++ switch (kind) {
-                 .artists => "join tracks t on t.id = s.track_id where t.artist_id = $1",
-                 .albums => "where s.album_id = $1",
-                 .tracks => "where s.track_id = $1",
+Expect-fail: TestPrivateListenersAreNeitherCountedNorNamed
+--- a/internal/db/api_catalog.sql.go
++++ b/internal/db/api_catalog.sql.go
+@@ -254,7 +254,7 @@
+ 
+ const aPICatalogListenersAlbum = `-- name: APICatalogListenersAlbum :many
+ select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, count(*) as plays
+-from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.album_id = $1::bigint
++from scrobbles s join users u on u.id = s.user_id where s.album_id = $1::bigint
+ group by u.id order by 4 desc, u.username_key limit $2::bigint
+ `
+ 
+@@ -297,7 +297,7 @@
+ 
+ const aPICatalogListenersArtist = `-- name: APICatalogListenersArtist :many
+ select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, count(*) as plays
+-from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id where t.artist_id = $1::bigint
++from scrobbles s join users u on u.id = s.user_id join tracks t on t.id = s.track_id where t.artist_id = $1::bigint
+ group by u.id order by 4 desc, u.username_key limit $2::bigint
+ `
+ 
+@@ -340,7 +340,7 @@
+ 
+ const aPICatalogListenersTrack = `-- name: APICatalogListenersTrack :many
+ select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, count(*) as plays
+-from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.track_id = $1::bigint
++from scrobbles s join users u on u.id = s.user_id where s.track_id = $1::bigint
+ group by u.id order by 4 desc, u.username_key limit $2::bigint
+ `
+ 

@@ -1,12 +1,21 @@
-Expect-fail: a lookup of another name leaves an artist alone that an owner has set
---- a/src/redirects.zig
-+++ b/src/redirects.zig
-@@ -18,7 +18,7 @@
-     const known = "select id, name from artists where mbid = $1 and redirect_id is null and not kept_apart" ++
-         " and match_key(name) in (select match_key(n) from unnest($2::text || $3::text[]) as n)" ++
-         // An admin chose that name.
--        " and (enrich_state <> 'fixed' or name_key = text_key($2::text))";
-+        " and (enrich_state is not null or name_key = text_key($2::text))";
-     if ((try db.all(Artist, conn, arena, known, .{ mbid, right, aliases })).len < 2) return settle(conn, arena, right);
+Expect-fail: TestALookupOfAnotherNameLeavesAnArtistAloneThatAnOwnerHasSet
+--- a/internal/db/redirects.sql.go
++++ b/internal/db/redirects.sql.go
+@@ -187,7 +187,7 @@
+ const redirectsKnown = `-- name: RedirectsKnown :execrows
+ select id, name from artists where mbid = $1::uuid and redirect_id is null and not kept_apart
+   and match_key(name) in (select match_key(n) from unnest($2::text || $3::text[]) as n)
+-  and (enrich_state <> 'fixed' or name_key = text_key($2::text))
++  and (enrich_state is not null or name_key = text_key($2::text))
+ `
  
-     try conn.begin();
+ type RedirectsKnownParams struct {
+@@ -314,7 +314,7 @@
+ const redirectsOthers = `-- name: RedirectsOthers :many
+ select id, name from artists where mbid = $1::uuid and redirect_id is null and not kept_apart
+   and match_key(name) in (select match_key(n) from unnest($2::text || $3::text[]) as n)
+-  and (enrich_state <> 'fixed' or name_key = text_key($2::text)) and name_key <> text_key($2::text)
++  and (enrich_state is not null or name_key = text_key($2::text)) and name_key <> text_key($2::text)
+ `
+ 
+ type RedirectsOthersParams struct {

@@ -1,0 +1,12 @@
+Expect-fail: TestMigrationsAreThoseThatTheZigVersionApplied
+--- a/internal/db/migrate.go
++++ b/internal/db/migrate.go
+@@ -208,7 +208,7 @@
+ 	// The checksums in existing databases are of the SQL without goose's own lines.
+ 	var plain strings.Builder
+ 	for line := range strings.Lines(string(text)) {
+-		if !strings.HasPrefix(line, "-- +goose ") {
++		if line != "" {
+ 			plain.WriteString(line)
+ 		}
+ 	}

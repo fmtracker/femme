@@ -1,12 +1,12 @@
-Expect-fail: a skipped track begins when the one before it ended, also when that one was read earlier
---- a/src/connections.zig
-+++ b/src/connections.zig
-@@ -380,7 +380,7 @@ fn read(app: *App, arena: Allocator, service: Service, due: Due, refusal: *upstr
-             return second;
-         };
-     };
--    const plays = try parsePlays(service, arena, body, due.last_ended);
-+    const plays = try parsePlays(service, arena, body, null);
-     if (plays.items.len > 0) _ = try scrobbles.submit(app, arena, due.user_id, .connection, plays.items);
-     // No two plays end within a second.
-     const through = @max(due.read_through, if (plays.ended) |ended| (ended + 1) * 1000 else 0);
+Expect-fail: TestSkippedTrackBeginsWhenTheOneBeforeItEndedAlsoWhenThatWasReadEarlier
+--- a/internal/connections/connections.go
++++ b/internal/connections/connections.go
+@@ -362,7 +362,7 @@
+ 			return err
+ 		}
+ 	}
+-	items, ended, err := parsePlays(service, body, due.LastEnded)
++	items, ended, err := parsePlays(service, body, nil)
+ 	if err != nil {
+ 		return err
+ 	}

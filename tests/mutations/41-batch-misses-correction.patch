@@ -1,12 +1,12 @@
-Expect-fail: a play sent while a correction is made does not escape it
---- a/src/corrections.zig
-+++ b/src/corrections.zig
-@@ -41,7 +41,7 @@
- /// against other writes and the taste refresh. `artists` are those of what is about to be stored.
- /// False when the rules changed since `load`, or one of the artists became another name of one.
- pub fn lock(conn: *pg.Conn, user_id: i64, state: State, artists: []const i64) !bool {
--    return try conn.exec("update users set taste_dirty = true where id = $1 and corrections_version = $2", .{ user_id, state.version }) == 1 and
-+    return try conn.exec("update users set taste_dirty = true where id = $1 and corrections_version >= $2", .{ user_id, state.version }) == 1 and
-         try holdArtists(conn, artists);
+Expect-fail: TestPlaySentWhileACorrectionIsMadeDoesNotEscapeIt
+--- a/internal/db/corrections.sql.go
++++ b/internal/db/corrections.sql.go
+@@ -611,7 +611,7 @@
  }
  
+ const correctionsLock = `-- name: CorrectionsLock :execrows
+-update users set taste_dirty = true where id = $1 and corrections_version = $2
++update users set taste_dirty = true where id = $1 and corrections_version >= $2
+ `
+ 
+ type CorrectionsLockParams struct {

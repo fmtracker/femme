@@ -1,11 +1,13 @@
-Expect-fail: joining artists holds up nobody who has nothing of them
---- a/src/redirects.zig
-+++ b/src/redirects.zig
-@@ -22,6 +22,7 @@
-     try conn.begin();
-     errdefer db.rollback(conn);
-     try corrections.lockRules(conn);
-+    _ = try conn.exec("update users set taste_dirty = true", .{});
-     var old: std.ArrayList(i64) = .empty;
-     var names: std.ArrayList([]const u8) = .empty;
-     for (try db.all(Artist, conn, arena, known ++ " and name_key <> text_key($2::text)", .{ mbid, right, aliases })) |artist| {
+Expect-fail: TestJoiningArtistsHoldsUpNobodyWhoHasNothingOfThem
+--- a/internal/redirects/redirects.go
++++ b/internal/redirects/redirects.go
+@@ -41,6 +41,9 @@
+ 	if err := corrections.LockRules(ctx, q); err != nil {
+ 		return err
+ 	}
++	if _, err := tx.Exec(ctx, "update users set taste_dirty = true"); err != nil {
++		return err
++	}
+ 	others, err := q.RedirectsOthers(ctx, db.RedirectsOthersParams{Mbid: mbid, Name: right, Aliases: aliases})
+ 	if err != nil {
+ 		return err

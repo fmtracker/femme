@@ -1,22 +1,22 @@
-Expect-fail: genres that arrive later reach users who only love the music
---- a/src/enrich.zig
-+++ b/src/enrich.zig
-@@ -475,7 +475,7 @@
-         // An admin who merges or renames takes the same rows in another order.
-         _ = try conn.exec("select pg_advisory_xact_lock_shared(72181)", .{});
-         // The users first, as in every write.
--        _ = try conn.exec(taste.holding("select user_id from scrobbles where track_id = $1 union select user_id from loves where kind = 'tracks' and item_id = $1") ++
-+        _ = try conn.exec(taste.holding("select user_id from scrobbles where track_id = $1") ++
-             "update users u set taste_dirty = true from held where u.id = held.id", .{track.id});
-         // An admin may have set or merged it while MusicBrainz was asked.
-         if (try conn.exec("select 1 from tracks where id = $1 and enrich_state <> 'fixed' for update", .{track.id}) != 1) return conn.rollback();
-@@ -593,9 +593,6 @@
-         // The users first, as in every write.
-         _ = try conn.exec(taste.holding(
-             \\select s.user_id from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1
--            \\union select user_id from loves where kind = 'artists' and item_id = $1
--            \\union select l.user_id from loves l join albums al on al.id = l.item_id where l.kind = 'albums' and al.artist_id = $1
--            \\union select l.user_id from loves l join tracks t on t.id = l.item_id where l.kind = 'tracks' and t.artist_id = $1
-         ) ++ "update users u set taste_dirty = true from held where u.id = held.id", .{id});
-         // What an admin has set stays, also when this artist became another name of one like that.
-         if (try conn.exec("update artists set country = $2, enrich_state = 'done', enrich_attempts = 0 where id = $1 and enrich_state <> 'fixed'", .{ id, info.countryCode() }) != 1) return conn.rollback();
+Expect-fail: TestGenresThatArriveLaterReachUsersWhoOnlyLoveTheMusic
+--- a/internal/db/enrich.sql.go
++++ b/internal/db/enrich.sql.go
+@@ -12,9 +12,6 @@
+ const enrichArtistListeners = `-- name: EnrichArtistListeners :exec
+ with held as (select users.id from users where users.id in (
+   select s.user_id from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = $1
+-  union select user_id from loves where kind = 'artists' and item_id = $1
+-  union select l.user_id from loves l join albums al on al.id = l.item_id where l.kind = 'albums' and al.artist_id = $1
+-  union select l.user_id from loves l join tracks t on t.id = l.item_id where l.kind = 'tracks' and t.artist_id = $1
+ ) order by users.id for no key update)
+ update users u set taste_dirty = true from held where u.id = held.id
+ `
+@@ -427,7 +424,7 @@
+ }
+ 
+ const enrichTrackListeners = `-- name: EnrichTrackListeners :exec
+-with held as (select users.id from users where users.id in (select user_id from scrobbles where track_id = $1 union select user_id from loves where kind = 'tracks' and item_id = $1) order by users.id for no key update)
++with held as (select users.id from users where users.id in (select user_id from scrobbles where track_id = $1) order by users.id for no key update)
+ update users u set taste_dirty = true from held where u.id = held.id
+ `
+ 
