@@ -28,7 +28,7 @@ trap 'exit 130' INT TERM
 
 # check_patch <worktree> <patch>
 check_patch() {
-  local wt=$1 patch=$2 log=$1.log expect
+  local wt=$1 patch=$2 log=$1.log expect file options
   expect=$(sed -n '1s/^Expect-fail: //p' "$patch")
   if [ -z "$expect" ]; then
     echo "FAIL $patch: first line is not 'Expect-fail: <test name>'"
@@ -38,7 +38,11 @@ check_patch() {
     echo "FAIL $patch: does not apply"
     return 1
   fi
-  if (cd "$wt" && zig build test -j1 --summary all "-Dtest-filter=$expect") >"$log" 2>&1; then
+  options=("-Dtest-filter=$expect")
+  # Compiling only the file with the test takes half the time.
+  file=$(grep -lF "test \"$expect\"" "$wt"/tests/*_test.zig | head -n 1 || true)
+  [ -z "$file" ] || options+=("-Dtest-root=$(basename "$file" .zig)")
+  if (cd "$wt" && zig build test -j1 --summary all "${options[@]}") >"$log" 2>&1; then
     echo "FAIL $patch: '$expect' passed, or no test has this name"
     return 1
   fi

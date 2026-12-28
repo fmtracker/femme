@@ -41,10 +41,12 @@ pub fn build(b: *std.Build) void {
     const check_step = b.step("check", "Compile without installing or running");
     check_step.dependOn(&exe.step);
 
-    var test_modules: [6]*std.Build.Module = undefined;
-    test_modules[0..2].* = .{ mod, exe.root_module };
     // The slowest files are programs of their own, so they run beside the rest.
-    for ([_][]const u8{ "root", "accounts_test", "history_test", "live_test" }, test_modules[2..]) |name, *module| {
+    const test_roots: []const []const u8 = b.option([]const []const u8, "test-root", "Integration tests to compile, such as oauth_test (default: all)") orelse
+        &.{ "root", "accounts_test", "history_test", "live_test" };
+    const test_modules = b.allocator.alloc(*std.Build.Module, 2 + test_roots.len) catch @panic("OOM");
+    test_modules[0..2].* = .{ mod, exe.root_module };
+    for (test_roots, test_modules[2..]) |name, *module| {
         module.* = b.createModule(.{
             .root_source_file = b.path(b.fmt("tests/{s}.zig", .{name})),
             .target = target,

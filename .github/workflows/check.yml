@@ -23,8 +23,10 @@ jobs:
             run: scripts/check.sh tests
           - name: build
             run: scripts/check.sh build
-          - name: mutations
-            run: scripts/mutation-check.sh
+          - name: mutations 1
+            run: scripts/mutation-check.sh tests/mutations/*[02468]-*.patch
+          - name: mutations 2
+            run: scripts/mutation-check.sh tests/mutations/*[13579]-*.patch
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -35,17 +37,18 @@ jobs:
       - if: matrix.name == 'build' && github.event_name == 'pull_request'
         run: scripts/test-guard.sh "origin/${{ github.base_ref }}"
       - uses: cachix/install-nix-action@v31
-      - uses: cachix/cachix-action@v18
-        with:
-          name: devenv
-      # Pinned to a revision with a prebuilt devenv: the newest one does not always build.
-      - run: nix profile install github:NixOS/nixpkgs/5845f98838c97f955775009bea141c8e442b692c#devenv
-      # Zig's own build tool, which takes two minutes to compile, and the dependencies.
+      # The tools of devenv.nix in the versions of devenv.lock. The whole shell takes a minute longer.
+      - run: |
+          nixpkgs=$(jq -r '.nodes["nixpkgs-src"].locked | "github:\(.owner)/\(.repo)/\(.rev)"' devenv.lock)
+          nix profile add "$nixpkgs"#{zig,postgresql_17,shellcheck,typos}
+          echo "cpu=$(lscpu | sed -n 's/^Model name: *//p' | tr -c '[:alnum:]\n' -)" >> "$GITHUB_ENV"
+      # Zig's own build tool, which takes over a minute to compile, and the dependencies.
+      # Zig compiles the tool for the processor it runs on, and runners differ.
       - uses: actions/cache@v6
         with:
           path: ~/.cache/zig
-          key: zig-${{ hashFiles('devenv.lock', 'build.zig.zon') }}
-      - run: devenv shell -- ${{ matrix.run }}
+          key: zig-${{ env.cpu }}-${{ hashFiles('devenv.lock', 'build.zig.zon') }}
+      - run: ${{ matrix.run }}
 
   # The one check that `main` requires.
   check:
