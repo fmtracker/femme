@@ -50,6 +50,8 @@ const (
 
 // Queue stores a file for the worker. The id is that of the import when it was queued.
 func Queue(ctx context.Context, a *app.App, userID int64, file []byte) (id int64, outcome Outcome, err error) {
+	a.ImportSlots.Wait()
+	defer a.ImportSlots.Post()
 	p, err := parse(file)
 	switch {
 	case errors.Is(err, errNotAnImport):

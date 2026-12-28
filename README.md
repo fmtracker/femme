@@ -154,7 +154,8 @@ users keep the usual art.
 
 An image is at most 1 MB, one user's covers 100 MB, and a user can send 500 new images an hour. A
 cover past these limits is refused and its play is stored. So is every cover after the first 50 of a
-request. A request over 2 MB is refused whole, so send plays with covers a few at a time.
+request. A request over 2 MB is refused whole, so send plays with covers a few at a time. The server
+takes 32 requests over 64 KB at once, and answers more with a 503.
 
 ## Profiles
 

@@ -1,10 +1,14 @@
 package tests
 
 import (
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fmtracker/femme/internal/config"
 )
@@ -28,6 +32,96 @@ func TestCORSHeadersAppearOnlyForTheConfiguredOrigin(t *testing.T) {
 	equal(t, "https://site.example", preflight.header("Access-Control-Allow-Origin"))
 	other := s.request(http.MethodGet, "/healthz", "", "Origin: https://evil.example")
 	equal(t, "", other.header("Access-Control-Allow-Origin"))
+}
+
+// chunked sends a body without saying how long it is.
+func (s *server) chunked(method, path, body, token string) response {
+	s.t.Helper()
+	r, err := http.NewRequestWithContext(s.t.Context(), method, s.base+path, io.MultiReader(strings.NewReader(body)))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	equal(s.t, 0, r.ContentLength) // unknown, so the client sends chunks
+	r.Header.Set("Authorization", "Bearer "+token)
+	answer, err := client.Do(r)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer func() { _ = answer.Body.Close() }()
+	data, err := io.ReadAll(answer.Body)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return response{status: answer.StatusCode, head: answer.Header, body: string(data)}
+}
+
+func TestABodyInChunksHasTheSameLimit(t *testing.T) {
+	s := start(t, nil)
+	user := s.user("ida")
+	const limit = 2 * 1024 * 1024
+	play := func(size int, at string) string {
+		text := `{"scrobbles":[{"artist":"A","title":"T","listened_at":` + at + `}]}`
+		return text + strings.Repeat(" ", size-len(text))
+	}
+	s.want(200, s.chunked(http.MethodPost, "/v1/scrobbles", play(100, "1700000000"), user.token))
+	s.want(200, s.chunked(http.MethodPost, "/v1/scrobbles", play(limit, "1700000300"), user.token))
+	s.want(200, s.request(http.MethodPost, "/v1/scrobbles", play(limit, "1700000600"), "Authorization: Bearer "+user.token))
+	s.Expect(3, "select count(*) from scrobbles")
+
+	refused := s.want(413, s.chunked(http.MethodPost, "/v1/scrobbles", play(limit+1, "1700000900"), user.token))
+	equal(t, "Request body is too big", refused.body)
+	// An import can be larger, but only when it says how large.
+	s.want(413, s.chunked(http.MethodPost, "/v1/me/imports", play(limit+1, "1700000900"), user.token))
+	s.Expect(3, "select count(*) from scrobbles")
+	s.Expect(0, "select count(*) from imports")
+}
+
+func TestUploadsThatNeverEndDoNotTakeAllTheMemory(t *testing.T) {
+	s := start(t, func(c *config.Config) { c.CORSOrigin = "https://site.example" })
+	large := strings.Repeat(" ", 100*1024)
+	login := func() response { return s.request(http.MethodPost, "/v1/auth/login", large) }
+	// Each gives its place back, also one that does not say how large it is.
+	for range 40 {
+		s.want(400, login())
+		s.want(400, s.chunked(http.MethodPost, "/v1/auth/login", large, "none"))
+	}
+	s.want(413, s.request(http.MethodGet, "/healthz", large))
+
+	half := fmt.Sprintf("POST /v1/auth/login HTTP/1.1\r\nHost: femme\r\nContent-Length: %d\r\n\r\n%s", len(large)+1, large)
+	var held []net.Conn
+	hold := func() {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(s.base, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		_, _ = io.WriteString(conn, half) // fails when the server refused it
+		held = append(held, conn)
+	}
+	for range 32 {
+		hold()
+	}
+	refused := login()
+	// login takes a place itself, which one of those above may have missed.
+	for i := 0; refused.status == 400 && i < 200; i++ {
+		hold()
+		refused = login()
+	}
+	s.want(503, refused)
+	equal(t, "10", refused.header("Retry-After"))
+	equal(t, "https://site.example", refused.header("Access-Control-Allow-Origin"))
+	s.want(400, s.request(http.MethodPost, "/v1/auth/login", large[:64*1024]))
+
+	for _, conn := range held {
+		_ = conn.Close()
+	}
+	// The server takes a moment to notice that they left.
+	freed := login()
+	for i := 0; freed.status == 503 && i < 500; i++ {
+		time.Sleep(10 * time.Millisecond)
+		freed = login()
+	}
+	s.want(400, freed)
 }
 
 func TestCountedReadsSayWhatIsLeftOfTheLimit(t *testing.T) {

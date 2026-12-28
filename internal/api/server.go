@@ -26,17 +26,23 @@ type Server struct {
 	streams   streams
 	fetches   fetches
 	transfers transfers
+	// largeBodies limits the bodies over smallBody at once, from the read to the end of the request:
+	// anyone can send one, and a few hundred would take all the memory of a small server.
+	largeBodies app.Slots
 }
 
 const (
 	// maxBody is the largest body of every route but the upload of an import.
 	maxBody = 2 * 1024 * 1024
-	bodyKey = "body"
+	// smallBody is what most bodies stay under. These are never refused for others.
+	smallBody      = 64 * 1024
+	maxLargeBodies = 32
+	bodyKey        = "body"
 )
 
 // New returns the server. Its Handler is ready to use.
 func New(a *app.App) *http.Server {
-	s := &Server{App: a}
+	s := &Server{App: a, largeBodies: make(app.Slots, maxLargeBodies)}
 	return &http.Server{
 		Handler:                      s.routes(),
 		DisableGeneralOptionsHandler: true,
@@ -140,16 +146,32 @@ func (s *Server) readBody(c *gin.Context) {
 		if upload {
 			return
 		}
-		// This runs before cors, and a browser hides an answer without its header.
-		if origin := s.App.Config.CORSOrigin; origin != "" {
-			r.SetHeader("Access-Control-Allow-Origin", origin)
-		}
-		_ = r.Fail(CodeTooLarge, "a request is at most 2 MB")
-		r.send()
-		c.Abort()
+		s.refuseBody(r, CodeTooLarge, "a request is at most 2 MB")
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(request.Body, maxBody+1))
+	var body []byte
+	var err error
+	large := request.ContentLength > smallBody
+	if !large { // or it does not say
+		body, err = io.ReadAll(io.LimitReader(request.Body, smallBody+1))
+		large = len(body) > smallBody
+	}
+	if err == nil && large {
+		// No GET has a use for one, and some last for as long as the client stays.
+		if request.Method == http.MethodGet || request.Method == http.MethodHead {
+			s.refuseBody(r, CodeTooLarge, "a GET request takes at most 64 KB")
+			return
+		}
+		select {
+		case s.largeBodies <- struct{}{}:
+			defer s.largeBodies.Post()
+		default: // Waiting would hold the connection's buffers.
+			r.SetHeader("Retry-After", "10")
+			s.refuseBody(r, CodeUnavailable, "too many large requests at once, try again later")
+			return
+		}
+		body, err = readLarge(body, request)
+	}
 	if err != nil {
 		panic(http.ErrAbortHandler) // cut off, malformed or too slow: there is nobody to answer
 	}
@@ -162,6 +184,28 @@ func (s *Server) readBody(c *gin.Context) {
 	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
 	c.Set(bodyKey, body)
+	c.Next()
+}
+
+// readLarge reads what follows start, which was read before, up to one byte more than allowed.
+func readLarge(start []byte, request *http.Request) ([]byte, error) {
+	all := bytes.NewBuffer(start)
+	if rest := int(request.ContentLength) - len(start); rest > 0 {
+		all.Grow(rest + bytes.MinRead) // once, not by doubling
+	}
+	_, err := all.ReadFrom(io.LimitReader(request.Body, int64(maxBody+1-len(start))))
+	return all.Bytes(), err
+}
+
+// refuseBody answers without reading the rest of a body.
+func (s *Server) refuseBody(r *Request, code Code, message string) {
+	// This runs before cors, and a browser hides an answer without its header.
+	if origin := s.App.Config.CORSOrigin; origin != "" {
+		r.SetHeader("Access-Control-Allow-Origin", origin)
+	}
+	_ = r.Fail(code, "%s", message)
+	r.send()
+	r.gin.Abort()
 }
 
 // cors answers preflights and names the origins that may read the answers.

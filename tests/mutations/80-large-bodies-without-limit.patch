@@ -1,0 +1,12 @@
+Expect-fail: TestUploadsThatNeverEndDoNotTakeAllTheMemory
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -36,7 +36,7 @@
+ 	maxBody = 2 * 1024 * 1024
+ 	// smallBody is what most bodies stay under. These are never refused for others.
+ 	smallBody      = 64 * 1024
+-	maxLargeBodies = 32
++	maxLargeBodies = 32_000
+ 	bodyKey        = "body"
+ )
+ 

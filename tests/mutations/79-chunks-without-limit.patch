@@ -1,0 +1,12 @@
+Expect-fail: TestABodyInChunksHasTheSameLimit
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -175,7 +175,7 @@
+ 	if err != nil {
+ 		panic(http.ErrAbortHandler) // cut off, malformed or too slow: there is nobody to answer
+ 	}
+-	if len(body) > maxBody {
++	if len(body) > 2*maxBody {
+ 		r.status, r.body = http.StatusRequestEntityTooLarge, []byte("Request body is too big")
+ 		r.SetHeader("Connection", "Close")
+ 		r.send()
