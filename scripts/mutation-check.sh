@@ -64,8 +64,6 @@ worker() {
 
 for ((w = 0; w < workers; w++)); do
   git worktree add --detach --quiet "$tmp/$w" HEAD
-  # Dependencies that are here already need no download.
-  [ ! -d zig-pkg ] || cp -r zig-pkg "$tmp/$w/"
 done
 for ((w = 0; w < workers; w++)); do
   worker "$w" &

@@ -40,14 +40,11 @@ jobs:
           name: devenv
       # Pinned to a revision with a prebuilt devenv: the newest one does not always build.
       - run: nix profile install github:NixOS/nixpkgs/5845f98838c97f955775009bea141c8e442b692c#devenv
-      # One dependency comes from codeberg.org, which is slow and often refuses.
-      - id: packages
-        uses: actions/cache@v6
+      # Zig's own build tool, which takes two minutes to compile, and the dependencies.
+      - uses: actions/cache@v6
         with:
-          path: zig-pkg
-          key: zig-pkg-${{ hashFiles('build.zig.zon') }}
-      - if: steps.packages.outputs.cache-hit != 'true'
-        run: devenv shell -- bash -c 'for _ in 1 2 3 4 5; do zig build --fetch && exit; sleep 10; done; exit 1'
+          path: ~/.cache/zig
+          key: zig-${{ hashFiles('devenv.lock', 'build.zig.zon') }}
       - run: devenv shell -- ${{ matrix.run }}
 
   # The one check that `main` requires.
