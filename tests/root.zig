@@ -1,7 +1,7 @@
+// accounts_test, history_test and live_test are programs of their own, see build.zig.
 test {
     _ = @import("harness.zig");
     _ = @import("server_test.zig");
-    _ = @import("accounts_test.zig");
     _ = @import("admin_test.zig");
     _ = @import("dashboard_test.zig");
     _ = @import("catalog_test.zig");
@@ -23,7 +23,5 @@ test {
     _ = @import("social_test.zig");
     _ = @import("bucket_test.zig");
     _ = @import("connections_test.zig");
-    _ = @import("history_test.zig");
-    _ = @import("live_test.zig");
     _ = @import("redirects_test.zig");
 }

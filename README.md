@@ -303,7 +303,8 @@ Without Nix, install Zig, `zls`, `shellcheck`, `typos` and PostgreSQL 17.
 
 ```sh
 check fast                   # zig fmt --check + zig build check, quick tier (scripts/check.sh fast)
-check                        # full gate: fmt, tests, ReleaseSafe build, shellcheck, typos; once before hand-back
+check                        # full gate: fmt, shellcheck, typos, ReleaseSafe build, tests; once before hand-back
+check tests                  # half of the gate, as in CI; the other half is `check build`
 zig build run -- <args>
 scripts/with-postgres.sh zig build test --summary all   # tests need a real PostgreSQL
 scripts/mutation-check.sh    # deliberate bugs in tests/mutations must each be caught

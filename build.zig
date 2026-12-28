@@ -35,24 +35,31 @@ pub fn build(b: *std.Build) void {
     run_cmd.addPassthruArgs();
     b.step("run", "Run the app").dependOn(&run_cmd.step);
 
-    const integration = b.createModule(.{
-        .root_source_file = b.path("tests/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "femme", .module = mod },
-            .{ .name = "httpz", .module = httpz },
-            .{ .name = "pg", .module = pg },
-        },
-    });
-
     const test_step = b.step("test", "Run tests (needs TEST_DATABASE_URL, see scripts/with-postgres.sh)");
     const filters = b.option([]const []const u8, "test-filter", "Run only tests with this in their name") orelse &.{};
     // Compile-only step: ZLS runs it on save for diagnostics, `check fast` runs it as the quick gate.
     const check_step = b.step("check", "Compile without installing or running");
     check_step.dependOn(&exe.step);
 
-    for ([_]*std.Build.Module{ mod, exe.root_module, integration }) |module| {
+    // The slowest files are programs of their own, so they run beside the rest.
+    const test_roots: []const []const u8 = b.option([]const []const u8, "test-root", "Integration tests to compile, such as oauth_test (default: all)") orelse
+        &.{ "root", "accounts_test", "history_test", "live_test" };
+    const test_modules = b.allocator.alloc(*std.Build.Module, 2 + test_roots.len) catch @panic("OOM");
+    test_modules[0..2].* = .{ mod, exe.root_module };
+    for (test_roots, test_modules[2..]) |name, *module| {
+        module.* = b.createModule(.{
+            .root_source_file = b.path(b.fmt("tests/{s}.zig", .{name})),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "femme", .module = mod },
+                .{ .name = "httpz", .module = httpz },
+                .{ .name = "pg", .module = pg },
+            },
+        });
+    }
+
+    for (test_modules) |module| {
         const tests = b.addTest(.{ .root_module = module, .filters = filters });
         check_step.dependOn(&tests.step);
         const run_tests = b.addRunArtifact(tests);

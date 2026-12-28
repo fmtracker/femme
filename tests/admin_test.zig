@@ -67,6 +67,8 @@ test "two admins who remove each other at once leave one" {
                     .method = .DELETE,
                     .location = .{ .url = std.fmt.bufPrint(&url, "http://127.0.0.1:{d}{s}", .{ app.port, path }) catch return },
                     .headers = .{ .authorization = .{ .override = std.fmt.bufPrint(&buffer, "Bearer {s}", .{token}) catch return } },
+                    // A 204 has no length, so the client reads until the server closes: 60 s with keep-alive.
+                    .keep_alive = false,
                 }) catch return;
                 status.* = @backingInt(answer.status);
             }
