@@ -1,12 +1,12 @@
-Expect-fail: only real images are passed on
---- a/src/art.zig
-+++ b/src/art.zig
-@@ -61,7 +61,7 @@
-             return null;
-         },
-     };
--    const content_type = imageType(response.body) orelse return null;
-+    const content_type = imageType(response.body) orelse "image/";
-     // Both the label and the bytes must say image.
-     if (!std.ascii.startsWithIgnoreCase(response.content_type, content_type)) return null;
-     return .{ .source = source, .content_type = content_type, .body = response.body };
+Expect-fail: TestOnlyRealImagesArePassedOn
+--- a/internal/art/art.go
++++ b/internal/art/art.go
+@@ -119,7 +119,7 @@
+ 	}
+ 	contentType := objects.ImageType(answer.Body)
+ 	// Both the label and the bytes must say image.
+-	if contentType == "" || !strings.HasPrefix(compat.Lower(answer.ContentType), contentType) {
++	if !strings.HasPrefix(compat.Lower(answer.ContentType), contentType) {
+ 		return nil
+ 	}
+ 	return &Image{Source: source, ContentType: contentType, Body: answer.Body}

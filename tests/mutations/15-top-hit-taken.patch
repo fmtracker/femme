@@ -1,13 +1,12 @@
-Expect-fail: the recorded search picks the album version, not the top hit
---- a/src/enrich.zig
-+++ b/src/enrich.zig
-@@ -34,7 +34,8 @@
-     for (candidates, 0..) |candidate, i| {
-         if (!std.mem.eql(u8, candidate.title, wanted.title)) continue;
-         if (!std.mem.eql(u8, candidate.credit, wanted.artist) and !std.mem.eql(u8, candidate.first_artist, wanted.artist)) continue;
--        if (best == null or better(wanted, candidate, candidates[best.?])) best = i;
-+        if (best == null) best = i;
-+        _ = &better;
-     }
-     return best;
- }
+Expect-fail: TestRecordedSearchPicksTheAlbumVersionNotTheTopHit
+--- a/internal/enrich/match.go
++++ b/internal/enrich/match.go
+@@ -35,7 +35,7 @@
+ 		if one.title != want.title || one.credit != want.artist && one.firstArtist != want.artist {
+ 			continue
+ 		}
+-		if best < 0 || better(want, one, candidates[best]) {
++		if best < 0 || better(want, one, candidates[best]) && false {
+ 			best = i
+ 		}
+ 	}

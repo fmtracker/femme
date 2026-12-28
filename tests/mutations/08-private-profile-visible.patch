@@ -1,12 +1,12 @@
-Expect-fail: a private profile looks like a missing one to everyone but its owner
---- a/src/api/users.zig
-+++ b/src/api/users.zig
-@@ -14,7 +14,7 @@
- pub fn findVisible(conn: *pg.Conn, arena: std.mem.Allocator, username: []const u8, caller: ?auth.Identity) !?PublicUser {
-     if (!auth.validUsername(username)) return null;
-     const user = try db.one(PublicUser, conn, arena, "select id, username, is_private, extract(epoch from created_at)::bigint from users where username_key = lower($1)", .{username}) orelse return null;
--    return if (!user.is_private or isOwner(user, caller)) user else null;
-+    return if (isOwner(user, caller) or user.id > 0) user else null;
- }
- 
- /// Whether `caller` may see this user even when private.
+Expect-fail: TestAPrivateProfileLooksLikeAMissingOneToEveryoneButItsOwner
+--- a/internal/api/users.go
++++ b/internal/api/users.go
+@@ -82,7 +82,7 @@
+ 		return nil, err
+ 	}
+ 	user := PublicUser(row)
+-	if user.IsPrivate && !isOwner(user, caller) {
++	if user.IsPrivate && !isOwner(user, caller) && user.ID <= 0 {
+ 		return nil, nil
+ 	}
+ 	return &user, nil

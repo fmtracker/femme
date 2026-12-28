@@ -1,12 +1,12 @@
-Expect-fail: public calls are spaced out and the mirror is preferred
---- a/src/musicbrainz.zig
-+++ b/src/musicbrainz.zig
-@@ -44,7 +44,7 @@
-     fn public(client: *Client, arena: Allocator, path: []const u8) Error![]const u8 {
-         if (client.last_public) |last| {
-             const wait = client.min_interval.nanoseconds - last.untilNow(client.io, .awake).nanoseconds;
--            if (wait > 0) try client.io.sleep(.{ .nanoseconds = wait }, .awake);
-+            if (wait > std.math.maxInt(i64)) try client.io.sleep(.{ .nanoseconds = wait }, .awake);
-         }
-         client.last_public = .now(client.io, .awake);
-         return client.timed(arena, client.public_url, path);
+Expect-fail: TestPublicCallsAreSpacedOutAndTheMirrorIsPreferred
+--- a/internal/musicbrainz/musicbrainz.go
++++ b/internal/musicbrainz/musicbrainz.go
+@@ -53,7 +53,7 @@
+ // public makes one call to the public service, at least MinInterval after the last one.
+ func (c *Client) public(ctx context.Context, path string) ([]byte, error) {
+ 	if !c.lastPublic.IsZero() {
+-		if wait := c.MinInterval - time.Since(c.lastPublic); wait > 0 {
++		if wait := c.MinInterval - time.Since(c.lastPublic); wait > time.Hour {
+ 			if err := app.Sleep(ctx, wait); err != nil {
+ 				return nil, err
+ 			}

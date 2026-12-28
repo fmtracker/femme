@@ -1,12 +1,12 @@
-Expect-fail: a shout is deleted by its writer or by the owner of the profile, and nobody else
---- a/src/api/profiles.zig
-+++ b/src/api/profiles.zig
-@@ -111,7 +111,7 @@
- fn deleteShout(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
-     const caller = try context.require(req, res, .session) orelse return;
-     const id = std.fmt.parseInt(i64, req.param("id").?, 10) catch return api.fail(res, .not_found, "no such shout");
--    if (try context.app.pool.exec("delete from shouts where id = $1 and (author_id = $2 or profile_id = $2)", .{ id, caller.user_id }) != 1)
-+    if (try context.app.pool.exec("delete from shouts where id = $1 and $2::bigint > 0", .{ id, caller.user_id }) != 1)
-         return api.fail(res, .not_found, "no such shout");
-     res.status = 204;
- }
+Expect-fail: TestAShoutIsDeletedByItsWriterOrByTheOwnerOfTheProfileAndNobodyElse
+--- a/internal/db/api_profiles.sql.go
++++ b/internal/db/api_profiles.sql.go
+@@ -10,7 +10,7 @@
+ )
+ 
+ const profilesDeleteShout = `-- name: ProfilesDeleteShout :execrows
+-delete from shouts where id = $1 and (author_id = $2 or profile_id = $2)
++delete from shouts where id = $1 and $2::bigint > 0
+ `
+ 
+ type ProfilesDeleteShoutParams struct {

@@ -1,12 +1,12 @@
-Expect-fail: a play named before its artist was joined is named again
---- a/src/redirects.zig
-+++ b/src/redirects.zig
-@@ -51,7 +51,7 @@
-         \\union select l.user_id from loves l join albums al on al.id = l.item_id where l.kind = 'albums' and al.artist_id = any($1::bigint[])
-         \\union select l.user_id from loves l join tracks t on t.id = l.item_id where l.kind = 'tracks' and t.artist_id = any($1::bigint[])
-         \\union
--    ++ " " ++ ruled) ++ "update users u set taste_dirty = true, corrections_version = u.corrections_version + 1 from held where u.id = held.id", .{ old, named });
-+    ++ " " ++ ruled) ++ "update users u set taste_dirty = true, corrections_version = u.corrections_version + 0 from held where u.id = held.id", .{ old, named });
-     // It may be here under its other names only.
-     _ = try conn.exec("insert into artists (name, name_key, mbid, enrich_state) values ($1, text_key($1), $2::uuid, case when $2::uuid is null then 'waiting' else 'pending' end) on conflict do nothing", .{ right, mbid });
-     // Another artist can have the name. Then nothing is joined.
+Expect-fail: TestPlayNamedBeforeItsArtistWasJoinedIsNamedAgain
+--- a/internal/db/redirects.sql.go
++++ b/internal/db/redirects.sql.go
+@@ -171,7 +171,7 @@
+   union select user_id from corrections where text_key(from_artist) in (select text_key(n) from unnest($2::text[]) as n)
+   or text_key(to_artist) in (select text_key(n) from unnest($2::text[]) as n)
+ ) order by id for no key update)
+-update users u set taste_dirty = true, corrections_version = u.corrections_version + 1 from held where u.id = held.id
++update users u set taste_dirty = true, corrections_version = u.corrections_version + 0 from held where u.id = held.id
+ `
+ 
+ type RedirectsHoldUsersParams struct {

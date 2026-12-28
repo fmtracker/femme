@@ -1,12 +1,21 @@
-Expect-fail: a renamed or merged track keeps its plays, and its old name leads to it
---- a/src/catalog.zig
-+++ b/src/catalog.zig
-@@ -51,7 +51,7 @@
-         conn,
-         // Also by a title it had before an admin changed it.
-         "select id from (select id, 0 as rank from " ++ table ++ " where artist_id = $1 and title_key = text_key($2)" ++
--            " union all select item_id, 1 from title_aliases where kind = '" ++ table ++ "' and artist_id = $1 and title_key = text_key($2)) x order by rank limit 1",
-+            " union all select item_id, 1 from title_aliases where false and kind = '" ++ table ++ "' and artist_id = $1 and title_key = text_key($2)) x order by rank limit 1",
-         "insert into " ++ table ++ " (artist_id, title, title_key) values ($1, $2, text_key($2)) on conflict do nothing returning id",
-         .{ artist_id, title },
-     );
+Expect-fail: TestARenamedOrMergedTrackKeepsItsPlaysAndItsOldNameLeadsToIt
+--- a/internal/db/catalog.sql.go
++++ b/internal/db/catalog.sql.go
+@@ -11,7 +11,7 @@
+ 
+ const catalogFindAlbum = `-- name: CatalogFindAlbum :one
+ select x.id from (select id, 0 as rank from albums where artist_id = $1::bigint and title_key = text_key($2::text)
+-  union all select item_id, 1 from title_aliases where kind = 'albums' and artist_id = $1::bigint and title_key = text_key($2::text)) x order by rank limit 1
++  union all select item_id, 1 from title_aliases where false and kind = 'albums' and artist_id = $1::bigint and title_key = text_key($2::text)) x order by rank limit 1
+ `
+ 
+ type CatalogFindAlbumParams struct {
+@@ -96,7 +96,7 @@
+ 
+ const catalogFindTrack = `-- name: CatalogFindTrack :one
+ select x.id from (select id, 0 as rank from tracks where artist_id = $1::bigint and title_key = text_key($2::text)
+-  union all select item_id, 1 from title_aliases where kind = 'tracks' and artist_id = $1::bigint and title_key = text_key($2::text)) x order by rank limit 1
++  union all select item_id, 1 from title_aliases where false and kind = 'tracks' and artist_id = $1::bigint and title_key = text_key($2::text)) x order by rank limit 1
+ `
+ 
+ type CatalogFindTrackParams struct {

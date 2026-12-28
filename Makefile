@@ -2,7 +2,7 @@
 run := $(if $(filter $(CURDIR),$(DEVENV_ROOT)),,devenv shell -- )
 
 .DEFAULT_GOAL := help
-.PHONY: help dev build fmt fast test check psql bench load mutations clean
+.PHONY: help dev build fmt generate fast test check psql bench load mutations clean
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z]+:.*## / { printf "make %-10s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -10,17 +10,20 @@ help: ## List the commands
 dev: ## Run everything until Ctrl+C: PostgreSQL, migrations, serve and worker
 	devenv up
 
-build: ## Compile to zig-out/bin/femme
-	$(run)zig build
+build: ## Compile to bin/femme
+	$(run)go build -o bin/femme ./cmd/femme
 
-fmt: ## Format the Zig code
-	$(run)zig fmt build.zig build.zig.zon src tests
+fmt: ## Format the Go code
+	$(run)gofmt -w cmd internal openapi tests
+
+generate: ## Write the Go code of the queries in internal/db/queries
+	$(run)sqlc generate
 
 fast: ## Check the format and compile, without tests
 	$(run)scripts/check.sh fast
 
 test: ## Run the tests, or some: make test FILTER="part of a name"
-	$(run)scripts/with-postgres.sh zig build test --summary all $(if $(FILTER),-Dtest-filter="$(FILTER)")
+	$(run)scripts/with-postgres.sh go test $(if $(FILTER),-run "$(FILTER)") ./...
 
 check: ## Run the full gate, as CI does
 	$(run)scripts/check.sh
@@ -38,4 +41,4 @@ mutations: ## Prove that tests catch the deliberate bugs, or one: PATCH=tests/mu
 	$(run)scripts/mutation-check.sh $(PATCH)
 
 clean: ## Delete build output, not the database
-	rm -rf zig-out .zig-cache
+	rm -rf bin

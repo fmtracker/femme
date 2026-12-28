@@ -1,7 +1,7 @@
 [files]
 # Content hashes and recorded responses from other services read as misspellings.
-extend-exclude = ["zig-pkg", ".zig-cache", "zig-out", "build.zig.zon", "tests/fixtures"]
+extend-exclude = ["go.sum", "tests/fixtures"]
 
 [default]
 # So do lists of country codes.
-extend-ignore-re = ['"([A-Z]{2} ?){20,}"']
+extend-ignore-re = ['([A-Z]{2}[ \n\t]+){20,}', 'search\("dum"\)']

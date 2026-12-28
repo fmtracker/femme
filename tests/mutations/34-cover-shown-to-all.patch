@@ -1,12 +1,12 @@
-Expect-fail: a cover sent with a play shows on that user's plays only
---- a/src/api/scrobbles.zig
-+++ b/src/api/scrobbles.zig
-@@ -168,7 +168,7 @@ fn history(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
-     var rows = try db.all(Row, conn, req.arena,
-         \\select s.id, s.listened_at, a.id, a.name, t.id, t.title, al.id, al.title, s.client, s.source,
-         \\  exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id),
--        \\  (select '/v1/art/covers/' || c.key from covers c where c.user_id = s.user_id and c.track_id = s.track_id)
-+        \\  (select '/v1/art/covers/' || c.key from covers c where c.track_id = s.track_id limit 1)
-         \\from scrobbles s
-         \\join tracks t on t.id = s.track_id
-         \\join artists a on a.id = t.artist_id
+Expect-fail: TestACoverSentWithAPlayShowsOnThatUsersPlaysOnly
+--- a/internal/db/api_scrobbles.sql.go
++++ b/internal/db/api_scrobbles.sql.go
+@@ -13,7 +13,7 @@
+ const apiScrobblesHistory = `-- name: ApiScrobblesHistory :many
+ select s.id, s.listened_at, a.id as artist_id, a.name as artist, t.id as track_id, t.title, al.id as album_id, al.title as album, s.client, s.source,
+   exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id) as loved,
+-  (select '/v1/art/covers/' || c.key from covers c where c.user_id = s.user_id and c.track_id = s.track_id)::varchar as cover
++  (select '/v1/art/covers/' || c.key from covers c where c.track_id = s.track_id limit 1)::varchar as cover
+ from scrobbles s
+ join tracks t on t.id = s.track_id
+ join artists a on a.id = t.artist_id

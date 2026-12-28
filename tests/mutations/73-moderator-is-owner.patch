@@ -1,12 +1,12 @@
-Expect-fail: moderators handle content and suspensions, and nothing that is for owners
---- a/src/api/admin.zig
-+++ b/src/api/admin.zig
-@@ -35,7 +35,7 @@
-     const Row = struct { role: ?[]const u8 };
-     const row = try db.one(Row, conn, req.arena, "select role from users where id = $1", .{caller.user_id});
-     const role: ?Role = if (row) |user| if (user.role) |name| std.meta.stringToEnum(Role, name) else null else null;
--    if (role) |has| if (has == .owner or least == .moderator) return .{ .id = caller.user_id, .username = caller.username, .role = has };
-+    if (role) |has| if (has == .owner or least == .moderator or least == .owner) return .{ .id = caller.user_id, .username = caller.username, .role = has };
-     try api.fail(res, .forbidden, if (role == null) "only admins may do that" else "only owners may do that");
-     return null;
- }
+Expect-fail: TestModeratorsHandleContentAndSuspensionsAndNothingThatIsForOwners
+--- a/internal/api/admin.go
++++ b/internal/api/admin.go
+@@ -65,7 +65,7 @@
+ 			return r.Fail(CodeForbidden, "only admins may do that")
+ 		}
+ 		has := adminRole(*role)
+-		if has != adminOwner && least != adminModerator {
++		if has != adminOwner && least != adminModerator && least != adminOwner {
+ 			return r.Fail(CodeForbidden, "only owners may do that")
+ 		}
+ 		return h(r, admin{id: caller.UserID, username: caller.Username, role: has})

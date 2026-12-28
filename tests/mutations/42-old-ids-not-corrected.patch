@@ -1,12 +1,12 @@
-Expect-fail: loves and covers follow corrections made before them, by name and by an old id
---- a/src/corrections.zig
-+++ b/src/corrections.zig
-@@ -107,7 +107,7 @@
-     });
-     const artist = if (album) out.album_artist orelse out.artist else out.artist;
-     const title = if (album) out.album.? else out.title;
--    var found = if (rules.any) try catalog.resolveItem(conn, kind, artist, title) else name.id;
-+    var found = if (rules.version < 0) try catalog.resolveItem(conn, kind, artist, title) else name.id;
-     // Its artist was joined to another meanwhile. The same names lead there now.
-     while (!try holdItem(conn, kind, found)) found = try catalog.resolveItem(conn, kind, artist, title);
-     return found;
+Expect-fail: TestLovesAndCoversFollowCorrectionsMadeBeforeThemByNameAndByAnOldID
+--- a/internal/corrections/corrections.go
++++ b/internal/corrections/corrections.go
+@@ -167,7 +167,7 @@
+ 		}
+ 	}
+ 	found := name.ID
+-	if rules.Any {
++	if rules.Any && kind == "" {
+ 		if found, err = catalog.ResolveItem(ctx, q, kind, artist, title); err != nil {
+ 			return nil, err
+ 		}

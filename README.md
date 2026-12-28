@@ -298,31 +298,33 @@ To prevent that, open the app over HTTPS, or at `localhost` on the same computer
 
 ## Setup
 
-With Nix, `direnv allow` (or `devenv shell`) gives you Zig, ZLS and the git hooks.
-Without Nix, install Zig, `zls`, `shellcheck`, `typos` and PostgreSQL 17.
+With Nix, `direnv allow` (or `devenv shell`) gives you Go, sqlc and the git hooks.
+Without Nix, install Go, `sqlc`, `shellcheck`, `typos` and PostgreSQL 17.
 
 ```sh
-check fast                   # zig fmt --check + zig build check, quick tier (scripts/check.sh fast)
-check                        # full gate: fmt, shellcheck, typos, ReleaseSafe build, tests; once before hand-back
+check fast                   # gofmt + go vet, quick tier (scripts/check.sh fast)
+check                        # full gate: format, shellcheck, typos, sqlc diff, build, tests; once before hand-back
 check tests                  # half of the gate, as in CI; the other half is `check build`
-zig build run -- <args>
-scripts/with-postgres.sh zig build test --summary all   # tests need a real PostgreSQL
+go run ./cmd/femme <args>
+sqlc generate                # after changing internal/db/queries or a migration
+scripts/with-postgres.sh go test ./...   # tests need a real PostgreSQL
 scripts/mutation-check.sh    # deliberate bugs in tests/mutations must each be caught
 scripts/bench-stats.sh       # statistics p95 budget
 scripts/load-test.sh         # 200 concurrent submitting clients for 60 s
-zig fetch --save <url>       # add a dependency; creates build.zig.zon on first use
 ```
 
 ## Layout
 
-- `src/root.zig`: the library module. Logic lives here and is tested here.
-- `src/main.zig`: thin entry point.
-- `src/db/migrations/`: applied by `migrate`. Search needs PostgreSQL's `pg_trgm` extension, which
+- `cmd/femme/`: the commands.
+- `internal/db/queries/`: all SQL, from which sqlc writes the Go code in `internal/db/`.
+- `internal/db/migrations/`: applied by `migrate`, with goose. Never change one that was released: its
+  checksum is stored, and `migrate` refuses it. Search needs PostgreSQL's `pg_trgm` extension, which
   `migrate` creates; the database user needs `CREATE` on the database for that.
-- `src/scrobbles.zig`: the only writer of scrobbles; all three protocols go through it.
-- `src/api/`: one file per group of routes.
+- `internal/scrobbles/`: the only writer of scrobbles; all three protocols go through it.
+- `internal/api/`: one file per group of routes.
+- `internal/compat/`: how requests are read and answers written, where that is stricter or looser than
+  Go's own packages.
 - `tests/`: integration tests over a real database and real HTTP.
-- `build.zig`: the `run`, `test` and `check` steps. ZLS runs `check` on save.
 
 ## License
 

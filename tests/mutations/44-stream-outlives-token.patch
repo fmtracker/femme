@@ -1,12 +1,12 @@
-Expect-fail: a stream ends for everyone who may no longer see the user
---- a/src/live.zig
-+++ b/src/live.zig
-@@ -210,7 +210,7 @@ pub const Live = struct {
-                 // Without the database nothing is known to have changed, but the stream must not fall silent.
-                 const known = answer catch break :stays !beat or listener.send(":\n\n");
-                 const user = known.seen.get(listener.user_id) orelse break :stays false;
--                const owner = if (listener.owner_token) |token| known.valid.contains(token) else false;
-+                const owner = listener.owner_token != null;
-                 if (user.is_private and !owner) break :stays false;
-                 const text = if (owner) user.own else user.public;
-                 const hash = std.hash.Wyhash.hash(0, text);
+Expect-fail: TestAStreamEndsForEveryoneWhoMayNoLongerSeeTheUser
+--- a/internal/live/live.go
++++ b/internal/live/live.go
+@@ -137,7 +137,7 @@
+ 		return !beat || l.send(silence)
+ 	}
+ 	user, exists := known.seen[l.UserID]
+-	owner := l.OwnerToken != nil && known.valid[*l.OwnerToken]
++	owner := l.OwnerToken != nil
+ 	if !exists || user.isPrivate && !owner {
+ 		return false
+ 	}

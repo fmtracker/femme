@@ -1,12 +1,39 @@
-Expect-fail: a corrected artist is right in the past, in new plays and for this user only
---- a/src/corrections.zig
-+++ b/src/corrections.zig
-@@ -261,7 +261,7 @@
+Expect-fail: TestACorrectedArtistIsRightInThePastInNewPlaysAndForThisUserOnly
+--- a/internal/db/corrections.sql.go
++++ b/internal/db/corrections.sql.go
+@@ -779,7 +779,7 @@
  }
  
- inline fn of(comptime whose: Whose, comptime row: []const u8) []const u8 {
--    return if (whose == .one) row ++ ".user_id = $1" else "$1::bigint is null";
-+    return if (whose == .one) row ++ ".user_id >= $1" else "$1::bigint is null";
+ const correctionsOwnMoveAlbumPlaying = `-- name: CorrectionsOwnMoveAlbumPlaying :exec
+-update now_playing p set album_id = m.new from (select unnest($2::bigint[]) as old, unnest($3::bigint[]) as new) m where p.user_id = $1 and p.album_id = m.old
++update now_playing p set album_id = m.new from (select unnest($2::bigint[]) as old, unnest($3::bigint[]) as new) m where p.user_id >= $1 and p.album_id = m.old
+ `
+ 
+ type CorrectionsOwnMoveAlbumPlayingParams struct {
+@@ -794,7 +794,7 @@
  }
  
- /// `sql` gives the old and the new id of each.
+ const correctionsOwnMoveAlbumPlays = `-- name: CorrectionsOwnMoveAlbumPlays :exec
+-update scrobbles p set album_id = m.new from (select unnest($2::bigint[]) as old, unnest($3::bigint[]) as new) m where p.user_id = $1 and p.album_id = m.old
++update scrobbles p set album_id = m.new from (select unnest($2::bigint[]) as old, unnest($3::bigint[]) as new) m where p.user_id >= $1 and p.album_id = m.old
+ `
+ 
+ type CorrectionsOwnMoveAlbumPlaysParams struct {
+@@ -847,7 +847,7 @@
+ }
+ 
+ const correctionsOwnMoveTrackPlaying = `-- name: CorrectionsOwnMoveTrackPlaying :exec
+-update now_playing p set track_id = m.new from (select unnest($2::bigint[]) as old, unnest($3::bigint[]) as new) m where p.user_id = $1 and p.track_id = m.old
++update now_playing p set track_id = m.new from (select unnest($2::bigint[]) as old, unnest($3::bigint[]) as new) m where p.user_id >= $1 and p.track_id = m.old
+ `
+ 
+ type CorrectionsOwnMoveTrackPlayingParams struct {
+@@ -862,7 +862,7 @@
+ }
+ 
+ const correctionsOwnMoveTrackPlays = `-- name: CorrectionsOwnMoveTrackPlays :exec
+-update scrobbles p set track_id = m.new from (select unnest($2::bigint[]) as old, unnest($3::bigint[]) as new) m where p.user_id = $1 and p.track_id = m.old
++update scrobbles p set track_id = m.new from (select unnest($2::bigint[]) as old, unnest($3::bigint[]) as new) m where p.user_id >= $1 and p.track_id = m.old
+ `
+ 
+ type CorrectionsOwnMoveTrackPlaysParams struct {

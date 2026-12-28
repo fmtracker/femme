@@ -1,12 +1,12 @@
-Expect-fail: images go to the bucket, and are served, replaced and deleted there
---- a/src/objects.zig
-+++ b/src/objects.zig
-@@ -101,7 +101,7 @@
-         const unused = found: {
-             const conn = try app.pool.acquire();
-             defer app.pool.release(conn);
--            break :found try db.all(Unused, conn, arena, "select name from unused_objects where delete_after <= now() limit 20", .{});
-+            break :found try db.all(Unused, conn, arena, "select name from unused_objects where delete_after < now() - interval '1 day' limit 20", .{});
-         };
-         for (unused) |object| {
-             try s3.delete(app.io, &app.http_client, arena, bucket, object.name);
+Expect-fail: TestImagesGoToTheBucketAndAreServedReplacedAndDeletedThere
+--- a/internal/db/objects.sql.go
++++ b/internal/db/objects.sql.go
+@@ -75,7 +75,7 @@
+ }
+ 
+ const objectsUnused = `-- name: ObjectsUnused :many
+-select name from unused_objects where delete_after <= now() limit 20
++select name from unused_objects where delete_after < now() - interval '1 day' limit 20
+ `
+ 
+ func (q *Queries) ObjectsUnused(ctx context.Context) ([]string, error) {

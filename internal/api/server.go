@@ -1,0 +1,202 @@
+// Package api serves HTTP: the /v1 API, the protocols of Last.fm, ListenBrainz and OAuth, and art.
+package api
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/fmtracker/femme/internal/app"
+	"github.com/fmtracker/femme/internal/logx"
+	"github.com/fmtracker/femme/openapi"
+)
+
+// Server is the state of the HTTP server.
+type Server struct {
+	App *app.App
+
+	streams   streams
+	fetches   fetches
+	transfers transfers
+}
+
+const (
+	// maxBody is the largest body of every route but the upload of an import.
+	maxBody = 2 * 1024 * 1024
+	bodyKey = "body"
+)
+
+// New returns the server. Its Handler is ready to use.
+func New(a *app.App) *http.Server {
+	s := &Server{App: a}
+	return &http.Server{
+		Handler:                      s.routes(),
+		DisableGeneralOptionsHandler: true,
+		ReadTimeout:                  10 * time.Second,
+		IdleTimeout:                  60 * time.Second,
+		MaxHeaderBytes:               8192,
+	}
+}
+
+func (s *Server) routes() http.Handler {
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	router.RedirectTrailingSlash = false
+	router.RedirectFixedPath = false
+	router.HandleMethodNotAllowed = false
+	router.Use(s.readBody, s.cors)
+	router.NoRoute(func(c *gin.Context) {
+		r := s.newRequest(c)
+		_ = r.Fail(CodeNotFound, "no such route")
+		r.send()
+	})
+
+	router.GET("/healthz", s.handle(healthz))
+	router.GET("/openapi.yaml", s.handle(func(r *Request) error {
+		r.Bytes(http.StatusOK, "application/yaml", openapi.Document)
+		return nil
+	}))
+	s.accountRoutes(router)
+	s.userRoutes(router)
+	s.profileRoutes(router)
+	s.followRoutes(router)
+	s.playlistRoutes(router)
+	s.scrobbleRoutes(router)
+	s.listenBrainzRoutes(router)
+	s.lastfmRoutes(router)
+	s.statRoutes(router)
+	s.chartRoutes(router)
+	s.catalogRoutes(router)
+	s.discoveryRoutes(router)
+	s.loveRoutes(router)
+	s.correctionRoutes(router)
+	s.transferRoutes(router)
+	s.artRoutes(router)
+	s.oauthRoutes(router)
+	s.connectionRoutes(router)
+	s.adminRoutes(router)
+	s.siteRoutes(router)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Routes match the path as it was written, where /v1/m%65 is not /v1/me.
+		r.URL.Path, r.URL.RawPath = routePath(rawPath(r)), ""
+		router.ServeHTTP(w, r)
+	})
+}
+
+// rawPath is the path as the client wrote it.
+func rawPath(r *http.Request) string {
+	target, _, _ := strings.Cut(r.RequestURI, "?")
+	if !strings.HasPrefix(target, "/") { // http://host/path
+		if _, rest, ok := strings.Cut(target, "://"); ok {
+			if i := strings.IndexByte(rest, '/'); i >= 0 {
+				return rest[i:]
+			}
+			return "/"
+		}
+	}
+	return target
+}
+
+// noSegment stands for an empty last segment, which Gin would not match with a parameter.
+const noSegment = "\x00"
+
+// routePath drops up to two slashes from the end.
+func routePath(path string) string {
+	for range 2 {
+		if len(path) > 1 {
+			path = strings.TrimSuffix(path, "/")
+		}
+	}
+	if strings.HasSuffix(path, "/") {
+		path += noSegment
+	}
+	return path
+}
+
+func healthz(r *Request) error {
+	if err := r.App.Queries().Ping(r.Ctx); err != nil {
+		logx.Warn("app", "healthz: %v", err)
+		return r.JSON(http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
+	}
+	return r.JSON(http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// readBody reads the body before the handler runs. Only the upload of an import can be larger than
+// 2 MB, and reads the rest itself.
+func (s *Server) readBody(c *gin.Context) {
+	r := s.newRequest(c)
+	request := c.Request
+	upload := rawPath(request) == uploadPath
+	if request.ContentLength > maxBody {
+		if upload {
+			return
+		}
+		// This runs before cors, and a browser hides an answer without its header.
+		if origin := s.App.Config.CORSOrigin; origin != "" {
+			r.SetHeader("Access-Control-Allow-Origin", origin)
+		}
+		_ = r.Fail(CodeTooLarge, "a request is at most 2 MB")
+		r.send()
+		c.Abort()
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(request.Body, maxBody+1))
+	if err != nil {
+		panic(http.ErrAbortHandler) // cut off, malformed or too slow: there is nobody to answer
+	}
+	if len(body) > maxBody {
+		r.status, r.body = http.StatusRequestEntityTooLarge, []byte("Request body is too big")
+		r.SetHeader("Connection", "Close")
+		r.send()
+		c.Abort()
+		return
+	}
+	request.Body = io.NopCloser(bytes.NewReader(body))
+	c.Set(bodyKey, body)
+}
+
+// cors answers preflights and names the origins that may read the answers.
+func (s *Server) cors(c *gin.Context) {
+	allowed := strings.TrimSpace(s.App.Config.CORSOrigin)
+	origins := c.Request.Header["Origin"]
+	if s.App.Config.CORSOrigin == "" || len(origins) == 0 {
+		return
+	}
+	origin := "*"
+	if allowed != "*" {
+		origin = origins[0]
+		if !slices.ContainsFunc(strings.Split(allowed, ","), func(one string) bool { return strings.TrimSpace(one) == origin }) {
+			return
+		}
+	}
+	r := s.newRequest(c)
+	r.SetHeader("Access-Control-Allow-Origin", origin)
+	if mode := r.Header("Sec-Fetch-Mode"); c.Request.Method != http.MethodOptions || mode == nil || *mode != "cors" {
+		return
+	}
+	r.SetHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, If-None-Match, X-Api-Key")
+	r.SetHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
+	r.SetHeader("Access-Control-Max-Age", "86400")
+	r.Status(http.StatusNoContent)
+	r.send()
+	c.Abort()
+}
+
+// Listen serves until it fails.
+func Listen(ctx context.Context, a *app.App) error {
+	var config net.ListenConfig
+	listener, err := config.Listen(ctx, "tcp", a.Config.Listen.String())
+	if err != nil {
+		return err
+	}
+	logx.Info("", "listening on %s", listener.Addr())
+	return New(a).Serve(listener)
+}

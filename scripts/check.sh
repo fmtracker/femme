@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The gate: `check` (devenv) runs this. `check fast` is the quick tier (fmt + compile);
+# The gate: `check` (devenv) runs this. `check fast` is the quick tier (format + compile);
 # plain `check` is the full gate, run once before handing work back. CI runs its two
 # halves, `check tests` and `check build`, side by side.
 set -euo pipefail
@@ -16,23 +16,27 @@ case "${1:-}" in
     ;;
 esac
 
-# zig fmt also formats build.zig.zon, which only exists once `zig fetch --save` made it.
-fmt_paths=(build.zig src tests)
-[ -f build.zig.zon ] && fmt_paths+=(build.zig.zon)
-zig fmt --check "${fmt_paths[@]}"
+unformatted=$(gofmt -l cmd internal openapi tests)
+if [ -n "$unformatted" ]; then
+  echo "not formatted, run make fmt:" >&2
+  echo "$unformatted" >&2
+  exit 1
+fi
+# This compiles everything, tests too.
+go vet ./...
 
 if [ "$mode" = fast ]; then
-  zig build check
   exit 0
 fi
 
 if [ "$mode" != tests ]; then
   shellcheck scripts/*.sh
   typos
-  zig build -Doptimize=ReleaseSafe
+  # Fails when a query was changed and `make generate` was not run.
+  sqlc diff
+  go build -o bin/femme ./cmd/femme
 fi
 
-# The time limit catches a test that waits for the server to close an idle connection, 60 s.
 if [ "$mode" != build ]; then
-  scripts/with-postgres.sh zig build test --summary all --test-timeout 55s
+  scripts/with-postgres.sh go test ./...
 fi

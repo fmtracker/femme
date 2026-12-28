@@ -1,12 +1,21 @@
-Expect-fail: shared taste matches the hand-worked percentages in both directions
---- a/src/taste.zig
-+++ b/src/taste.zig
-@@ -35,7 +35,7 @@
- }
+Expect-fail: TestSharedTasteMatchesTheHandWorkedPercentagesInBothDirections
+--- a/internal/db/taste.sql.go
++++ b/internal/db/taste.sql.go
+@@ -238,7 +238,7 @@
+ select (select null::float8 where false union all select case
+   when (select count(*) from scrobbles s where s.user_id = $1::bigint and s.listened_at > now() - interval '365 days') >= $2::int
+     and (select count(*) from scrobbles s where s.user_id = $3::bigint and s.listened_at > now() - interval '365 days') >= $2::int
+-  then round((100 * least(1, case when both_have_genres then 0.6 * artist + 0.4 * genre else artist end))::numeric, 1)::float8 end) as shared from parts
++  then round((100 * least(1, case when both_have_genres then 0.5 * artist + 0.5 * genre else artist end))::numeric, 1)::float8 end) as shared from parts
+ `
  
- /// `(user_id, weight)`-independent percentage from two cosines and whether both have genres.
--const shared = "round((100 * least(1, case when both_have_genres then 0.6 * artist + 0.4 * genre else artist end))::numeric, 1)::float8";
-+const shared = "round((100 * least(1, case when both_have_genres then 0.5 * artist + 0.5 * genre else artist end))::numeric, 1)::float8";
+ type TasteSimilarityParams struct {
+@@ -323,7 +323,7 @@
+   where (select count(*) from (select 1 from scrobbles s where s.user_id = $1::bigint and s.listened_at > now() - interval '365 days' limit $3::int) p) >= $3::int
+     and (select count(*) from (select 1 from scrobbles s where s.user_id = c.user_id and s.listened_at > now() - interval '365 days' limit $3::int) p) >= $3::int)
+ insert into user_neighbours (user_id, neighbour_id, score)
+-select $1::bigint, user_id, round((100 * least(1, case when both_have_genres then 0.6 * artist + 0.4 * genre else artist end))::numeric, 1)::float8
++select $1::bigint, user_id, round((100 * least(1, case when both_have_genres then 0.5 * artist + 0.5 * genre else artist end))::numeric, 1)::float8
+ from parts order by 3 desc, user_id limit $2::int
+ `
  
- /// The shared taste of two users computed from their scrobbles now; null under `min_plays` for either.
- pub fn similarity(conn: *pg.Conn, arena: Allocator, a: i64, b: i64) !?f64 {

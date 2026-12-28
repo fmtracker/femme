@@ -1,0 +1,18 @@
+-- name: APIStatsKnowsZone :one
+select exists(select 1 from pg_catalog.pg_timezone_names where name = @tz::text);
+
+-- name: APIStatsLook :one
+select display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,
+  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'banner')::varchar as banner,
+  about, (case accent when 'banner' then (select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner') else accent end)::varchar as accent_color,
+  country, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client
+from users where id = @user_id;
+
+-- name: APIStatsConnections :many
+select service, account_name, account_url from connections where user_id = @user_id and shown order by id;
+
+-- name: APIStatsCircle :one
+select (select count(*) from follows f join users u on u.id = f.follower_id and not u.is_private where f.followed_id = @user_id) as followers,
+  (select count(*) from follows f join users u on u.id = f.followed_id and not u.is_private where f.follower_id = @user_id) as following,
+  exists(select 1 from follows where follower_id = sqlc.narg('viewer')::bigint and followed_id = @user_id) as follows,
+  exists(select 1 from follows where follower_id = @user_id and followed_id = sqlc.narg('viewer')::bigint) as followed_by;

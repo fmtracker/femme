@@ -1,11 +1,27 @@
-Expect-fail: search puts the exact name first, then beginnings, then the most played
---- a/src/search.zig
-+++ b/src/search.zig
-@@ -34,6 +34,6 @@
- }
- 
- inline fn rank(comptime exact: []const u8, comptime key: []const u8, comptime plays: []const u8) []const u8 {
--    return " order by " ++ exact ++ " desc, starts_with(" ++ key ++ ", text_key($1)) desc," ++
-+    return " order by length(" ++ exact ++ "::text)," ++
-         " (select count(*) from (select 1 from " ++ plays ++ " limit 100) p) desc, length(" ++ key ++ "), " ++ key ++ ", x.id";
- }
+Expect-fail: TestSearchPutsTheExactNameFirstThenBeginningsThenTheMostPlayed
+--- a/internal/db/search.sql.go
++++ b/internal/db/search.sql.go
+@@ -20,7 +20,6 @@
+ select x.id, x.title as name, x.mbid::varchar as mbid, a.id as artist_id, a.name as artist, count(*) over () as total
+ from found join albums x using (id) join artists a on a.id = x.artist_id and a.redirect_id is null
+ order by (x.title_key = text_key($1::text)) desc,
+-  starts_with(x.title_key, text_key($1::text)) desc,
+   (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.album_id = x.id limit 100) p) desc,
+   length(x.title_key), x.title_key, x.id
+ limit $3::bigint offset $2::bigint
+@@ -83,7 +82,6 @@
+ select x.id, x.name, x.mbid::varchar as mbid, x.id as artist_id, x.name as artist, count(*) over () as total
+ from found join artists x using (id)
+ order by (x.name_key = text_key($1::text) or exists(select 1 from artists where redirect_id = x.id and name_key = text_key($1::text))) desc,
+-  starts_with(x.name_key, text_key($1::text)) desc,
+   (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id where t.artist_id = x.id limit 100) p) desc,
+   length(x.name_key), x.name_key, x.id
+ limit $3::bigint offset $2::bigint
+@@ -143,7 +141,6 @@
+ select x.id, x.title as name, x.mbid::varchar as mbid, a.id as artist_id, a.name as artist, count(*) over () as total
+ from found join tracks x using (id) join artists a on a.id = x.artist_id and a.redirect_id is null
+ order by (x.title_key = text_key($1::text)) desc,
+-  starts_with(x.title_key, text_key($1::text)) desc,
+   (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.track_id = x.id limit 100) p) desc,
+   length(x.title_key), x.title_key, x.id
+ limit $3::bigint offset $2::bigint

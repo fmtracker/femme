@@ -1,11 +1,14 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }: {
-  languages.zig.enable = true;
+  languages.go.enable = true;
+  # nixpkgs trails the releases of Go, so go fetches the one that go.mod names.
+  env.GOTOOLCHAIN = lib.mkForce "auto";
 
-  packages = [pkgs.git pkgs.shellcheck pkgs.typos pkgs.postgresql_17];
+  packages = [pkgs.git pkgs.sqlc pkgs.shellcheck pkgs.typos pkgs.postgresql_17];
 
   # Development database for `devenv up`. Tests use scripts/with-postgres.sh instead.
   services.postgres = {
@@ -20,15 +23,15 @@
   env.FEMME_DATABASE_URL = "postgresql://femme@127.0.0.1:${toString config.processes.postgres.ports.main.value}/femme";
 
   tasks."femme:migrate" = {
-    exec = "zig build && zig-out/bin/femme migrate";
+    exec = "go build -o bin/femme ./cmd/femme && bin/femme migrate";
     after = ["devenv:processes:postgres"];
   };
   processes.serve = {
-    exec = "exec zig-out/bin/femme serve";
+    exec = "exec bin/femme serve";
     after = ["femme:migrate"];
   };
   processes.worker = {
-    exec = "exec zig-out/bin/femme worker";
+    exec = "exec bin/femme worker";
     after = ["femme:migrate"];
   };
 

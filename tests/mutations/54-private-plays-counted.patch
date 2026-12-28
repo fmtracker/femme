@@ -1,18 +1,30 @@
-Expect-fail: private listeners are neither counted nor named
---- a/src/api/charts.zig
-+++ b/src/api/charts.zig
-@@ -5,13 +5,12 @@
- const db = @import("../db/db.zig");
- const Kind = @import("../catalog.zig").Kind;
- const RequestContext = @import("../app.zig").RequestContext;
--const public_plays = @import("../stats.zig").public_plays;
+Expect-fail: TestPrivateListenersAreNeitherCountedNorNamed
+--- a/internal/db/charts.sql.go
++++ b/internal/db/charts.sql.go
+@@ -11,7 +11,7 @@
  
- pub fn routes(router: anytype) void {
-     router.get("/v1/charts/:kind", chart, .{});
- }
+ const chartsAlbums = `-- name: ChartsAlbums :many
+ select al.id, al.title as name, a.name::varchar as artist, count(*) as plays, count(distinct s.user_id) as listeners
+-from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id join albums al on al.id = s.album_id join artists a on a.id = al.artist_id
++from scrobbles s join tracks t on t.id = s.track_id join albums al on al.id = s.album_id join artists a on a.id = al.artist_id
+ where s.listened_at >= now() - make_interval(days => $1::int)
+ group by al.id, a.id order by 5 desc, 4 desc, al.title_key, al.id limit $3::bigint offset $2::bigint
+ `
+@@ -59,7 +59,7 @@
+ const chartsArtists = `-- name: ChartsArtists :many
  
--const counts = "count(*), count(distinct s.user_id) from scrobbles s" ++ public_plays ++ "join tracks t on t.id = s.track_id";
-+const counts = "count(*), count(distinct s.user_id) from scrobbles s join tracks t on t.id = s.track_id";
- const window = " where s.listened_at >= now() - make_interval(days => $1)";
- /// Listeners come first, so that one heavy listener cannot own the chart.
- const order = " order by 5 desc, 4 desc, ";
+ select a.id, a.name, null::varchar as artist, count(*) as plays, count(distinct s.user_id) as listeners
+-from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
++from scrobbles s join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
+ where s.listened_at >= now() - make_interval(days => $1::int)
+ group by a.id order by 5 desc, 4 desc, a.name_key, a.id limit $3::bigint offset $2::bigint
+ `
+@@ -107,7 +107,7 @@
+ 
+ const chartsTracks = `-- name: ChartsTracks :many
+ select t.id, t.title as name, a.name::varchar as artist, count(*) as plays, count(distinct s.user_id) as listeners
+-from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
++from scrobbles s join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
+ where s.listened_at >= now() - make_interval(days => $1::int)
+ group by t.id, a.id order by 5 desc, 4 desc, t.title_key, t.id limit $3::bigint offset $2::bigint
+ `

@@ -1,12 +1,21 @@
-Expect-fail: a private user is in nobody's lists, counts or activity
---- a/src/api/follows.zig
-+++ b/src/api/follows.zig
-@@ -62,7 +62,7 @@
-             const Row = struct { id: i64, username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, followed_at: i64 };
-             // One extra row tells whether another page exists.
-             var rows = try db.all(Row, conn, req.arena, "select f.id, " ++ profiles.person("u") ++ ", extract(epoch from f.created_at)::bigint from follows f join users u on u.id = f." ++ other ++
--                " where f." ++ of ++ " = $1 and (not u.is_private or u.id = $2::bigint) and f.id < $3 order by f.id desc limit $4", .{ user.id, viewer, before, limit + 1 });
-+                " where f." ++ of ++ " = $1 and (not u.is_private or u.id = $2::bigint or true) and f.id < $3 order by f.id desc limit $4", .{ user.id, viewer, before, limit + 1 });
-             var next: ?i64 = null;
-             if (rows.len > limit) {
-                 rows = rows[0..limit];
+Expect-fail: TestAPrivateUserIsInNobodysListsCountsOrActivity
+--- a/internal/db/follows.sql.go
++++ b/internal/db/follows.sql.go
+@@ -92,7 +92,7 @@
+   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar,
+   extract(epoch from f.created_at)::bigint as followed_at
+ from follows f join users u on u.id = f.follower_id
+-where f.followed_id = $1 and (not u.is_private or u.id = $2::bigint) and f.id < $3::bigint order by f.id desc limit $4::bigint
++where f.followed_id = $1 and (not u.is_private or u.id = $2::bigint or true) and f.id < $3::bigint order by f.id desc limit $4::bigint
+ `
+ 
+ type FollowsFollowersParams struct {
+@@ -146,7 +146,7 @@
+   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar,
+   extract(epoch from f.created_at)::bigint as followed_at
+ from follows f join users u on u.id = f.followed_id
+-where f.follower_id = $1 and (not u.is_private or u.id = $2::bigint) and f.id < $3::bigint order by f.id desc limit $4::bigint
++where f.follower_id = $1 and (not u.is_private or u.id = $2::bigint or true) and f.id < $3::bigint order by f.id desc limit $4::bigint
+ `
+ 
+ type FollowsFollowingParams struct {

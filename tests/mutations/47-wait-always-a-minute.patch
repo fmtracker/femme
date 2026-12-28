@@ -1,12 +1,23 @@
-Expect-fail: counted reads say what is left of the limit
---- a/src/auth.zig
-+++ b/src/auth.zig
-@@ -165,7 +165,7 @@
-         \\  window_start = case when r.window_start < now() - make_interval(secs => $2::int) then now() else r.window_start end,
-         \\  count = case when r.window_start < now() - make_interval(secs => $2::int) then 1 else r.count + 1 end
-         // A request that waited for the row can be older than the window it lands in.
--        \\returning count, least($2::int, greatest(1, ceil($2::int - extract(epoch from now() - window_start))))::int
-+        \\returning count, $2::int
-     , .{ bucket, window_seconds })).?;
-     const count = try row.get(i32, 0);
-     const reset_in = try row.get(i32, 1);
+Expect-fail: TestCountedReadsSayWhatIsLeftOfTheLimit
+--- a/internal/db/auth.sql.go
++++ b/internal/db/auth.sql.go
+@@ -145,7 +145,7 @@
+ on conflict (bucket) do update set
+   window_start = case when r.window_start < now() - make_interval(secs => $2::int) then now() else r.window_start end,
+   count = case when r.window_start < now() - make_interval(secs => $2::int) then 1 else r.count + 1 end
+-returning count, least($2::int, greatest(1, ceil($2::int - extract(epoch from now() - window_start))))::int as reset_in
++returning count, $2::int as reset_in
+ `
+ 
+ type AuthHitWindowParams struct {
+--- a/internal/db/queries/auth.sql
++++ b/internal/db/queries/auth.sql
+@@ -16,7 +16,7 @@
+ on conflict (bucket) do update set
+   window_start = case when r.window_start < now() - make_interval(secs => sqlc.arg(seconds)::int) then now() else r.window_start end,
+   count = case when r.window_start < now() - make_interval(secs => sqlc.arg(seconds)::int) then 1 else r.count + 1 end
+-returning count, least(sqlc.arg(seconds)::int, greatest(1, ceil(sqlc.arg(seconds)::int - extract(epoch from now() - window_start))))::int as reset_in;
++returning count, sqlc.arg(seconds)::int as reset_in;
+ 
+ -- name: AuthForgetWindows :exec
+ delete from rate_limits where window_start < now() - interval '1 day';

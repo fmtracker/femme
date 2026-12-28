@@ -1,12 +1,12 @@
-Expect-fail: a session key names its user, opens a private profile and has no read limit
---- a/src/api/lastfm_reads.zig
-+++ b/src/api/lastfm_reads.zig
-@@ -44,7 +44,7 @@
-         defer pool.release(conn);
-         caller = try auth.authenticate(conn, call.req.arena, text);
-     }
--    if (caller == null) {
-+    if (caller == null and key != null) {
-         const read = try call.context.countRead(call.req, call.res, try call.param("api_key"));
-         if (!read.allowed) {
-             // multi-scrobbler retries only when the message says "rate limit".
+Expect-fail: TestASessionKeyNamesItsUserOpensAPrivateProfileAndHasNoReadLimit
+--- a/internal/api/lastfm_reads.go
++++ b/internal/api/lastfm_reads.go
+@@ -58,7 +58,7 @@
+ 			return err
+ 		}
+ 	}
+-	if caller == nil {
++	if caller == nil && key != nil {
+ 		apiKey, err := c.param("api_key")
+ 		if err != nil {
+ 			return err

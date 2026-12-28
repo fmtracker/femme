@@ -1,0 +1,140 @@
+// Package profiles is how users present themselves: display names, avatars and banners.
+package profiles
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/fmtracker/femme/internal/app"
+	"github.com/fmtracker/femme/internal/auth"
+	"github.com/fmtracker/femme/internal/db"
+	"github.com/fmtracker/femme/internal/objects"
+	"github.com/fmtracker/femme/internal/text"
+)
+
+// Picture is one of the two pictures of a profile.
+type Picture string
+
+// The pictures.
+const (
+	Avatar Picture = "avatar"
+	Banner Picture = "banner"
+)
+
+const maxName = 50
+
+// CleanName returns the trimmed display name if it can be one.
+func CleanName(raw string) (string, bool) { return text.CleanLine(raw, maxName) }
+
+// Visualizer is what moves with the music in the widget.
+type Visualizer string
+
+// Names lists the visualizers.
+func (Visualizer) Names() []string {
+	return []string{"bars", "mirror", "blocks", "dots", "wave", "rings", "none"}
+}
+
+// Background is what is behind the widget.
+type Background string
+
+// Names lists the backgrounds.
+func (Background) Names() []string { return []string{"moving", "still", "none"} }
+
+// The countries of ISO 3166-1, and Kosovo, which has no code there but one that everybody uses.
+var countries = strings.Fields(`
+	AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ
+	CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR
+	GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP
+	KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ
+	NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW
+	SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ
+	UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW`)
+
+// IsCountry reports whether code is one of them.
+func IsCountry(code string) bool { return slices.Contains(countries, code) }
+
+// Outcome is what became of a picture.
+type Outcome string
+
+// The outcomes.
+const (
+	Stored      Outcome = "stored"
+	NotImage    Outcome = "not_image"
+	TooLarge    Outcome = "too_large"
+	TooMany     Outcome = "too_many"
+	Unavailable Outcome = "unavailable"
+)
+
+// Set sets the user's picture. The same image again keeps its address.
+func Set(ctx context.Context, a *app.App, userID int64, picture Picture, image []byte) (Outcome, error) {
+	values := a.Values()
+	if len(image) > int(values.PictureBytes) {
+		return TooLarge, nil
+	}
+	if objects.ImageType(image) == "" {
+		return NotImage, nil
+	}
+	key := auth.NewKey()
+	digest := objects.DigestOf(image)
+
+	// No connection is held while waiting for a slot, or for the bucket.
+	a.CoverSlots.Wait()
+	defer a.CoverSlots.Post()
+	if outcome, err := admit(ctx, a, userID, picture, digest[:], values.PicturesPerHour); outcome != "" || err != nil {
+		return outcome, err
+	}
+	inRow, err := objects.Store(ctx, a, objects.ProfileImages, key, image)
+	if err != nil {
+		if objects.IsOutage(err) {
+			return Unavailable, nil
+		}
+		return "", err
+	}
+	conn, err := a.Acquire(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Release()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := db.New(tx)
+	if err := q.ProfilesStorePicture(ctx, db.ProfilesStorePictureParams{UserID: userID, Kind: string(picture), Key: key, Image: inRow, Digest: digest[:]}); err != nil {
+		return "", err
+	}
+	if inRow == nil {
+		if err := objects.Claim(ctx, q, objects.ProfileImages, key); err != nil {
+			return "", err
+		}
+	}
+	return Stored, tx.Commit(ctx)
+}
+
+// admit returns the outcome when the picture need not or may not be stored.
+func admit(ctx context.Context, a *app.App, userID int64, picture Picture, digest []byte, perHour uint32) (Outcome, error) {
+	conn, err := a.Acquire(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Release()
+	q := db.New(conn)
+	same, err := q.ProfilesSamePicture(ctx, db.ProfilesSamePictureParams{UserID: userID, Kind: string(picture), Digest: digest})
+	if err != nil {
+		return "", err
+	}
+	if same {
+		return Stored, nil
+	}
+	sent, err := auth.Hit(ctx, q, fmt.Sprintf("picture:%d", userID), 60*60)
+	if err != nil {
+		return "", err
+	}
+	if int64(sent) > int64(perHour) {
+		return TooMany, nil
+	}
+	return "", nil
+}
