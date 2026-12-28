@@ -124,6 +124,29 @@ func TestUploadsThatNeverEndDoNotTakeAllTheMemory(t *testing.T) {
 	s.want(400, freed)
 }
 
+func TestAClientThatStillSendsARefusedBodyGetsTheAnswer(t *testing.T) {
+	s := start(t, nil)
+	conn, err := net.Dial("tcp", strings.TrimPrefix(s.base, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	half := strings.Repeat(" ", 50*1024)
+	if _, err := fmt.Fprintf(conn, "GET /healthz HTTP/1.1\r\nHost: femme\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s", 2*len(half), half); err != nil {
+		t.Fatal(err)
+	}
+	// Time for a server that does not wait to close the connection.
+	time.Sleep(200 * time.Millisecond)
+	if _, err := io.WriteString(conn, half); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, string(answer), "HTTP/1.1 413 ")
+}
+
 func TestCountedReadsSayWhatIsLeftOfTheLimit(t *testing.T) {
 	s := start(t, func(c *config.Config) { c.AnonRate, c.CORSOrigin = 2, "*" })
 	user := s.user("gil")

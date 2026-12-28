@@ -199,8 +199,13 @@ func readLarge(start []byte, request *http.Request) ([]byte, error) {
 	return all.Bytes(), err
 }
 
-// refuseBody answers without reading the rest of a body.
+// refuseBody answers without keeping the body.
 func (s *Server) refuseBody(r *Request, code Code, message string) {
+	// After "Connection: close" Go closes at once, and what was not read by then resets the connection: a
+	// client that still sends would lose the answer. One that expects a 100 has sent nothing yet.
+	if request := r.gin.Request; request.ContentLength <= maxBody && request.Header.Get("Expect") == "" {
+		_, _ = io.CopyN(io.Discard, request.Body, maxBody)
+	}
 	// This runs before cors, and a browser hides an answer without its header.
 	if origin := s.App.Config.CORSOrigin; origin != "" {
 		r.SetHeader("Access-Control-Allow-Origin", origin)
