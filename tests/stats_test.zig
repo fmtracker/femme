@@ -67,7 +67,7 @@ test "summary and profile add up the hand-worked history" {
     try expectEqual(2, summary.longest_streak_days);
     try expectEqual(0, summary.current_streak_days);
 
-    const Profile = struct { username: []const u8, plays: i64, listening_ms: i64, unknown_duration_plays: i64, now_playing: ?struct { track: struct { title: []const u8 } } };
+    const Profile = struct { username: []const u8, plays: i64, listening_ms: i64, unknown_duration_plays: i64, now_playing: ?struct { track: struct { title: []const u8 } }, last_played: ?struct { started_at: i64 } };
     const profile = try get(t, Profile, "/v1/users/fox");
     try expectString("fox", profile.username);
     try expectEqual(4, profile.plays);
@@ -79,6 +79,10 @@ test "summary and profile add up the hand-worked history" {
     try expectString("Playing", (try get(t, Profile, "/v1/users/fox")).now_playing.?.track.title);
     _ = try t.pool.exec("update now_playing set expires_at = now() - interval '1 second'", .{});
     try expectEqual(null, (try get(t, Profile, "/v1/users/fox")).now_playing);
+
+    try expectEqual(summary.last_at.?, profile.last_played.?.started_at);
+    _ = try t.pool.exec("update users set widget_hidden = true", .{});
+    try expectEqual(null, (try get(t, Profile, "/v1/users/fox")).last_played);
 }
 
 test "the range includes its start and excludes its end" {
