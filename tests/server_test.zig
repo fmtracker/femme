@@ -12,6 +12,20 @@ const steps = [_]femme.db.Migration{
     .{ .version = 2, .name = "two", .sql = "create table two (id int)" },
 };
 
+test "an error of the database is reported once, not again by the next user of the connection" {
+    var test_db = try TestDb.create(allocator);
+    defer test_db.destroy();
+    const conns = try test_db.pool(1);
+    defer conns.deinit();
+    const pool: femme.db.Pool = .{ .conns = conns };
+
+    try std.testing.expectError(error.PG, pool.exec("select 1 / 0", .{}));
+    const conn = try pool.acquire();
+    defer pool.release(conn);
+    try std.testing.expect(conn.err == null);
+    try std.testing.expectEqual(1, try conn.exec("select 1", .{}));
+}
+
 fn count(conns: anytype, sql: []const u8) !i64 {
     var row = (try conns.row(sql, .{})).?;
     defer row.deinit() catch |err| std.debug.panic("{t}", .{err});

@@ -34,6 +34,31 @@ pub const migrations = [_]Migration{
     .{ .version = 24, .name = "dashboard", .sql = @embedFile("migrations/0024_dashboard.sql") },
 };
 
+/// The pool the app uses. An error from the database is only `error.PG` by the time a request or
+/// a job reports it, so the connection's own message is logged on its way back here.
+pub const Pool = struct {
+    conns: *pg.Pool,
+
+    pub fn acquire(pool: Pool) !*pg.Conn {
+        return pool.conns.acquire();
+    }
+
+    /// Code that expects an error clears `conn.err` after handling it.
+    pub fn release(pool: Pool, conn: *pg.Conn) void {
+        // Not the detail, which can hold what a user sent.
+        if (conn.err) |cause| log.warn("{s}: {s}", .{ cause.code, cause.message });
+        // The pool keeps it, and would report it again after the next use.
+        conn.err = null;
+        pool.conns.release(conn);
+    }
+
+    pub fn exec(pool: Pool, sql: []const u8, args: anytype) !?i64 {
+        const conn = try pool.acquire();
+        defer pool.release(conn);
+        return conn.exec(sql, args);
+    }
+};
+
 pub fn migrate(conns: *pg.Pool, list: []const Migration) !void {
     const conn = try conns.acquire();
     defer conns.release(conn);

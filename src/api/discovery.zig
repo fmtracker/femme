@@ -17,7 +17,9 @@ pub fn routes(router: anytype) void {
 }
 
 fn isPrivate(context: *RequestContext, user_id: i64) !bool {
-    var row = try context.app.pool.row("select is_private from users where id = $1", .{user_id}) orelse return true;
+    const conn = try context.app.pool.acquire();
+    defer context.app.pool.release(conn);
+    var row = try conn.row("select is_private from users where id = $1", .{user_id}) orelse return true;
     const private = try row.get(bool, 0);
     try row.deinit();
     return private;
