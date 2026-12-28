@@ -18,13 +18,14 @@ type AdminLog struct {
 }
 
 type Album struct {
-	ID          int64
-	ArtistID    int64
-	Title       string
-	TitleKey    string
-	Mbid        *string
-	ReleaseYear *int16
-	Fixed       bool
+	ID            int64
+	ArtistID      int64
+	Title         string
+	TitleKey      string
+	Mbid          *string
+	ReleaseYear   *int16
+	Fixed         bool
+	SpotifyImages []string
 }
 
 type App struct {

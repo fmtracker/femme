@@ -122,7 +122,7 @@ func albumArt(r *Request) error {
 	if err != nil {
 		return err
 	}
-	r.sendFetched(func() *art.Image { return art.Album(r.Ctx, r.App, album.Artist, album.Title, album.Mbid, size) })
+	r.sendFetched(func() *art.Image { return r.finder.Album(r.Ctx, album, size) })
 	return nil
 }
 
@@ -150,7 +150,7 @@ func artistArt(r *Request) error {
 	if err != nil {
 		return err
 	}
-	r.sendFetched(func() *art.Image { return art.Artist(r.Ctx, r.App, name, size) })
+	r.sendFetched(func() *art.Image { return r.finder.Artist(r.Ctx, name, size) })
 	return nil
 }
 

@@ -2,7 +2,7 @@
 // those that have any.
 //
 // A new service is a value of Service, its About, and a branch in parseAccount. One whose plays can be
-// read also needs a branch in parsePlays.
+// read also needs a branch in parsePlays and parseCovers.
 //
 // Users make their own app at the service and give us its public id. OAuth with PKCE needs no secret.
 package connections
@@ -23,10 +23,12 @@ import (
 
 	"github.com/fmtracker/femme/internal/app"
 	"github.com/fmtracker/femme/internal/auth"
+	"github.com/fmtracker/femme/internal/catalog"
 	"github.com/fmtracker/femme/internal/compat"
 	"github.com/fmtracker/femme/internal/db"
 	"github.com/fmtracker/femme/internal/logx"
 	"github.com/fmtracker/femme/internal/scrobbles"
+	"github.com/fmtracker/femme/internal/text"
 	"github.com/fmtracker/femme/internal/upstream"
 )
 
@@ -371,6 +373,13 @@ func read(ctx context.Context, a *app.App, service Service, due db.ConnectionsDu
 			return err
 		}
 	}
+	covers, err := parseCovers(service, body)
+	if err != nil {
+		return err
+	}
+	if err := storeCovers(ctx, a.Queries(), covers); err != nil {
+		return err
+	}
 	through := due.ReadThrough
 	if ended != nil {
 		through = max(through, (*ended+1)*1000) // no two plays end within a second
@@ -381,6 +390,29 @@ func read(ctx context.Context, a *app.App, service Service, due db.ConnectionsDu
 		wait = values.ConnectionBusySeconds
 	}
 	return a.Queries().ConnectionsRead(ctx, db.ConnectionsReadParams{ID: due.ID, ReadThrough: through, LastEnded: ended, Wait: int32(wait)})
+}
+
+// storeCovers gives the images to the albums. One that is not there, as the user's corrections call it
+// something else, goes without.
+func storeCovers(ctx context.Context, q *db.Queries, covers []cover) error {
+	for _, c := range covers {
+		artist, hasArtist := text.Clean(c.artist)
+		title, hasTitle := text.Clean(c.title)
+		if !hasArtist || !hasTitle {
+			continue
+		}
+		id, err := catalog.FindByName(ctx, q, catalog.Albums, artist, title)
+		if err != nil {
+			return err
+		}
+		if id == nil {
+			continue
+		}
+		if err := q.ConnectionsSpotifyImages(ctx, db.ConnectionsSpotifyImagesParams{ID: *id, Images: c.images}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // held are tokens, and what the row has when it still holds them.

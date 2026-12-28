@@ -24,8 +24,10 @@ type Config struct {
 	MBMirrorURL     string
 	MBPublicURL     string
 	MBMinIntervalMS uint32
-	LiebeURL        string
 	CAAURL          string
+	AppleMusicURL   string
+	AppleMusicToken string // without one, Apple Music is not asked for covers
+	DeezerURL       string
 	// AnonRate and KeyRate are the reads per minute from one address without a token, and with an
 	// API key; 0 is no limit.
 	AnonRate uint32
@@ -36,6 +38,12 @@ type Config struct {
 	ConnectionsKey *[32]byte
 	SpotifyAuthURL string
 	SpotifyAPIURL  string
+	// SpotifyClientID and SpotifyClientSecret are of the app that searches for covers. Connected
+	// accounts have apps of their own.
+	SpotifyClientID     string
+	SpotifyClientSecret string
+	// SpotifyState is a file that keeps what those searches found, and how many there were.
+	SpotifyState string
 }
 
 // Bucket is an S3-compatible bucket, named in the path, which every such service accepts.
@@ -61,8 +69,9 @@ func Default() Config {
 		DBPool:          16,
 		MBPublicURL:     "https://musicbrainz.org",
 		MBMinIntervalMS: 1100,
-		LiebeURL:        "http://127.0.0.1:8080",
 		CAAURL:          "https://coverartarchive.org",
+		AppleMusicURL:   "https://api.music.apple.com",
+		DeezerURL:       "https://api.deezer.com",
 		AnonRate:        120,
 		KeyRate:         600,
 		SpotifyAuthURL:  "https://accounts.spotify.com",
@@ -99,8 +108,10 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	}
 	for name, field := range map[string]*string{
 		"FEMME_CORS_ORIGIN": &c.CORSOrigin, "FEMME_WEB_URL": &c.WebURL, "FEMME_PUBLIC_URL": &c.PublicURL,
-		"FEMME_MB_MIRROR_URL": &c.MBMirrorURL, "FEMME_MB_PUBLIC_URL": &c.MBPublicURL, "FEMME_LIEBE_URL": &c.LiebeURL, "FEMME_CAA_URL": &c.CAAURL,
+		"FEMME_MB_MIRROR_URL": &c.MBMirrorURL, "FEMME_MB_PUBLIC_URL": &c.MBPublicURL, "FEMME_CAA_URL": &c.CAAURL,
+		"FEMME_APPLE_MUSIC_URL": &c.AppleMusicURL, "FEMME_APPLE_MUSIC_TOKEN": &c.AppleMusicToken, "FEMME_DEEZER_URL": &c.DeezerURL,
 		"FEMME_SPOTIFY_AUTH_URL": &c.SpotifyAuthURL, "FEMME_SPOTIFY_API_URL": &c.SpotifyAPIURL,
+		"FEMME_SPOTIFY_CLIENT_ID": &c.SpotifyClientID, "FEMME_SPOTIFY_CLIENT_SECRET": &c.SpotifyClientSecret, "FEMME_SPOTIFY_STATE": &c.SpotifyState,
 	} {
 		if v := getenv(name); v != "" {
 			*field = v
