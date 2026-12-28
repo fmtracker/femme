@@ -183,13 +183,13 @@ before turning private is hidden while they are.
 
 ## Admins
 
-Admins see numbers about the server and choose who else is an admin. Make the first one on the server:
+Owners change accounts, music, settings and limits while femme runs, and choose who else is an admin. Moderators look after content and suspensions. Nobody sees what a private user plays. Make the first owner on the server:
 
 ```sh
 femme admin <username>
 ```
 
-After that they add and remove each other with `/v1/admin/admins`. The last one cannot be removed.
+After that they add and remove each other with `/v1/admin/admins`. The last owner cannot be removed. A limit set there counts before the variable of the same purpose, such as `FEMME_ANON_RATE`.
 
 ## Following and playlists
 

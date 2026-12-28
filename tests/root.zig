@@ -3,6 +3,7 @@ test {
     _ = @import("server_test.zig");
     _ = @import("accounts_test.zig");
     _ = @import("admin_test.zig");
+    _ = @import("dashboard_test.zig");
     _ = @import("catalog_test.zig");
     _ = @import("scrobbles_test.zig");
     _ = @import("listenbrainz_test.zig");

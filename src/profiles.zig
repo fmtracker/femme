@@ -9,9 +9,6 @@ const objects = @import("objects.zig");
 
 pub const Picture = enum { avatar, banner };
 
-pub const max_image = 1024 * 1024;
-/// A replaced image keeps its space until the database cleans up, so one per kind does not bound it.
-const max_per_hour = 60;
 const max_name = 50;
 
 /// SQL for where a user's picture is served, or null when there is none.
@@ -84,8 +81,6 @@ pub fn isCountry(code: []const u8) bool {
     return false;
 }
 
-pub const max_about = 10_000;
-
 /// The trimmed text, or null unless it is at most `max` characters. Line breaks and tabs are the only
 /// control characters it may have.
 pub fn cleanBlock(arena: std.mem.Allocator, raw: []const u8, max: usize) !?[]const u8 {
@@ -104,7 +99,8 @@ pub const Outcome = enum { stored, not_image, too_large, too_many, unavailable }
 
 /// Sets the user's picture. The same image again keeps its address.
 pub fn set(app: *App, arena: std.mem.Allocator, user_id: i64, picture: Picture, image: []const u8) !Outcome {
-    if (image.len > max_image) return .too_large;
+    const values = app.values();
+    if (image.len > values.picture_bytes) return .too_large;
     if (art.imageType(image) == null) return .not_image;
     const key = std.fmt.bytesToHex(try auth.newSecret(app.io), .lower);
 
@@ -119,7 +115,7 @@ pub fn set(app: *App, arena: std.mem.Allocator, user_id: i64, picture: Picture, 
         const State = struct { same: bool };
         const state = (try db.one(State, conn, arena, "select exists(select 1 from profile_images where user_id = $1 and kind = $2 and digest = $3)", .{ user_id, @tagName(picture), &digest })).?;
         if (state.same) return .stored;
-        if (try auth.hit(conn, try std.fmt.allocPrint(arena, "picture:{d}", .{user_id}), 60 * 60) > max_per_hour) return .too_many;
+        if (try auth.hit(conn, try std.fmt.allocPrint(arena, "picture:{d}", .{user_id}), 60 * 60) > values.pictures_per_hour) return .too_many;
     }
     const in_row = objects.store(app, arena, .profile_images, &key, image) catch |err| return if (objects.isOutage(err)) .unavailable else err;
     const conn = try app.pool.acquire();

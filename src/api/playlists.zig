@@ -29,11 +29,8 @@ pub fn routes(router: anytype) void {
     router.delete("/v1/playlists/:id/members/:username", removeMember, .{});
 }
 
-const max_playlists = 200;
-const max_tracks = 1000;
-const max_members = 50;
-const max_title = 100;
-const max_description = 1000;
+pub const max_title = 100;
+pub const max_description = 1000;
 
 const Person = struct { username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8 };
 
@@ -111,11 +108,13 @@ fn mine(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !vo
     try res.json(.{ .items = try listed(conn, req.arena, can_change, .{ @as(?i64, caller.user_id), caller.user_id, track }) }, .{});
 }
 
-const title_rule = "a title is 1 to 100 characters, without hidden ones";
-const description_rule = "a description is at most 1000 characters";
+pub const title_rule = "a title is 1 to 100 characters, without hidden ones";
+pub const description_rule = "a description is at most 1000 characters";
 
 fn create(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
+    const values = context.app.values();
+    if (!values.playlists) return api.turnedOff(res, "new playlists");
     const body = api.parseBody(struct { title: []const u8, description: []const u8 = "", is_private: bool = false }, req) catch
         return api.fail(res, .invalid_request, "expected title, and optionally description and is_private");
     const title = profiles.cleanLine(body.title, max_title) orelse return api.fail(res, .invalid_request, title_rule);
@@ -124,8 +123,8 @@ fn create(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !
     defer context.app.pool.release(conn);
     const Created = struct { id: i64 };
     const created = try db.one(Created, conn, req.arena, "insert into playlists (owner_id, title, description, is_private) select $1, $2, nullif($3::text, ''), $4" ++
-        " where (select count(*) from playlists where owner_id = $1) < $5 returning id", .{ caller.user_id, title, description, body.is_private, @as(i64, max_playlists) }) orelse
-        return api.fail(res, .conflict, "you can have at most 200 playlists");
+        " where (select count(*) from playlists where owner_id = $1) < $5 returning id", .{ caller.user_id, title, description, body.is_private, @as(i64, values.playlists_per_user) }) orelse
+        return api.failWith(res, .conflict, "you can have at most {d} playlists", .{values.playlists_per_user});
     res.status = 201;
     try res.json(.{ .id = created.id }, .{});
 }
@@ -311,7 +310,8 @@ fn addTrack(context: *RequestContext, req: *httpz.Request, res: *httpz.Response)
         res.status = 204;
         return;
     }
-    if (state.total >= max_tracks) return refuse(conn, res, .conflict, "a playlist holds at most 1000 tracks");
+    const most = context.app.values().playlist_tracks;
+    if (state.total >= most) return refuse(conn, res, .conflict, try std.fmt.allocPrint(res.arena, "a playlist holds at most {d} tracks", .{most}));
     _ = try conn.exec("insert into playlist_tracks (playlist_id, track_id, added_by, position)" ++
         " select $1, $2, $3, coalesce(max(position), 0) + 1 from playlist_tracks where playlist_id = $1", .{ playlist.id, track, caller.user_id });
     try changed(conn, res, playlist.id);
@@ -398,7 +398,8 @@ fn join(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !vo
     const state = try db.one(State, conn, req.arena, "select is_private, (select count(*) from playlist_members where playlist_id = $2) from users where id = $1", .{ caller.user_id, playlist.id }) orelse
         return refuse(conn, res, .unauthorized, "account no longer exists");
     if (state.is_private) return refuse(conn, res, .forbidden, private_rule);
-    if (state.members >= max_members) return refuse(conn, res, .conflict, "a playlist has at most 50 members");
+    const most = context.app.values().playlist_members;
+    if (state.members >= most) return refuse(conn, res, .conflict, try std.fmt.allocPrint(res.arena, "a playlist has at most {d} members", .{most}));
     _ = try conn.exec("insert into playlist_members (playlist_id, user_id) values ($1, $2)", .{ playlist.id, caller.user_id });
     try conn.commit();
     res.status = 204;

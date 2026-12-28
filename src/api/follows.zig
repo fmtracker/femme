@@ -17,21 +17,19 @@ pub fn routes(router: anytype) void {
     router.get("/v1/users/:username/following", list(.following), .{});
 }
 
-const max_following = 2000;
-const max_per_hour = 200;
-
 fn follow(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
     const user = try users.loadVisibleUser(context, req, res) orelse return;
     if (user.id == caller.user_id) return api.fail(res, .invalid_request, "you cannot follow yourself");
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
-    if (try auth.hit(conn, try std.fmt.allocPrint(req.arena, "follow:{d}", .{caller.user_id}), 60 * 60) > max_per_hour)
+    if (try auth.hit(conn, try std.fmt.allocPrint(req.arena, "follow:{d}", .{caller.user_id}), 60 * 60) > context.app.values().follows_per_hour)
         return api.fail(res, .rate_limited, "too many follows, try again later");
     const State = struct { known: bool, total: i64 };
     const state = (try db.one(State, conn, req.arena, "select coalesce(bool_or(followed_id = $2), false), count(*) from follows where follower_id = $1", .{ caller.user_id, user.id })).?;
     if (!state.known) {
-        if (state.total >= max_following) return api.fail(res, .conflict, "you can follow at most 2000 people");
+        const most = context.app.values().following;
+        if (state.total >= most) return api.failWith(res, .conflict, "you can follow at most {d} people", .{most});
         _ = try conn.exec("insert into follows (follower_id, followed_id) values ($1, $2) on conflict do nothing", .{ caller.user_id, user.id });
     }
     res.status = 204;

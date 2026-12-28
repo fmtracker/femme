@@ -25,12 +25,14 @@ fn setPicture(comptime picture: profiles.Picture) Handler {
     return struct {
         fn handle(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) anyerror!void {
             const caller = try context.require(req, res, .session) orelse return;
+            const values = context.app.values();
+            if (!values.pictures) return api.turnedOff(res, "new pictures");
             switch (try profiles.set(context.app, req.arena, caller.user_id, picture, req.body() orelse "")) {
                 .stored => res.status = 204,
                 .not_image => try api.fail(res, .invalid_request, "send a JPEG, PNG or WebP image"),
-                .too_large => try api.fail(res, .invalid_request, "a picture is at most 1 MB"),
+                .too_large => try api.failWith(res, .invalid_request, "a picture is at most {d} KB", .{values.picture_bytes / 1024}),
                 .unavailable => try api.fail(res, .internal, "images cannot be stored right now, try again later"),
-                .too_many => try api.fail(res, .rate_limited, "at most 60 new pictures an hour, try again later"),
+                .too_many => try api.failWith(res, .rate_limited, "at most {d} new pictures an hour, try again later", .{values.pictures_per_hour}),
             }
         }
     }.handle;
@@ -45,9 +47,6 @@ fn removePicture(comptime picture: profiles.Picture) Handler {
         }
     }.handle;
 }
-
-const max_shout = 1000;
-const max_shouts_per_hour = 30;
 
 const Row = struct { id: i64, username: []const u8, display_name: ?[]const u8, avatar: ?[]const u8, body: []const u8, created_at: i64 };
 const row_columns = "s.id, " ++ profiles.person("u") ++ ", s.body, extract(epoch from s.created_at)::bigint";
@@ -92,14 +91,16 @@ fn listShouts(context: *RequestContext, req: *httpz.Request, res: *httpz.Respons
 
 fn shout(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) !void {
     const caller = try context.require(req, res, .session) orelse return;
+    const values = context.app.values();
+    if (!values.shouts) return api.turnedOff(res, "new shouts");
     const user = try users.loadVisibleUser(context, req, res) orelse return;
     const sent = api.parseBody(struct { body: []const u8 }, req) catch return api.fail(res, .invalid_request, "expected body");
-    const body = try profiles.cleanBlock(req.arena, sent.body, max_shout) orelse "";
-    if (body.len == 0) return api.fail(res, .invalid_request, "a shout is 1 to 1000 characters");
+    const body = try profiles.cleanBlock(req.arena, sent.body, values.shout_length) orelse "";
+    if (body.len == 0) return api.failWith(res, .invalid_request, "a shout is 1 to {d} characters", .{values.shout_length});
     const conn = try context.app.pool.acquire();
     defer context.app.pool.release(conn);
-    if (try auth.hit(conn, try std.fmt.allocPrint(req.arena, "shout:{d}", .{caller.user_id}), 60 * 60) > max_shouts_per_hour)
-        return api.fail(res, .rate_limited, "at most 30 shouts an hour, try again later");
+    if (try auth.hit(conn, try std.fmt.allocPrint(req.arena, "shout:{d}", .{caller.user_id}), 60 * 60) > values.shouts_per_hour)
+        return api.failWith(res, .rate_limited, "at most {d} shouts an hour, try again later", .{values.shouts_per_hour});
     const row = try db.one(Row, conn, req.arena, "with s as (insert into shouts (profile_id, author_id, body)" ++
         " select $1, id, $3 from users where id = $2 and (not is_private or id = $1) returning *)" ++
         " select " ++ row_columns ++ " from s join users u on u.id = s.author_id", .{ user.id, caller.user_id, body }) orelse

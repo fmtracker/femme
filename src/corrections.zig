@@ -15,8 +15,6 @@ const Submission = @import("scrobbles.zig").Submission;
 const Allocator = std.mem.Allocator;
 const Kind = catalog.Kind;
 
-pub const max_per_user = 1000;
-
 /// An artist, or an album or track by its artist. An artist has no title.
 pub const Name = struct {
     artist: []const u8,
@@ -148,13 +146,13 @@ pub const Outcome = union(enum) { added: i64, same_name, full };
 pub fn add(app: *App, arena: Allocator, user_id: i64, kind: Kind, from: Name, to: Name) !Outcome {
     const conn = try app.pool.acquire();
     defer app.pool.release(conn);
-    const outcome = try store(conn, arena, user_id, kind, from, to);
+    const outcome = try store(conn, arena, user_id, kind, from, to, @intCast(app.values().corrections_per_user));
     // The rule counts for new plays from here on. This is repeated by the next correction if cut short.
     if (outcome == .added) try fixPast(conn, arena, user_id);
     return outcome;
 }
 
-fn store(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, sent_from: Name, sent_to: Name) !Outcome {
+fn store(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, sent_from: Name, sent_to: Name, most: i32) !Outcome {
     try conn.begin();
     errdefer db.rollback(conn);
     // Joining artists rewrites rules too.
@@ -189,7 +187,7 @@ fn store(conn: *pg.Conn, arena: Allocator, user_id: i64, kind: Kind, sent_from: 
         \\  or exists(select 1 from corrections where user_id = $1 and kind = $2 and text_key(from_artist) = text_key($3) and text_key(from_title) = text_key($4))
         \\on conflict (user_id, kind, text_key(from_artist), text_key(from_title))
         \\do update set to_artist = excluded.to_artist, to_title = excluded.to_title returning id
-    , .{ user_id, @tagName(kind), artists.from, from.title, artists.to, to.title, @as(i32, max_per_user) }) orelse {
+    , .{ user_id, @tagName(kind), artists.from, from.title, artists.to, to.title, most }) orelse {
         try conn.rollback();
         return .full;
     };

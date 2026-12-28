@@ -13,11 +13,8 @@ const objects = @import("objects.zig");
 const Allocator = std.mem.Allocator;
 
 pub const max_image = 1024 * 1024;
-const max_per_user = 100 * 1024 * 1024;
-/// A replaced image keeps its space until the database cleans up, so the total alone does not bound it.
-const max_per_hour = 500;
 
-pub const Outcome = enum { stored, no_track, not_image, too_large, full, too_many, unavailable };
+pub const Outcome = enum { stored, no_track, not_image, too_large, full, too_many, unavailable, turned_off };
 
 /// Sets the user's cover for a track, or for what the user's corrections make of it. The same image
 /// again keeps its address.
@@ -27,6 +24,8 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, sent_id: i64, image: []con
     const key = std.fmt.bytesToHex(try auth.newSecret(app.io), .lower);
 
     const digest = objects.digestOf(image);
+    const values = app.values();
+    if (!values.pictures) return .turned_off;
 
     // No connection is held while waiting for a slot, or for the bucket.
     try app.cover_slots.wait(app.io);
@@ -35,8 +34,8 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, sent_id: i64, image: []con
         const conn = try app.pool.acquire();
         defer app.pool.release(conn);
         const track_id = try corrections.current(conn, arena, user_id, .tracks, sent_id) orelse return .no_track;
-        if (try settled(conn, arena, user_id, track_id, image, &digest)) |outcome| return outcome;
-        if (try auth.hit(conn, try std.fmt.allocPrint(arena, "cover:{d}", .{user_id}), 60 * 60) > max_per_hour) return .too_many;
+        if (try settled(conn, arena, user_id, track_id, image, &digest, values.covers_bytes)) |outcome| return outcome;
+        if (try auth.hit(conn, try std.fmt.allocPrint(arena, "cover:{d}", .{user_id}), 60 * 60) > values.covers_per_hour) return .too_many;
     }
     const in_row = objects.store(app, arena, .covers, &key, image) catch |err| return if (objects.isOutage(err)) .unavailable else err;
 
@@ -52,7 +51,7 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, sent_id: i64, image: []con
         try conn.rollback();
         return .no_track;
     };
-    if (try settled(conn, arena, user_id, track_id, image, &digest)) |outcome| {
+    if (try settled(conn, arena, user_id, track_id, image, &digest, values.covers_bytes)) |outcome| {
         try conn.rollback();
         return outcome;
     }
@@ -66,14 +65,14 @@ pub fn set(app: *App, arena: Allocator, user_id: i64, sent_id: i64, image: []con
 }
 
 /// The outcome when there is nothing to store: players send the same image with every play.
-fn settled(conn: *pg.Conn, arena: Allocator, user_id: i64, track_id: i64, image: []const u8, digest: []const u8) !?Outcome {
+fn settled(conn: *pg.Conn, arena: Allocator, user_id: i64, track_id: i64, image: []const u8, digest: []const u8, most: u32) !?Outcome {
     const State = struct { same: bool, used: i64 };
     const state = (try db.one(State, conn, arena,
         \\select exists(select 1 from covers where user_id = $1 and track_id = $2 and digest = $3),
         \\  (select coalesce(sum(size), 0)::bigint from covers where user_id = $1 and track_id <> $2)
     , .{ user_id, track_id, digest })).?;
     if (state.same) return .stored;
-    return if (state.used + @as(i64, @intCast(image.len)) > max_per_user) .full else null;
+    return if (state.used + @as(i64, @intCast(image.len)) > most) .full else null;
 }
 
 /// Sets the cover a play came with. In an import the cover may come before its play.

@@ -326,9 +326,6 @@ fn failed(app: *App, service: Service, client_id: []const u8, what: []const u8, 
 
 // The worker's part.
 
-/// A service that is being listened to is asked often, others rarely. 50 plays of 30 seconds, the most one answer has, take longer than either.
-const busy_seconds = 3 * 60;
-const quiet_seconds = 15 * 60;
 const busy_for_ms = 30 * std.time.ms_per_min;
 
 const Due = struct { id: i64, user_id: i64, client_id: []const u8, tokens: []const u8, fresh: bool, read_through: i64, last_ended: ?i64 };
@@ -347,6 +344,7 @@ pub fn readNext(app: *App, arena: Allocator) !bool {
             break :due try db.one(Due, conn, arena,
                 \\update connections set next_check_at = now() + interval '5 minutes' where id = (select id from connections c
                 \\  where service = $1 and scrobbles and not expired and next_check_at <= now()
+                \\    and not exists (select 1 from users u where u.id = c.user_id and u.suspended_at is not null)
                 \\    and not exists (select 1 from service_pauses p where p.service = c.service and p.client_id = c.client_id and p.ends_at > now())
                 \\  order by next_check_at limit 1 for update skip locked)
                 \\returning id, user_id, client_id, tokens, coalesce(access_expires_at > now() + interval '1 minute', true), read_through, last_ended
@@ -385,7 +383,9 @@ fn read(app: *App, arena: Allocator, service: Service, due: Due, refusal: *upstr
     // No two plays end within a second.
     const through = @max(due.read_through, if (plays.ended) |ended| (ended + 1) * 1000 else 0);
     const busy = std.Io.Clock.real.now(app.io).toMilliseconds() - through < busy_for_ms;
-    _ = try app.pool.exec("update connections set read_through = greatest(read_through, $2), last_ended = greatest(last_ended, $4), checked_at = now(), next_check_at = now() + make_interval(secs => $3::int) where id = $1", .{ due.id, through, @as(i32, if (busy) busy_seconds else quiet_seconds), plays.ended });
+    const values = app.values();
+    const wait = if (busy) values.connection_busy_seconds else values.connection_quiet_seconds;
+    _ = try app.pool.exec("update connections set read_through = greatest(read_through, $2), last_ended = greatest(last_ended, $4), checked_at = now(), next_check_at = now() + make_interval(secs => $3::int) where id = $1", .{ due.id, through, @as(i32, @intCast(wait)), plays.ended });
 }
 
 /// Tokens, and what the row has when it still holds them.

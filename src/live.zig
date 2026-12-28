@@ -77,7 +77,6 @@ pub fn current(conn: *pg.Conn, arena: Allocator, user_ids: []const i64) ![]const
     return found;
 }
 
-pub const max_per_address = 20;
 const max_listeners = 4000;
 /// Open files kept for everything else: requests, the database and art.
 const reserved_files = 700;
@@ -155,7 +154,7 @@ pub const Live = struct {
         if (live.listeners.items.len + live.opening.items.len >= @min(max_listeners, files.cur -| reserved_files)) return false;
         var same = std.mem.countScalar(u64, live.opening.items, address);
         for (live.listeners.items) |listener| same += @intFromBool(listener.address == address);
-        if (same >= max_per_address) return false;
+        if (same >= app.values().streams_per_address) return false;
         if (live.task == null) live.task = try app.io.concurrent(run, .{ live, app });
         try live.opening.append(app.allocator, address);
         return true;

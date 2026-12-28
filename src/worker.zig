@@ -65,6 +65,7 @@ pub fn run(app: *App, options: Options) !void {
         // Fails once the lock's session is gone, and another worker may have taken over.
         _ = try lock.exec("select 1", .{});
         _ = arena.reset(.retain_capacity);
+        app.settings.refresh(app);
         var worked = false;
         // First, as lookups at MusicBrainz are slow.
         if (readConnections(app, &arena)) |read| {

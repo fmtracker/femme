@@ -8,7 +8,7 @@ const expectString = std.testing.expectEqualStrings;
 
 const Admins = struct { items: []const struct { username: []const u8 } };
 
-test "only admins see the overview, and they add and remove each other but not the last one" {
+test "only admins see the overview, and owners add and remove each other but not the last one" {
     const t = try TestApp.start(allocator, .{});
     defer t.deinit();
     const ada = try t.user("ada");
@@ -21,10 +21,10 @@ test "only admins see the overview, and they add and remove each other but not t
         try expectEqual(403, (try t.json(.GET, path, ada.token, null)).status);
     }
     try expectEqual(403, (try t.json(.PUT, "/v1/admin/admins/ada", ada.token, null)).status);
-    try expectEqual(400, (try t.json(.PATCH, "/v1/me", ada.token, .{ .is_admin = true })).status);
-    try expectEqual(0, try t.count("select count(*) from users where is_admin"));
+    try expectEqual(400, (try t.json(.PATCH, "/v1/me", ada.token, .{ .role = "owner" })).status);
+    try expectEqual(0, try t.count("select count(*) from users where role is not null"));
 
-    _ = try t.pool.exec("update users set is_admin = true where id = $1", .{ada.id});
+    _ = try t.pool.exec("update users set role = 'owner' where id = $1", .{ada.id});
     const Me = struct { is_admin: bool };
     try expectEqual(true, (try t.parse(Me, try t.json(.GET, "/v1/me", ada.token, null))).is_admin);
     try expectEqual(403, (try t.json(.GET, "/v1/admin/overview", player, null)).status);
@@ -32,11 +32,15 @@ test "only admins see the overview, and they add and remove each other but not t
     try expectEqual(409, (try t.json(.DELETE, "/v1/admin/admins/ada", ada.token, null)).status);
     for ([_][]const u8{ "nobody", "no%20one" }) |name| {
         const path = try std.fmt.allocPrint(t.arena.allocator(), "/v1/admin/admins/{s}", .{name});
-        try expectEqual(404, (try t.json(.PUT, path, ada.token, null)).status);
+        try expectEqual(404, (try t.json(.PUT, path, ada.token, .{ .role = "owner" })).status);
         try expectEqual(404, (try t.json(.DELETE, path, ada.token, null)).status);
     }
     // In any case, private or not, and again.
-    for (0..2) |_| try expectEqual(204, (try t.json(.PUT, "/v1/admin/admins/GRACE", ada.token, null)).status);
+    try expectEqual(400, (try t.json(.PUT, "/v1/admin/admins/GRACE", ada.token, .{ .role = "king" })).status);
+    // One who only moderates does not count as an owner.
+    try expectEqual(204, (try t.json(.PUT, "/v1/admin/admins/GRACE", ada.token, .{ .role = "moderator" })).status);
+    try expectEqual(409, (try t.json(.PUT, "/v1/admin/admins/ada", ada.token, .{ .role = "moderator" })).status);
+    for (0..2) |_| try expectEqual(204, (try t.json(.PUT, "/v1/admin/admins/GRACE", ada.token, .{ .role = "owner" })).status);
     const admins = try t.parse(Admins, try t.json(.GET, "/v1/admin/admins", grace.token, null));
     try expectEqual(2, admins.items.len);
     try expectString("Grace", admins.items[1].username);
@@ -52,7 +56,7 @@ test "two admins who remove each other at once leave one" {
     defer t.deinit();
     const users = [_]TestApp.User{ try t.user("ada"), try t.user("grace") };
     for (0..10) |_| {
-        _ = try t.pool.exec("update users set is_admin = true", .{});
+        _ = try t.pool.exec("update users set role = 'owner'", .{});
         const remove = struct {
             fn run(app: *TestApp, path: []const u8, token: []const u8, status: *u16) void {
                 var client: std.http.Client = .{ .io = std.testing.io, .allocator = allocator };
@@ -74,7 +78,7 @@ test "two admins who remove each other at once leave one" {
         second.join();
         std.mem.sort(u16, &statuses, {}, std.sort.asc(u16));
         try expectEqual([2]u16{ 204, 403 }, statuses);
-        try expectEqual(1, try t.count("select count(*) from users where is_admin"));
+        try expectEqual(1, try t.count("select count(*) from users where role is not null"));
     }
 }
 
@@ -83,7 +87,7 @@ test "the overview counts people, plays and waiting work" {
     defer t.deinit();
     const ada = try t.user("ada");
     _ = try t.user("grace");
-    _ = try t.pool.exec("update users set is_admin = true where id = $1", .{ada.id});
+    _ = try t.pool.exec("update users set role = 'owner' where id = $1", .{ada.id});
     _ = try t.pool.exec("update users set created_at = now() - interval '8 days' where id = $1", .{ada.id});
     const now = try t.count("select extract(epoch from now())::bigint");
     const day = 24 * 60 * 60;

@@ -241,7 +241,7 @@ pub const Enricher = struct {
             .http = &app.http_client,
             .mirror_url = app.config.mb_mirror_url,
             .public_url = app.config.mb_public_url,
-            .min_interval = .fromMilliseconds(app.config.mb_min_interval_ms),
+            .min_interval = .fromMilliseconds(app.values().musicbrainz_interval_ms),
         } };
     }
 
@@ -249,6 +249,7 @@ pub const Enricher = struct {
     /// False when there was nothing to do.
     pub fn tick(enricher: *Enricher, arena: Allocator) !bool {
         enricher.reportOutage();
+        enricher.client.min_interval = .fromMilliseconds(enricher.app.values().musicbrainz_interval_ms);
         var worked = false;
         if (enricher.reached(enricher.genres_after)) {
             worked = enricher.syncGenres(arena) catch |err| try enricher.delayGenres(err);
@@ -512,7 +513,7 @@ pub const Enricher = struct {
             \\  enrich_state = 'done', enrich_attempts = 0 where id = $1
         , .{ track.id, recording.id, scrobbles.validDuration(recording.length), year(date) });
         if (album_group) |group| {
-            _ = try conn.exec("update albums set mbid = $2, release_year = coalesce($3, release_year) where id = $1", .{ track.album_id.?, group.id, year(group.@"first-release-date") });
+            _ = try conn.exec("update albums set mbid = $2, release_year = coalesce($3, release_year) where id = $1 and not fixed", .{ track.album_id.?, group.id, year(group.@"first-release-date") });
         }
 
         if (recording.@"artist-credit".len > 0) {

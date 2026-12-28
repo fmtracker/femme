@@ -636,7 +636,7 @@ test "uploads have limits, belong to their user and can be stopped" {
     try expectEqual(0, try t.count("select count(*) from covers"));
 
     var last: Import = undefined;
-    for (0..femme.imports.max_waiting) |_| last = try t.parse(Import, try upload(t, user.token, line));
+    for (0..t.app.values().imports_waiting) |_| last = try t.parse(Import, try upload(t, user.token, line));
     try expectEqual(null, last.finished_at);
     try expectEqual(429, (try upload(t, user.token, line)).status);
     const path = try std.fmt.allocPrint(arena, "/v1/me/imports/{d}", .{last.id});

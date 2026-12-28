@@ -49,7 +49,9 @@ pub fn resolveItem(conn: *pg.Conn, kind: Kind, artist: []const u8, title: []cons
 fn resolveTitle(conn: *pg.Conn, comptime table: []const u8, artist_id: i64, title: []const u8) !i64 {
     return findOrInsert(
         conn,
-        "select id from " ++ table ++ " where artist_id = $1 and title_key = text_key($2)",
+        // Also by a title it had before an admin changed it.
+        "select id from (select id, 0 as rank from " ++ table ++ " where artist_id = $1 and title_key = text_key($2)" ++
+            " union all select item_id, 1 from title_aliases where kind = '" ++ table ++ "' and artist_id = $1 and title_key = text_key($2)) x order by rank limit 1",
         "insert into " ++ table ++ " (artist_id, title, title_key) values ($1, $2, text_key($2)) on conflict do nothing returning id",
         .{ artist_id, title },
     );
@@ -68,7 +70,9 @@ pub fn findByMbid(conn: *pg.Conn, comptime kind: Kind, mbid: []const u8) !?i64 {
 /// The item with these names, which passed `cleanText`. An artist has no `title`.
 pub fn findByName(conn: *pg.Conn, comptime kind: Kind, artist: []const u8, title: []const u8) !?i64 {
     if (kind == .artists) return queryId(conn, find_artist, .{artist});
-    return queryId(conn, "select x.id from " ++ @tagName(kind) ++ " x join artists a on x.artist_id = coalesce(a.redirect_id, a.id) where a.name_key = text_key($1) and x.title_key = text_key($2)", .{ artist, title });
+    const by = " x join artists a on x.artist_id = coalesce(a.redirect_id, a.id) where a.name_key = text_key($1) and x.title_key = text_key($2)";
+    return try queryId(conn, "select x.id from " ++ @tagName(kind) ++ by, .{ artist, title }) orelse
+        queryId(conn, "select x.item_id from title_aliases" ++ by ++ " and x.kind = '" ++ @tagName(kind) ++ "'", .{ artist, title });
 }
 
 /// Also by its other names.
