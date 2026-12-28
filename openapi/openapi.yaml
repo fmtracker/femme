@@ -4982,7 +4982,7 @@ components:
           type: boolean
     Profile:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "country", "widget", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing"]
+      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "country", "widget", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
       properties:
         username:
           type: string
@@ -5040,6 +5040,11 @@ components:
             followed_by:
               type: boolean
         now_playing:
+          oneOf:
+            - "$ref": "#/components/schemas/NowPlaying"
+            - type: "null"
+        last_played:
+          description: "The newest play of the history, hidden from others together with now_playing"
           oneOf:
             - "$ref": "#/components/schemas/NowPlaying"
             - type: "null"

@@ -50,6 +50,7 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
     defer context.app.pool.release(conn);
     const totals = try stats.totals(conn, req.arena, user.id, .{});
     const current = try live.current(conn, req.arena, &.{user.id});
+    const last = try live.last(conn, req.arena, &.{user.id});
     const Look = struct { display_name: ?[]const u8, avatar: ?[]const u8, banner: ?[]const u8, about: ?[]const u8, accent_color: ?[]const u8, country: ?[]const u8, widget_color: []const u8, widget_visualizer: []const u8, widget_background: []const u8, widget_cover: bool, widget_client: bool };
     const look = try db.one(Look, conn, req.arena, "select display_name, " ++ profiles.address(.avatar, "users.id") ++ ", " ++
         profiles.address(.banner, "users.id") ++ ", about, case accent when 'banner' then " ++ profiles.banner_color ++ " else accent end, country, " ++ profiles.widget_columns ++ " from users where id = $1", .{user.id}) orelse return api.fail(res, .not_found, "no such user");
@@ -79,6 +80,7 @@ fn profile(context: *RequestContext, req: *httpz.Request, res: *httpz.Response) 
         .following = circle.following,
         .you = if (viewer != null and viewer != user.id) You{ .follows = circle.follows, .followed_by = circle.followed_by } else null,
         .now_playing = if (current.len > 0) current[0].seenBy(viewer == user.id) else null,
+        .last_played = if (last.len > 0) last[0].seenBy(viewer == user.id) else null,
     }, .{});
 }
 

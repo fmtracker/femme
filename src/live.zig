@@ -36,6 +36,15 @@ const Current = struct {
 
 /// What each of these users plays, leaving out users that are gone.
 pub fn current(conn: *pg.Conn, arena: Allocator, user_ids: []const i64) ![]const Current {
+    return find(conn, arena, user_ids, "now_playing n on n.user_id = u.id and n.expires_at > now()", "started_at");
+}
+
+/// The newest play in the history of each, in place of what plays now.
+pub fn last(conn: *pg.Conn, arena: Allocator, user_ids: []const i64) ![]const Current {
+    return find(conn, arena, user_ids, "lateral (select * from scrobbles where user_id = u.id order by listened_at desc, id desc limit 1) n on true", "listened_at");
+}
+
+fn find(conn: *pg.Conn, arena: Allocator, user_ids: []const i64, comptime plays: []const u8, comptime at: []const u8) ![]const Current {
     const Row = struct {
         user_id: i64,
         is_private: bool,
@@ -51,10 +60,14 @@ pub fn current(conn: *pg.Conn, arena: Allocator, user_ids: []const i64) ![]const
         cover: ?[]const u8,
     };
     const rows = try db.all(Row, conn, arena,
-        \\select u.id, u.is_private, u.widget_hidden, a.id, a.name, t.id, t.title, al.id, al.title, n.client, floor(extract(epoch from n.started_at))::bigint,
+        \\select u.id, u.is_private, u.widget_hidden, a.id, a.name, t.id, t.title, al.id, al.title, n.client, floor(extract(epoch from n.
+    ++ at ++
+        \\))::bigint,
         \\  (select '/v1/art/covers/' || c.key from covers c where c.user_id = n.user_id and c.track_id = n.track_id)
         \\from users u
-        \\left join now_playing n on n.user_id = u.id and n.expires_at > now()
+        \\left join 
+    ++ plays ++
+        \\
         \\left join tracks t on t.id = n.track_id
         \\left join artists a on a.id = t.artist_id
         \\left join albums al on al.id = n.album_id
