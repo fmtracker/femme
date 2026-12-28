@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -30,5 +31,16 @@ func TestSlashesAndEscapesInPaths(t *testing.T) {
 		if got != want {
 			t.Errorf("%s matched %q, want %q", path, got, want)
 		}
+	}
+}
+
+func TestAnIPv4AddressIsNotListenedOnOverIPv6(t *testing.T) {
+	listener, err := openListener(t.Context(), netip.MustParseAddrPort("0.0.0.0:0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	if got := netip.MustParseAddrPort(listener.Addr().String()); !got.Addr().Is4() {
+		t.Errorf("listens on %s", got)
 	}
 }

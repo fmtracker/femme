@@ -30,7 +30,7 @@ type App struct {
 // New returns an App on an open pool.
 func New(c config.Config, pool *pgxpool.Pool) *App {
 	return &App{
-		Config: c, Pool: pool, HTTP: upstream.NewClient(), Settings: settings.NewCache(c, pool),
+		Config: c, Pool: pool, HTTP: upstream.NewClient(), Settings: settings.NewCache(c, db.New(patient{pool})),
 		PasswordSlots: make(Slots, 4), CoverSlots: make(Slots, 4),
 	}
 }

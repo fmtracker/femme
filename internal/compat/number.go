@@ -53,6 +53,9 @@ var (
 	hexFloat     = regexp.MustCompile(`^[+-]?0[xX]([0-9a-fA-F](_?[0-9a-fA-F])*\.?([0-9a-fA-F](_?[0-9a-fA-F])*)?|\.[0-9a-fA-F](_?[0-9a-fA-F])*)([pP][+-]?\d(_?\d)*)?$`)
 )
 
+// maxFloat is the longest text read as a float. big.ParseFloat takes seconds for one that fills a body.
+const maxFloat = 1024
+
 // jsonInt reads the text of a JSON number or string as an integer: 5, "5", 5.0 and 5e0 are the same.
 func jsonInt(s string, bits int, unsigned bool) (*big.Int, bool) {
 	if s == "-0" || !strings.ContainsAny(s, ".eE") {
@@ -62,6 +65,9 @@ func jsonInt(s string, bits int, unsigned bool) (*big.Int, bool) {
 		}
 		n, ok := ParseInt(s, bits)
 		return big.NewInt(n), ok
+	}
+	if len(s) > maxFloat {
+		return nil, false
 	}
 	base := 10
 	if hexFloat.MatchString(s) {

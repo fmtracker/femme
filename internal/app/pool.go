@@ -16,7 +16,8 @@ func Open(ctx context.Context, url string, size int32) (*pgxpool.Pool, error) {
 		return nil, err
 	}
 	c.MaxConns = size
-	// Nothing is prepared, so that a pooler can sit in between and migrations can run meanwhile.
+	// Nothing stays prepared, so that migrations can run meanwhile. A query still takes two round trips
+	// on one connection, so a pooler in between must pool sessions, not transactions.
 	c.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeDescribeExec
 	pool, err := pgxpool.NewWithConfig(ctx, c)
 	if err != nil {

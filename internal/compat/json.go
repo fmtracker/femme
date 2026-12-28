@@ -67,7 +67,8 @@ func decode(d *jsontext.Decoder, v reflect.Value) error {
 	if v.Kind() == reflect.Slice {
 		return decodeSlice(d, v)
 	}
-	if v.Kind() == reflect.String && d.PeekKind() == '[' {
+	names, isEnum := v.Interface().(Enum)
+	if v.Kind() == reflect.String && !isEnum && d.PeekKind() == '[' {
 		return decodeBytes(d, v)
 	}
 
@@ -83,7 +84,7 @@ func decode(d *jsontext.Decoder, v reflect.Value) error {
 		}
 		v.SetBool(kind == 't')
 	case reflect.String:
-		if names, ok := v.Interface().(Enum); ok {
+		if isEnum {
 			if kind != '"' && kind != '0' {
 				return ErrJSON
 			}

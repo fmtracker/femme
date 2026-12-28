@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHash(t *testing.T) {
@@ -65,11 +66,28 @@ func TestUnmarshal(t *testing.T) {
 		``, ` `, `null`, `[]`, `{"name":"a"}`, `{"must":1}`, `{"name":null,"must":1}`, `{"name":"a","must":1,"count":null}`,
 		`{"name":"a","name":"a","must":1}`, `{"name":"a","must":1.5}`, `{"name":"a","must":" 1"}`, `{"name":"a","must":true}`,
 		`{"name":"a","must":9223372036854775808}`, `{"name":"a","must":1}x`, `{"name":"a","must":1,"color":"green"}`,
-		`{"name":"a","must":1,"color":2}`, `{"name":"a","must":1,"color":1.0}`, `{"name":[256],"must":1}`, `{"name":1,"must":1}`,
+		`{"name":"a","must":1,"color":2}`, `{"name":"a","must":1,"color":1.0}`, `{"name":"a","must":1,"color":[]}`,
+		`{"name":"a","must":1,"color":[114,101,100]}`, `{"name":[256],"must":1}`, `{"name":1,"must":1}`,
 		`{"name":"a","must":1,"count":2147483648}`, `{"name":"a","must":1,"list":[{}]}`, `{"name":"a","must":"0x10"}`, "{\"name\":\"\xff\",\"must\":1}",
 	} {
 		if err := Unmarshal([]byte(in), new(body)); err == nil {
 			t.Errorf("%s was accepted", in)
+		}
+	}
+}
+
+func TestALongNumberIsRefusedAtOnce(t *testing.T) {
+	long := strings.Repeat("7", 2_000_000) + ".0"
+	for _, in := range []string{`{"n":` + long + `}`, `{"n":"` + long + `"}`, `{"s":[` + long + `]}`} {
+		start := time.Now()
+		if err := Unmarshal([]byte(in), new(struct {
+			N int64  `json:"n" femme:"optional"`
+			S string `json:"s" femme:"optional"`
+		})); err == nil {
+			t.Errorf("%.10s... was accepted", in)
+		}
+		if took := time.Since(start); took > time.Second {
+			t.Errorf("%.10s... took %v", in, took)
 		}
 	}
 }

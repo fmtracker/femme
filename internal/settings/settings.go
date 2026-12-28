@@ -11,8 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/fmtracker/femme/internal/compat"
 	"github.com/fmtracker/femme/internal/config"
 	"github.com/fmtracker/femme/internal/db"
@@ -173,7 +171,7 @@ func isLink(s string) bool {
 // Cache is this process's copy of the values.
 type Cache struct {
 	config config.Config
-	pool   *pgxpool.Pool
+	q      *db.Queries
 
 	mu     sync.Mutex
 	values Values
@@ -185,8 +183,8 @@ type Cache struct {
 const maxAge = 5 * time.Second
 
 // NewCache starts with the defaults.
-func NewCache(c config.Config, pool *pgxpool.Pool) *Cache {
-	return &Cache{config: c, pool: pool, values: Defaults(c)}
+func NewCache(c config.Config, q *db.Queries) *Cache {
+	return &Cache{config: c, q: q, values: Defaults(c)}
 }
 
 // Current returns the values that hold now.
@@ -215,7 +213,7 @@ func (c *Cache) Refresh(ctx context.Context) {
 func (c *Cache) Read(ctx context.Context) error {
 	c.reading.Lock()
 	defer c.reading.Unlock()
-	rows, err := db.New(c.pool).SettingsStored(ctx)
+	rows, err := c.q.SettingsStored(ctx)
 	if err != nil {
 		return err
 	}

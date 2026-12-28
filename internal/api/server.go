@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -190,10 +191,19 @@ func (s *Server) cors(c *gin.Context) {
 	c.Abort()
 }
 
+// openListener opens the address and no other: for "tcp", Go takes 0.0.0.0 to mean every IPv6 address too.
+func openListener(ctx context.Context, address netip.AddrPort) (net.Listener, error) {
+	network := "tcp"
+	if address.Addr().Is4() {
+		network = "tcp4"
+	}
+	var config net.ListenConfig
+	return config.Listen(ctx, network, address.String())
+}
+
 // Listen serves until it fails.
 func Listen(ctx context.Context, a *app.App) error {
-	var config net.ListenConfig
-	listener, err := config.Listen(ctx, "tcp", a.Config.Listen.String())
+	listener, err := openListener(ctx, a.Config.Listen)
 	if err != nil {
 		return err
 	}
