@@ -10,6 +10,9 @@ RUN CGO_ENABLED=0 go build -trimpath -o /femme/femme ./cmd/femme
 
 FROM alpine:3
 COPY --from=build /femme/femme /femme
+# A new volume takes the owner of the directory it is mounted on.
+RUN mkdir /data && chown 65534:65534 /data
+ENV FEMME_SPOTIFY_STATE=/data/state.json
 USER 65534:65534
 ENV FEMME_LISTEN=0.0.0.0:5882
 EXPOSE 5882

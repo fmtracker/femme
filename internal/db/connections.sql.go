@@ -249,6 +249,20 @@ func (q *Queries) ConnectionsRenew(ctx context.Context, arg ConnectionsRenewPara
 	return result.RowsAffected(), nil
 }
 
+const connectionsSpotifyImages = `-- name: ConnectionsSpotifyImages :exec
+update albums set spotify_images = $1::text[] where id = $2 and spotify_images is distinct from $1::text[]
+`
+
+type ConnectionsSpotifyImagesParams struct {
+	Images []string
+	ID     int64
+}
+
+func (q *Queries) ConnectionsSpotifyImages(ctx context.Context, arg ConnectionsSpotifyImagesParams) error {
+	_, err := q.db.Exec(ctx, connectionsSpotifyImages, arg.Images, arg.ID)
+	return err
+}
+
 const connectionsStart = `-- name: ConnectionsStart :exec
 insert into connection_requests (state_hash, user_id, service, client_id, verifier, expires_at)
 values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::int))

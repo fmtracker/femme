@@ -22,7 +22,7 @@ Or build an image:
 ```sh
 docker build -t femme .
 docker run --rm --env-file .env femme migrate
-docker run -d --restart unless-stopped --env-file .env -p 127.0.0.1:5882:5882 femme
+docker run -d --restart unless-stopped --env-file .env -p 127.0.0.1:5882:5882 -v femme:/data femme
 docker run -d --restart unless-stopped --env-file .env femme worker
 ```
 
@@ -47,8 +47,13 @@ one address, so all its users share one limit. More keys from one address do not
 | `FEMME_MB_MIRROR_URL` | unset |
 | `FEMME_MB_PUBLIC_URL` | `https://musicbrainz.org` |
 | `FEMME_MB_MIN_INTERVAL_MS` | `1100` |
-| `FEMME_LIEBE_URL` | `http://127.0.0.1:8080` |
 | `FEMME_CAA_URL` | `https://coverartarchive.org` |
+| `FEMME_DEEZER_URL` | `https://api.deezer.com` |
+| `FEMME_APPLE_MUSIC_URL` | `https://api.music.apple.com` |
+| `FEMME_APPLE_MUSIC_TOKEN` | unset; see [Cover art](#cover-art) |
+| `FEMME_SPOTIFY_CLIENT_ID` | unset |
+| `FEMME_SPOTIFY_CLIENT_SECRET` | unset |
+| `FEMME_SPOTIFY_STATE` | unset, `/data/state.json` in the Docker image; a file |
 | `FEMME_ANON_RATE` | `120` reads per minute and address without a token; `0` is no limit |
 | `FEMME_S3_ENDPOINT` | unset; an S3-compatible service for images users send, see [below](#images-in-a-bucket) |
 | `FEMME_S3_BUCKET` | unset |
@@ -57,6 +62,37 @@ one address, so all its users share one limit. More keys from one address do not
 | `FEMME_S3_SECRET_ACCESS_KEY` | unset |
 | `FEMME_KEY_RATE` | `600` reads per minute and address with an API key; `0` is no limit |
 | `FEMME_CONNECTIONS_KEY` | unset; see [Connected accounts](#connected-accounts) |
+
+## Cover art
+
+`serve` asks these for the image of an album or artist, and sends the first it gets:
+
+1. Apple Music, with `FEMME_APPLE_MUSIC_TOKEN`.
+2. Spotify, for an album someone with a [connected account](#connected-accounts) played. The address of the
+   cover comes with the play, so this needs no credentials and no search.
+3. Deezer. When it only has something with another name, that waits until Spotify was asked.
+4. A search at Spotify, with `FEMME_SPOTIFY_CLIENT_ID` and `FEMME_SPOTIFY_CLIENT_SECRET`.
+5. The Cover Art Archive, for albums.
+
+Spotify bans an app for about a day when it searches too much. So there are at most 200 searches in 24
+hours, and one every 10 seconds after a burst of 10. What they found is remembered for 30 days, or 7 when
+that was nothing. `FEMME_SPOTIFY_STATE` names a file that keeps all this across restarts. In Docker, mount
+a volume on `/data`.
+
+Images stay in memory for 24 hours, at most 64 MiB of them. A source that answers 429 is left alone for as
+long as it asks.
+
+This was a service of its own, liebe. To move from it:
+
+| liebe | femme |
+|---|---|
+| `APPLE_MUSIC_TOKEN` | `FEMME_APPLE_MUSIC_TOKEN` |
+| `SPOTIFY_CLIENT_ID` | `FEMME_SPOTIFY_CLIENT_ID` |
+| `SPOTIFY_CLIENT_SECRET` | `FEMME_SPOTIFY_CLIENT_SECRET` |
+| `LIEBE_STATE` | `FEMME_SPOTIFY_STATE`; the file stays as it is |
+| `LIEBE_ADDR`, `LIEBE_CORS_ORIGINS` | gone; `FEMME_LISTEN` and `FEMME_CORS_ORIGIN` count |
+
+`FEMME_LIEBE_URL` is gone too.
 
 ## Connected accounts
 

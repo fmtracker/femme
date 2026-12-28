@@ -39,6 +39,9 @@ returning id, user_id, client_id, tokens, coalesce(access_expires_at > now() + i
 update connections set read_through = greatest(read_through, @read_through::bigint), last_ended = greatest(last_ended, sqlc.narg(last_ended)::bigint),
   checked_at = now(), next_check_at = now() + make_interval(secs => sqlc.arg(wait)::int) where id = @id;
 
+-- name: ConnectionsSpotifyImages :exec
+update albums set spotify_images = @images::text[] where id = @id and spotify_images is distinct from @images::text[];
+
 -- name: ConnectionsRenew :execrows
 update connections set tokens = @new, access_expires_at = now() + make_interval(secs => sqlc.narg(expires_in)::int)
 where id = @id and tokens = @old;

@@ -10,6 +10,7 @@ import (
 	"github.com/fmtracker/femme/internal/app"
 	"github.com/fmtracker/femme/internal/apptest"
 	"github.com/fmtracker/femme/internal/config"
+	"github.com/fmtracker/femme/internal/db"
 )
 
 const (
@@ -17,33 +18,50 @@ const (
 	jpeg = "\xff\xd8\xff-pixels"
 )
 
-func newApp(liebe, archive string) *app.App {
+func newFinder(deezer, archive string) *Finder {
 	c := config.Default()
-	c.LiebeURL, c.CAAURL = liebe, archive
-	return app.New(c, nil)
+	c.DeezerURL, c.CAAURL = deezer, archive
+	return NewFinder(app.New(c, nil))
 }
 
 func TestSourcesAreAskedInOrderAndOnlyRealImagesCount(t *testing.T) {
 	archive := apptest.StartUpstream(t, apptest.Route{Match: "/release-group/mbid/front-1200", Body: jpeg, ContentType: "image/jpeg"})
+	search := apptest.Route{Match: "/search/album?limit=5&q=A%26B+T+%C3%A9", Body: `{"data":[{"title":"T é","artist":{"name":"A&B"},"cover_xl":"{url}/xl"}]}`}
 	for name, test := range map[string]struct {
-		route  apptest.Route
+		image  apptest.Route
 		source string
 	}{
-		"liebe has it":             {apptest.Route{Match: "/art/album?artist=A%26B&album=T%20%C3%A9&size=large", Body: png, ContentType: "Image/PNG; x=1"}, "liebe"},
-		"liebe has nothing":        {apptest.Route{Match: "nothing"}, "coverartarchive"},
-		"liebe is broken":          {apptest.Route{Match: "/art/", Status: 500}, "coverartarchive"},
-		"the label says otherwise": {apptest.Route{Match: "/art/", Body: png, ContentType: "text/html"}, "coverartarchive"},
-		"the bytes say otherwise":  {apptest.Route{Match: "/art/", Body: "<html>", ContentType: "image/png"}, "coverartarchive"},
+		"deezer has it":            {apptest.Route{Match: "/xl", Body: png, ContentType: "Image/PNG; x=1"}, "deezer"},
+		"deezer has nothing":       {apptest.Route{Match: "nothing"}, "coverartarchive"},
+		"deezer is broken":         {apptest.Route{Match: "/xl", Status: 500}, "coverartarchive"},
+		"the label says otherwise": {apptest.Route{Match: "/xl", Body: png, ContentType: "text/html"}, "coverartarchive"},
+		"the bytes say otherwise":  {apptest.Route{Match: "/xl", Body: "<html>", ContentType: "image/png"}, "coverartarchive"},
 	} {
-		liebe := apptest.StartUpstream(t, test.route)
-		mbid := "mbid"
-		image := Album(t.Context(), newApp(liebe.URL, archive.URL), "A&B", "T é", &mbid, Large)
+		deezer := apptest.StartUpstream(t, search, test.image)
+		image := newFinder(deezer.URL, archive.URL).Album(t.Context(), db.ArtAlbumRow{Artist: "A&B", Title: "T é", Mbid: new("mbid")}, Large)
 		if image == nil || image.Source != test.source {
-			t.Errorf("%s: got %v from %v", name, image, liebe.Requests())
+			t.Errorf("%s: got %v from %v", name, image, deezer.Requests())
 		}
 	}
-	if image := Album(t.Context(), newApp("http://127.0.0.1:1", archive.URL), "A", "T", nil, Large); image != nil {
+	if image := newFinder("http://127.0.0.1:1", archive.URL).Album(t.Context(), db.ArtAlbumRow{Artist: "A", Title: "T"}, Large); image != nil {
 		t.Errorf("got %v without an id", image)
+	}
+}
+
+func TestCoverThatCameWithAPlayNeedsNoSearch(t *testing.T) {
+	fake := apptest.StartUpstream(t,
+		apptest.Route{Match: "/300", Body: jpeg, ContentType: "image/jpeg"},
+		apptest.Route{Match: "/search/album", Body: `{"data":[{"title":"T","artist":{"name":"A"},"cover_xl":"{url}/xl"}]}`},
+		apptest.Route{Match: "/xl", Body: png, ContentType: "image/png"},
+	)
+	f := newFinder(fake.URL, "http://127.0.0.1:1")
+	album := db.ArtAlbumRow{Artist: "A", Title: "T", SpotifyImages: []string{fake.URL + "/gone", fake.URL + "/300", fake.URL + "/64"}}
+	if image := f.Album(t.Context(), album, Medium); image == nil || image.Source != "spotify" || fake.Count("/search/") != 0 {
+		t.Errorf("got %v from %v", image, fake.Requests())
+	}
+	// The largest is gone, so the others are asked.
+	if image := f.Album(t.Context(), album, Large); image == nil || image.Source != "deezer" {
+		t.Errorf("got %v from %v", image, fake.Requests())
 	}
 }
 
@@ -66,9 +84,9 @@ func TestConnectionTheSourceHasClosedSinceDoesNotLoseTheImage(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	a := newApp("http://"+listener.Addr().String(), "http://127.0.0.1:1")
+	f := newFinder("http://127.0.0.1:1", "http://"+listener.Addr().String())
 	for range 20 {
-		if Artist(t.Context(), a, "A", Medium) == nil {
+		if f.Album(t.Context(), db.ArtAlbumRow{Artist: "A", Title: "T", Mbid: new("mbid")}, Medium) == nil {
 			t.Fatal("an image was lost")
 		}
 	}

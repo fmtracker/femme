@@ -1,11 +1,12 @@
-// Package art finds cover art at liebe, then the Cover Art Archive. Nothing of it is stored here; liebe
-// caches.
+// Package art finds cover art at Apple Music, Deezer and Spotify, then the Cover Art Archive. Images are
+// only kept in memory.
 package art
 
 import (
 	"context"
 	_ "embed" // for the placeholder
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/fmtracker/femme/internal/app"
 	"github.com/fmtracker/femme/internal/compat"
+	"github.com/fmtracker/femme/internal/config"
+	"github.com/fmtracker/femme/internal/db"
 	"github.com/fmtracker/femme/internal/logx"
 	"github.com/fmtracker/femme/internal/objects"
 	"github.com/fmtracker/femme/internal/upstream"
@@ -91,36 +94,94 @@ func (s Size) Pixels() string {
 type Image struct {
 	Source, ContentType string
 	Body                []byte
+	// Guess is art of something with another name, for when no source knows better.
+	Guess bool
+}
+
+// Finder asks the sources. It remembers images, the limits of the sources and what Spotify answered, so
+// a process has one.
+type Finder struct {
+	app     *app.App
+	sources pipeline
+	cache   *cache
+}
+
+// NewFinder returns a Finder that has read the state of its last run.
+func NewFinder(a *app.App) *Finder {
+	return &Finder{app: a, sources: sources(newClient(), a.Config), cache: newCache(24 * time.Hour)}
+}
+
+// sources are in the order they are asked. Spotify bans for a day when it is searched too much, so that
+// only gets what the others lack.
+func sources(c *client, conf config.Config) pipeline {
+	return pipeline{
+		newAppleMusic(c, conf.AppleMusicURL, conf.AppleMusicToken),
+		connected{c},
+		newDeezer(c, conf.DeezerURL),
+		newSpotify(c, conf),
+	}
 }
 
 // Album returns the cover of an album, or nil when no source has a usable one.
-func Album(ctx context.Context, a *app.App, artist, title string, mbid *string, size Size) *Image {
-	url := a.Config.LiebeURL + "/art/album?artist=" + compat.Encode(artist) + "&album=" + compat.Encode(title) + "&size=" + string(size)
-	image := fetch(ctx, a, "liebe", url)
-	if image == nil && mbid != nil {
-		image = fetch(ctx, a, "coverartarchive", a.Config.CAAURL+"/release-group/"+*mbid+"/front-"+size.Pixels())
+func (f *Finder) Album(ctx context.Context, album db.ArtAlbumRow, size Size) *Image {
+	q := query{Kind: kindAlbum, Artist: album.Artist, Album: album.Title, Size: size}
+	for _, url := range album.SpotifyImages {
+		q.Known = append(q.Known, spotifyImage{URL: url})
+	}
+	image := f.find(ctx, q)
+	if image == nil && album.Mbid != nil {
+		image = fetch(ctx, f.app.HTTP, "coverartarchive", f.app.Config.CAAURL+"/release-group/"+*album.Mbid+"/front-"+size.Pixels())
 	}
 	return image
 }
 
 // Artist returns the picture of an artist, or nil when no source has a usable one.
-func Artist(ctx context.Context, a *app.App, name string, size Size) *Image {
-	return fetch(ctx, a, "liebe", a.Config.LiebeURL+"/art/artist?artist="+compat.Encode(name)+"&size="+string(size))
+func (f *Finder) Artist(ctx context.Context, name string, size Size) *Image {
+	return f.find(ctx, query{Kind: kindArtist, Artist: name, Size: size})
+}
+
+// find asks the cache, then the sources.
+func (f *Finder) find(ctx context.Context, q query) *Image {
+	key := strings.ToLower(strings.Join([]string{string(q.Kind), q.Artist, q.Album, string(q.Size)}, "\x00"))
+	if image, err := f.cache.Get(key); !errors.Is(err, errNotCached) {
+		return image
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	image, err := f.sources.Fetch(ctx, q)
+	if err != nil {
+		f.cache.SetError(key, err)
+		// A limit is logged once, when it begins.
+		if !errors.Is(err, upstream.ErrNotFound) && !errors.Is(err, errNoAccess) && !errors.Is(err, errResting) {
+			logx.Warn("art", "%s %q by %q: %v", q.Kind, q.Album, q.Artist, err)
+		}
+		return nil
+	}
+	f.cache.Set(key, image)
+	return image
 }
 
 // fetch returns the image at url, or nil when the source does not have a usable one.
-func fetch(ctx context.Context, a *app.App, source, url string) *Image {
-	answer, err := upstream.Do(ctx, a.HTTP, upstream.Call{URL: url, Timeout: timeout, MaxBody: maxImage})
+func fetch(ctx context.Context, client *http.Client, source, url string) *Image {
+	answer, err := upstream.Do(ctx, client, upstream.Call{URL: url, Timeout: timeout, MaxBody: maxImage})
 	if err != nil {
 		if !errors.Is(err, upstream.ErrNotFound) {
 			logx.Warn("art", "%s: %v", source, err)
 		}
 		return nil
 	}
+	image, _ := usable(source, answer)
+	return image
+}
+
+var errNotImage = errors.New("not an image")
+
+// usable is the image in an answer, which anyone may be shown.
+func usable(source string, answer upstream.Response) (*Image, error) {
 	contentType := objects.ImageType(answer.Body)
 	// Both the label and the bytes must say image.
 	if contentType == "" || !strings.HasPrefix(compat.Lower(answer.ContentType), contentType) {
-		return nil
+		return nil, errNotImage
 	}
-	return &Image{Source: source, ContentType: contentType, Body: answer.Body}
+	return &Image{Source: source, ContentType: contentType, Body: answer.Body}, nil
 }

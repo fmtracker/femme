@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/fmtracker/femme/internal/app"
+	"github.com/fmtracker/femme/internal/art"
 	"github.com/fmtracker/femme/internal/logx"
 	"github.com/fmtracker/femme/openapi"
 )
@@ -23,6 +24,7 @@ import (
 type Server struct {
 	App *app.App
 
+	finder    *art.Finder
 	streams   streams
 	fetches   fetches
 	transfers transfers
@@ -42,7 +44,7 @@ const (
 
 // New returns the server. Its Handler is ready to use.
 func New(a *app.App) *http.Server {
-	s := &Server{App: a, largeBodies: make(app.Slots, maxLargeBodies)}
+	s := &Server{App: a, finder: art.NewFinder(a), largeBodies: make(app.Slots, maxLargeBodies)}
 	return &http.Server{
 		Handler:                      s.routes(),
 		DisableGeneralOptionsHandler: true,

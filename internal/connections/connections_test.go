@@ -156,6 +156,23 @@ func TestConnectedAccountScrobbles(t *testing.T) {
 	}
 }
 
+func TestCoversComeWithThePlays(t *testing.T) {
+	album := func(ended, title, images string) string {
+		return `{"played_at":"2023-11-14T` + ended + `Z","track":{"name":"` + title + `","duration_ms":60000,"artists":[{"name":"X"}],"album":{"name":"` + title + `","artists":[{"name":"Portishead"}],"images":` + images + `}}}`
+	}
+	s := start(t, granted, apptest.Route{Match: "recently-played", Body: `{"items":[` + strings.Join([]string{
+		album("22:16:40", "Dummy", `[{"url":"https://i.scdn.co/640","height":640,"width":640},{"url":"https://i.scdn.co/64","height":64,"width":64}]`),
+		album("22:20:40", "Third", `[]`),
+		album("22:24:40", "Null", `null`),
+		`{"played_at":"2023-11-14T22:28:40Z","track":{"name":"Alone","duration_ms":60000,"artists":[{"name":"X"}],"album":null}}`,
+	}, ",") + `]}`}, account)
+	s.connect(s.User("ada"))
+	s.read(true)
+	s.Expect(4, "select count(*) from scrobbles")
+	s.Expect(1, "select count(*) from albums where title = 'Dummy' and spotify_images = '{https://i.scdn.co/640,https://i.scdn.co/64}'")
+	s.Expect(1, "select count(*) from albums where spotify_images is not null")
+}
+
 func TestPlayAnotherScrobblerSentIsNotStoredTwice(t *testing.T) {
 	s := start(t, granted, plays, account)
 	ada := s.User("ada")

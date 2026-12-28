@@ -10,19 +10,25 @@ import (
 )
 
 const artAlbum = `-- name: ArtAlbum :one
-select a.name as artist, al.title, al.mbid::varchar as mbid from albums al join artists a on a.id = al.artist_id where al.id = $1
+select a.name as artist, al.title, al.mbid::varchar as mbid, al.spotify_images from albums al join artists a on a.id = al.artist_id where al.id = $1
 `
 
 type ArtAlbumRow struct {
-	Artist string
-	Title  string
-	Mbid   *string
+	Artist        string
+	Title         string
+	Mbid          *string
+	SpotifyImages []string
 }
 
 func (q *Queries) ArtAlbum(ctx context.Context, id int64) (ArtAlbumRow, error) {
 	row := q.db.QueryRow(ctx, artAlbum, id)
 	var i ArtAlbumRow
-	err := row.Scan(&i.Artist, &i.Title, &i.Mbid)
+	err := row.Scan(
+		&i.Artist,
+		&i.Title,
+		&i.Mbid,
+		&i.SpotifyImages,
+	)
 	return i, err
 }
 

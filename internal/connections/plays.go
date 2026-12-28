@@ -1,6 +1,8 @@
 package connections
 
 import (
+	"slices"
+
 	"github.com/fmtracker/femme/internal/catalog"
 	"github.com/fmtracker/femme/internal/imports"
 	"github.com/fmtracker/femme/internal/scrobbles"
@@ -51,6 +53,44 @@ func parsePlays(service Service, body []byte, before *int64) ([]catalog.Submissi
 	panic("connections: unknown service " + string(service))
 }
 
+// cover is what an answer with plays says about an album.
+type cover struct {
+	artist, title string
+	images        []string // addresses, largest first
+}
+
+// parseCovers returns the covers in an answer that parsePlays reads, each album once.
+func parseCovers(service Service, body []byte) ([]cover, error) {
+	switch service {
+	case Spotify:
+		var page spotifyPage
+		if err := parse(body, &page); err != nil {
+			return nil, err
+		}
+		var covers []cover
+		for _, item := range page.Items {
+			if item.Track == nil || item.Track.Album == nil || item.Track.Album.Images == nil || len(*item.Track.Album.Images) == 0 {
+				continue
+			}
+			album := item.Track.Album
+			artists := album.Artists
+			if len(artists) == 0 {
+				artists = item.Track.Artists
+			}
+			if len(artists) == 0 || slices.ContainsFunc(covers, func(c cover) bool { return c.artist == artists[0].Name && c.title == album.Name }) {
+				continue
+			}
+			one := cover{artist: artists[0].Name, title: album.Name}
+			for _, image := range *album.Images {
+				one.images = append(one.images, image.URL)
+			}
+			covers = append(covers, one)
+		}
+		return covers, nil
+	}
+	panic("connections: unknown service " + string(service))
+}
+
 type named struct {
 	Name string `json:"name"`
 }
@@ -65,6 +105,10 @@ type spotifyPage struct {
 			Album      *struct {
 				Name    string  `json:"name"`
 				Artists []named `json:"artists" femme:"optional"`
+				// A pointer, so that a play is not lost when this is null.
+				Images *[]struct {
+					URL string `json:"url"`
+				} `json:"images"`
 			} `json:"album"`
 		} `json:"track"`
 	} `json:"items"`

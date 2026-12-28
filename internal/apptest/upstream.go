@@ -15,7 +15,8 @@ import (
 type Route struct {
 	// Match matches when the raw request target contains this.
 	Match string
-	// Status is 200 when it is 0, Body {} when it is empty and ContentType application/json.
+	// Status is 200 when it is 0, Body {} when it is empty and ContentType application/json. {url} in
+	// Body becomes the address of the Upstream.
 	Status            int
 	ContentType, Body string
 	// Times is how many requests this route answers before later routes take over; 0 is no limit.
@@ -64,7 +65,7 @@ func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if route.Body == "" {
 		route.Body = "{}"
 	}
-	_, _ = io.WriteString(w, route.Body)
+	_, _ = io.WriteString(w, strings.ReplaceAll(route.Body, "{url}", "http://"+r.Host))
 }
 
 func (u *Upstream) take(seen Seen) Route {

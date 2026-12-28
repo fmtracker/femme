@@ -59,7 +59,7 @@ Done when: a new user with 20 plays gets recommendations, and private users neve
 
 ## 6. Cover art
 
-- [ ] Album and artist images from liebe
+- [x] Album and artist images from Apple Music, Deezer and Spotify
 - [x] Cover Art Archive as second source, then a placeholder
 - [x] Covers a user supplies for their own plays
 
