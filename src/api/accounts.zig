@@ -227,6 +227,7 @@ fn rename(context: *RequestContext, arena: std.mem.Allocator, user_id: i64, name
     const renamed = conn.exec("update users set username = $2, username_key = $3 where id = $1 and username <> $2", .{ user_id, name, try auth.usernameKey(arena, name) }) catch |err| {
         const taken = err == error.PG and if (conn.err) |cause| cause.isUnique() else false;
         if (!taken) return err;
+        conn.err = null;
         try conn.rollback();
         return .taken;
     };

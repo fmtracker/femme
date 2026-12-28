@@ -2,6 +2,7 @@
 const std = @import("std");
 const httpz = @import("httpz");
 const pg = @import("pg");
+const db = @import("db/db.zig");
 const Config = @import("config.zig").Config;
 const api = @import("api/common.zig");
 const accounts = @import("api/accounts.zig");
@@ -33,7 +34,7 @@ const log = std.log.scoped(.app);
 pub const App = struct {
     io: std.Io,
     allocator: std.mem.Allocator,
-    pool: *pg.Pool,
+    pool: db.Pool,
     config: Config,
     http_client: std.http.Client,
     password_slots: std.Io.Semaphore = .{ .permits = 4 },
@@ -50,7 +51,7 @@ pub const App = struct {
         return .{
             .io = io,
             .allocator = allocator,
-            .pool = pool,
+            .pool = .{ .conns = pool },
             .config = config,
             .http_client = .{ .io = io, .allocator = allocator },
             .settings = .{ .values = .from(config) },
