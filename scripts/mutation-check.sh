@@ -45,7 +45,7 @@ check_patch() {
     return 1
   fi
   # Without the paths, the build cache works across worktrees.
-  if (cd "$wt" && go test -trimpath -run "^$expect\$" "${packages[@]}") >"$log" 2>&1; then
+  if (cd "$wt" && go test -trimpath -timeout 55s -run "^$expect\$" "${packages[@]}") >"$log" 2>&1; then
     echo "FAIL $patch: '$expect' passed"
     return 1
   fi

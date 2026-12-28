@@ -38,5 +38,6 @@ if [ "$mode" != tests ]; then
 fi
 
 if [ "$mode" != build ]; then
-  scripts/with-postgres.sh go test ./...
+  # Per package. The slowest takes half a minute in CI; when one hangs, Go names the test.
+  scripts/with-postgres.sh go test -timeout 90s ./...
 fi
