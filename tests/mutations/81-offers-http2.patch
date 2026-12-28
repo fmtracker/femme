@@ -1,0 +1,11 @@
+Expect-fail: TestAServiceWithHTTPSAndHTTP2IsReached
+--- a/internal/upstream/upstream.go
++++ b/internal/upstream/upstream.go
+@@ -63,7 +63,6 @@
+ func NewClient() *http.Client {
+ 	transport := http.DefaultTransport.(*http.Transport).Clone()
+ 	// The clone offers HTTP/2 to every server, and could not read the answer with HTTP/1 alone.
+-	transport.TLSClientConfig = nil
+ 	transport.Proxy = nil
+ 	transport.DisableCompression = true
+ 	transport.ForceAttemptHTTP2 = false

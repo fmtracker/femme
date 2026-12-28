@@ -62,6 +62,8 @@ var errRedirects = errors.New("too many redirects")
 // NewClient returns a client for Do.
 func NewClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// The clone offers HTTP/2 to every server, and could not read the answer with HTTP/1 alone.
+	transport.TLSClientConfig = nil
 	transport.Proxy = nil
 	transport.DisableCompression = true
 	transport.ForceAttemptHTTP2 = false
