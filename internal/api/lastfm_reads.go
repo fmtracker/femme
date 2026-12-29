@@ -39,7 +39,7 @@ var lastfmUserReads = map[string]func(c *lastfmCall, user *PublicUser, own bool)
 	"user.gettopalbums":    func(c *lastfmCall, user *PublicUser, _ bool) error { return c.topItems(user, lastfmAlbum) },
 	"user.gettoptracks":    func(c *lastfmCall, user *PublicUser, _ bool) error { return c.topItems(user, lastfmTrack) },
 	"user.gettoptags":      func(c *lastfmCall, user *PublicUser, _ bool) error { return c.topTags(user) },
-	"user.getlovedtracks":  func(c *lastfmCall, user *PublicUser, _ bool) error { return c.lovedTracks(user) },
+	"user.getlovedtracks":  func(c *lastfmCall, user *PublicUser, owner bool) error { return c.lovedTracks(user, owner) },
 }
 
 func isLastfmRead(method string) bool {
@@ -324,9 +324,18 @@ func (c *lastfmCall) recentTracks(user *PublicUser, own bool) error {
 		Date   *lastfmDate   `json:"date,omitzero"`
 		Attr   *nowPlaying   `json:"@attr,omitzero"`
 	}
+	lovesHidden := false
+	if extended && !own {
+		if lovesHidden, err = hides(c.Ctx, q, user.ID, "loved"); err != nil {
+			return err
+		}
+	}
 	tracks := make([]track, len(rows))
 	for i := range rows {
 		row := &rows[i]
+		if lovesHidden {
+			row.Loved = "0"
+		}
 		out := track{
 			Name:   row.Title,
 			Artist: lastfmText{Mbid: row.ArtistMbid, Text: row.Artist},
@@ -356,19 +365,27 @@ func (c *lastfmCall) recentTracks(user *PublicUser, own bool) error {
 	}{tracks, page.attributes(user, total)}})
 }
 
-func (c *lastfmCall) lovedTracks(user *PublicUser) error {
+func (c *lastfmCall) lovedTracks(user *PublicUser, owner bool) error {
 	page, err := c.page(1000)
 	if err != nil {
 		return err
 	}
 	q := c.App.Queries()
-	total, err := q.LastfmReadsCountLoved(c.Ctx, user.ID)
-	if err != nil {
-		return err
+	hidden := false
+	if !owner {
+		if hidden, err = hides(c.Ctx, q, user.ID, "loved"); err != nil {
+			return err
+		}
 	}
-	rows, err := q.LastfmReadsLoved(c.Ctx, db.LastfmReadsLovedParams{UserID: user.ID, Limit: page.limit, Offset: page.offset()})
-	if err != nil {
-		return err
+	var total int64
+	var rows []db.LastfmReadsLovedRow
+	if !hidden {
+		if total, err = q.LastfmReadsCountLoved(c.Ctx, user.ID); err != nil {
+			return err
+		}
+		if rows, err = q.LastfmReadsLoved(c.Ctx, db.LastfmReadsLovedParams{UserID: user.ID, Limit: page.limit, Offset: page.offset()}); err != nil {
+			return err
+		}
 	}
 	type track struct {
 		Name   string           `json:"name"`
@@ -817,7 +834,7 @@ func (c *lastfmCall) trackInfo(caller *auth.Identity) error {
 	}
 	var loved *string
 	if name != nil {
-		by, err := q.LastfmReadsLovedBy(c.Ctx, db.LastfmReadsLovedByParams{Username: *name, ID: *id})
+		by, err := q.LastfmReadsLovedBy(c.Ctx, db.LastfmReadsLovedByParams{Username: *name, ID: *id, Viewer: viewer(caller)})
 		if err != nil {
 			return err
 		}

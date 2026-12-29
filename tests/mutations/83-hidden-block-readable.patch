@@ -1,0 +1,12 @@
+Expect-fail: TestABlockOnlyItsUserSeesCannotBeReadAnywhereElse
+--- a/internal/api/users.go
++++ b/internal/api/users.go
+@@ -98,7 +98,7 @@
+ // conceals reports whether user keeps the block from whoever asks.
+ func (r *Request) conceals(user *PublicUser, block profiles.Block) (bool, error) {
+ 	caller, err := r.Identify("Bearer")
+-	if err != nil || isOwner(*user, caller) {
++	if err != nil || isOwner(*user, caller) || true {
+ 		return false, err
+ 	}
+ 	return hides(r.Ctx, r.App.Queries(), user.ID, block)

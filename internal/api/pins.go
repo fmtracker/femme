@@ -60,6 +60,13 @@ func showPins(r *Request) error {
 	if err != nil {
 		return err
 	}
+	shelfHidden, err := r.conceals(user, "shelf")
+	if err != nil {
+		return err
+	}
+	if shelfHidden {
+		rows = nil
+	}
 	answer.Albums = make([]album, len(rows))
 	for i, row := range rows {
 		answer.Albums[i] = album{row.ID, row.Title, artist{row.ArtistID, row.Artist}, row.Note}
@@ -68,7 +75,11 @@ func showPins(r *Request) error {
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if err == nil {
+	songHidden, hideErr := r.conceals(user, "song")
+	if hideErr != nil {
+		return hideErr
+	}
+	if err == nil && !songHidden {
 		answer.Track = &track{row.ID, row.Title, artist{row.ArtistID, row.Artist}, row.Note, row.Plays, row.FirstAt}
 	}
 	return r.JSON(http.StatusOK, answer)

@@ -39,23 +39,13 @@ type credentials struct {
 	Password string `json:"password"`
 }
 
-type visibility string
-
-const (
-	visibleToEveryone visibility = "everyone"
-	visibleToMe       visibility = "me"
-)
-
-// Names lists who a widget can show to.
-func (visibility) Names() []string { return []string{"everyone", "me"} }
-
 type widgetJSON struct {
-	Color      string     `json:"color"`
-	Visualizer string     `json:"visualizer"`
-	Background string     `json:"background"`
-	Cover      bool       `json:"cover"`
-	Client     bool       `json:"client"`
-	Visibility visibility `json:"visibility"`
+	Color      string              `json:"color"`
+	Visualizer string              `json:"visualizer"`
+	Background string              `json:"background"`
+	Cover      bool                `json:"cover"`
+	Client     bool                `json:"client"`
+	Visibility profiles.Visibility `json:"visibility"`
 }
 
 type accountJSON struct {
@@ -79,9 +69,9 @@ type sessionJSON struct {
 }
 
 func newAccountJSON(account db.AuthLoginRow) accountJSON {
-	shown := visibleToEveryone
+	shown := profiles.VisibleToEveryone
 	if account.WidgetHidden {
-		shown = visibleToMe
+		shown = profiles.VisibleToMe
 	}
 	return accountJSON{
 		Username:    account.Username,
@@ -261,7 +251,7 @@ func updateMe(r *Request) error {
 		Background *profiles.Background `json:"background"`
 		Cover      *bool                `json:"cover"`
 		Client     *bool                `json:"client"`
-		Visibility *visibility          `json:"visibility"`
+		Visibility *profiles.Visibility `json:"visibility"`
 	}
 	type changes struct {
 		IsPrivate   *bool          `json:"is_private"`
@@ -328,7 +318,7 @@ func updateMe(r *Request) error {
 	if widget != nil {
 		var hidden *bool
 		if widget.Visibility != nil {
-			hidden = new(*widget.Visibility == visibleToMe)
+			hidden = new(*widget.Visibility == profiles.VisibleToMe)
 		}
 		if err := q.AccountsSetWidget(r.Ctx, db.AccountsSetWidgetParams{
 			ID: caller.UserID, Color: widget.Color, Visualizer: (*string)(widget.Visualizer), Background: (*string)(widget.Background),

@@ -11,6 +11,7 @@ import (
 	"github.com/fmtracker/femme/internal/auth"
 	"github.com/fmtracker/femme/internal/compat"
 	"github.com/fmtracker/femme/internal/db"
+	"github.com/fmtracker/femme/internal/profiles"
 )
 
 func (s *Server) userRoutes(router gin.IRoutes) {
@@ -92,6 +93,20 @@ func findVisible(ctx context.Context, q *db.Queries, username string, caller *au
 func isOwner(user PublicUser, caller *auth.Identity) bool {
 	id := viewer(caller)
 	return id != nil && *id == user.ID
+}
+
+// conceals reports whether user keeps the block from whoever asks.
+func (r *Request) conceals(user *PublicUser, block profiles.Block) (bool, error) {
+	caller, err := r.Identify("Bearer")
+	if err != nil || isOwner(*user, caller) {
+		return false, err
+	}
+	return hides(r.Ctx, r.App.Queries(), user.ID, block)
+}
+
+// hides reports whether only the user sees the block. What it is made of must then not be readable elsewhere.
+func hides(ctx context.Context, q *db.Queries, userID int64, block profiles.Block) (bool, error) {
+	return q.UsersHides(ctx, db.UsersHidesParams{Block: string(block), ID: userID})
 }
 
 // viewer returns whose private data caller may see, if anyone's.
