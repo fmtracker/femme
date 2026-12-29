@@ -95,3 +95,6 @@ select id, kind, name, extract(epoch from created_at)::bigint as created_at from
 
 -- name: AccountsDeleteToken :execrows
 delete from tokens where id = @id and user_id = @user_id and kind in ('api', 'lastfm');
+
+-- name: AccountsSetLayout :exec
+update users set layout = sqlc.narg('layout')::jsonb where id = @id;

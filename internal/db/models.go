@@ -372,6 +372,7 @@ type User struct {
 	SuspendedAt        *time.Time
 	SuspendedReason    *string
 	PrivateBefore      *bool
+	Layout             []byte
 }
 
 type UserArtistTaste struct {

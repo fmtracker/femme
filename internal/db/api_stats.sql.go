@@ -85,7 +85,7 @@ const aPIStatsLook = `-- name: APIStatsLook :one
 select display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'banner')::varchar as banner,
   about, (case accent when 'banner' then (select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner') else accent end)::varchar as accent_color,
-  country, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client
+  country, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client, layout
 from users where id = $1
 `
 
@@ -101,6 +101,7 @@ type APIStatsLookRow struct {
 	WidgetBackground string
 	WidgetCover      bool
 	WidgetClient     bool
+	Layout           []byte
 }
 
 func (q *Queries) APIStatsLook(ctx context.Context, userID int64) (APIStatsLookRow, error) {
@@ -118,6 +119,7 @@ func (q *Queries) APIStatsLook(ctx context.Context, userID int64) (APIStatsLookR
 		&i.WidgetBackground,
 		&i.WidgetCover,
 		&i.WidgetClient,
+		&i.Layout,
 	)
 	return i, err
 }

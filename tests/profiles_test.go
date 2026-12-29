@@ -358,3 +358,43 @@ func TestAnExportHasPicturesAndWrittenShoutsAndImportingItSkipsThem(t *testing.T
 	equal(t, 1, result.Total)
 	equal(t, 0, result.Ignored)
 }
+
+func TestTheBlocksOfAProfileArePutInOrderAndBackToTheStandardOnes(t *testing.T) {
+	s := start(t, nil)
+	ada := s.user("ada")
+	layout := func() string {
+		t.Helper()
+		blocks := parse[struct {
+			Layout *[]struct {
+				Type  string `json:"type"`
+				Width string `json:"width"`
+			} `json:"layout" femme:"required"`
+		}](t, s.want(200, s.request(http.MethodGet, "/v1/users/ada", ""))).Layout
+		if blocks == nil {
+			return "standard"
+		}
+		text := ""
+		for _, block := range *blocks {
+			text += block.Type + ":" + block.Width + " "
+		}
+		return text
+	}
+	set := func(blocks ...object) response {
+		return s.json(http.MethodPatch, "/v1/me", ada.token, object{"layout": blocks})
+	}
+	equal(t, "standard", layout())
+	s.want(200, set(object{"type": "shouts", "width": "narrow"}, object{"type": "shelf", "width": "wide"}))
+	equal(t, "shouts:narrow shelf:wide ", layout())
+	contains(t, s.json(http.MethodGet, "/v1/me/export", ada.token, nil).body, `"shelf"`)
+
+	// What is refused changes nothing, and neither does a change of something else.
+	s.want(400, set(object{"type": "shelf", "width": "full"}, object{"type": "shelf", "width": "half"}))
+	s.want(400, set(object{"type": "script", "width": "full"}))
+	s.want(400, set(object{"type": "shelf", "width": "huge"}))
+	s.want(400, set(object{"type": "shelf"}))
+	s.want(200, s.json(http.MethodPatch, "/v1/me", ada.token, object{"display_name": "Ada"}))
+	equal(t, "shouts:narrow shelf:wide ", layout())
+
+	s.want(200, s.json(http.MethodPatch, "/v1/me", ada.token, object{"layout": []object{}}))
+	equal(t, "standard", layout())
+}

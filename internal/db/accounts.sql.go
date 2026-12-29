@@ -345,6 +345,20 @@ func (q *Queries) AccountsSetBannerColor(ctx context.Context, arg AccountsSetBan
 	return err
 }
 
+const accountsSetLayout = `-- name: AccountsSetLayout :exec
+update users set layout = $1::jsonb where id = $2
+`
+
+type AccountsSetLayoutParams struct {
+	Layout []byte
+	ID     int64
+}
+
+func (q *Queries) AccountsSetLayout(ctx context.Context, arg AccountsSetLayoutParams) error {
+	_, err := q.db.Exec(ctx, accountsSetLayout, arg.Layout, arg.ID)
+	return err
+}
+
 const accountsSetPrivacy = `-- name: AccountsSetPrivacy :exec
 update users set is_private = $1 where id = $2
 `
