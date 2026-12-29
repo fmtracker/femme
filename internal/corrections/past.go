@@ -109,6 +109,9 @@ func moveOwn(ctx context.Context, q *db.Queries, userID int64, kind catalog.Kind
 			return err
 		}
 	}
+	if err := movePins(ctx, q, &userID, kind, ids); err != nil {
+		return err
+	}
 	return q.CorrectionsOwnMoveLoves(ctx, db.CorrectionsOwnMoveLovesParams{UserID: userID, Kind: string(kind), Old: ids.Old, New: ids.New})
 }
 
@@ -156,5 +159,22 @@ func MoveAll(ctx context.Context, q *db.Queries, kind catalog.Kind, ids Moves) e
 			return err
 		}
 	}
+	if err := movePins(ctx, q, nil, kind, ids); err != nil {
+		return err
+	}
 	return q.CorrectionsAllMoveLoves(ctx, db.CorrectionsAllMoveLovesParams{Kind: string(kind), Old: ids.Old, New: ids.New})
+}
+
+// movePins puts the new ids in place of the old ones on the profile of one user, or of everyone.
+func movePins(ctx context.Context, q *db.Queries, userID *int64, kind catalog.Kind, ids Moves) error {
+	switch kind {
+	case catalog.Tracks:
+		return q.PinsMoveTracks(ctx, db.PinsMoveTracksParams{Old: ids.Old, New: ids.New, UserID: userID})
+	case catalog.Albums:
+		if err := q.PinsDropTwice(ctx, db.PinsDropTwiceParams{Old: ids.Old, New: ids.New, UserID: userID}); err != nil {
+			return err
+		}
+		return q.PinsMoveAlbums(ctx, db.PinsMoveAlbumsParams{Old: ids.Old, New: ids.New, UserID: userID})
+	}
+	return nil
 }

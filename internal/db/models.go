@@ -211,6 +211,14 @@ type PasswordReset struct {
 	ExpiresAt time.Time
 }
 
+type Pin struct {
+	UserID   int64
+	Position int16
+	AlbumID  *int64
+	TrackID  *int64
+	Note     *string
+}
+
 type Playlist struct {
 	ID          int64
 	OwnerID     int64

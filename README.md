@@ -224,6 +224,10 @@ the activity of followed people or the Last.fm API. A finished play is in the hi
 `PUT /v1/me/avatar` and `PUT /v1/me/banner` take a JPEG, PNG, WebP or GIF image of at most 2 MB as the
 body. It can be animated.
 
+`PUT /v1/me/pins` sets what is pinned on a profile: up to 12 albums in an order, and one track, each
+with a note of up to 300 characters. It replaces all pins there were. When albums or tracks turn out to
+be one, the pins follow, and so they do with a user's own corrections.
+
 Signed-in users can leave shouts of up to 1000 characters on a profile, 30 an hour. The writer and
 the owner of the profile can delete them. A private user cannot shout at others, and what they wrote
 before turning private is hidden while they are.
@@ -254,8 +258,8 @@ corrections do not change playlists, which can belong to several people.
 ## Your data
 
 `GET /v1/me/export` returns everything you have in one file, with one JSON object per line: your
-plays, loves, corrections, covers, pictures, the shouts you wrote, whom you follow and your playlists.
-An import skips the last four. `POST /v1/me/imports` takes a file of at most 32 MB and 500,000
+plays, loves, corrections, covers, pictures, the shouts you wrote, whom you follow, your playlists
+and your pins. An import skips the last five. `POST /v1/me/imports` takes a file of at most 32 MB and 500,000
 entries back in:
 
 | From | What to send |
