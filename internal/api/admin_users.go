@@ -24,6 +24,7 @@ func (s *Server) adminUserRoutes(router gin.IRoutes) {
 	router.DELETE("/v1/admin/users/:username", s.admins(adminOwner, adminDeleteUser))
 	router.DELETE("/v1/admin/users/:username/avatar", s.admins(adminModerator, adminRemoveProfileImage(profiles.Avatar)))
 	router.DELETE("/v1/admin/users/:username/banner", s.admins(adminModerator, adminRemoveProfileImage(profiles.Banner)))
+	router.DELETE("/v1/admin/users/:username/pins", s.admins(adminModerator, adminRemovePins))
 	router.PUT("/v1/admin/users/:username/suspension", s.admins(adminModerator, suspendUser))
 	router.DELETE("/v1/admin/users/:username/suspension", s.admins(adminModerator, unsuspendUser))
 	router.POST("/v1/admin/users/:username/sign-out", s.admins(adminOwner, adminSignOut))
@@ -165,6 +166,17 @@ func adminEditUser(r *Request, a admin) error {
 }
 
 func adminRemoveProfileImage(picture profiles.Picture) func(*Request, admin) error {
+	return adminRemoveFromProfile(string(picture), func(r *Request, q *db.Queries, userID int64) (int64, error) {
+		return q.AdminUsersRemovePicture(r.Ctx, db.AdminUsersRemovePictureParams{UserID: userID, Kind: string(picture)})
+	})
+}
+
+var adminRemovePins = adminRemoveFromProfile("pins", func(r *Request, q *db.Queries, userID int64) (int64, error) {
+	return q.PinsClear(r.Ctx, userID)
+})
+
+// adminRemoveFromProfile is for what an admin can take off a profile. remove returns how many there were.
+func adminRemoveFromProfile(what string, remove func(*Request, *db.Queries, int64) (int64, error)) func(*Request, admin) error {
 	return func(r *Request, a admin) error {
 		conn, err := r.App.Acquire(r.Ctx)
 		if err != nil {
@@ -179,12 +191,12 @@ func adminRemoveProfileImage(picture profiles.Picture) func(*Request, admin) err
 		if user.Role != nil && a.role != adminOwner {
 			return r.Fail(CodeForbidden, "only owners may do that to an admin")
 		}
-		removed, err := q.AdminUsersRemovePicture(r.Ctx, db.AdminUsersRemovePictureParams{UserID: user.ID, Kind: string(picture)})
+		removed, err := remove(r, q, user.ID)
 		if err != nil {
 			return err
 		}
-		if removed == 1 {
-			if err := a.record(r.Ctx, q, "user."+string(picture), user.Username, nil); err != nil {
+		if removed > 0 {
+			if err := a.record(r.Ctx, q, "user."+what, user.Username, nil); err != nil {
 				return err
 			}
 		}

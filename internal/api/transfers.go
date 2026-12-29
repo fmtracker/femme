@@ -206,6 +206,7 @@ var sections = []section{
 	lines(2000, (*db.Queries).TransfersExportFollows),
 	// A line holds up to 1000 tracks.
 	lines(10, (*db.Queries).TransfersExportPlaylists),
+	lines(2000, (*db.Queries).TransfersExportPins),
 }
 
 func exportAll(r *Request) error {

@@ -1417,6 +1417,72 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/me/pins":
+    put:
+      operationId: setPins
+      summary: Pin albums and a track to the profile
+      description: "Needs a session token. These replace all pins there were. The user's corrections decide which albums and track they are."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["albums"]
+              properties:
+                albums:
+                  type: array
+                  maxItems: 12
+                  description: "In this order, each once"
+                  items:
+                    "$ref": "#/components/schemas/Pin"
+                track:
+                  oneOf:
+                    - "$ref": "#/components/schemas/Pin"
+                    - type: "null"
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/pins":
+    get:
+      operationId: showPins
+      summary: The albums and the track someone pinned to their profile
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["albums", "track"]
+                properties:
+                  albums:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/PinnedAlbum"
+                  track:
+                    oneOf:
+                      - "$ref": "#/components/schemas/PinnedTrack"
+                      - type: "null"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/users/{username}/shouts":
     get:
       operationId: listShouts
@@ -2124,6 +2190,24 @@ paths:
     delete:
       operationId: adminRemoveBanner
       summary: "Remove someone's banner"
+      description: "Needs a session token of an admin. Only owners can do it to an admin."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/admin/users/{username}/pins":
+    delete:
+      operationId: adminRemovePins
+      summary: "Remove someone's pinned albums and track"
       description: "Needs a session token of an admin. Only owners can do it to an admin."
       security:
         - bearer: []
@@ -5479,6 +5563,45 @@ components:
         has:
           type: ["boolean", "null"]
           description: "Null when no track was asked about"
+    Pin:
+      type: object
+      required: ["id"]
+      properties:
+        id:
+          type: integer
+        note:
+          type: ["string", "null"]
+          maxLength: 300
+    PinnedAlbum:
+      type: object
+      required: ["id","title","artist","note"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        artist:
+          "$ref": "#/components/schemas/Named"
+        note:
+          type: ["string", "null"]
+    PinnedTrack:
+      type: object
+      required: ["id","title","artist","note","plays","first_at"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        artist:
+          "$ref": "#/components/schemas/Named"
+        note:
+          type: ["string", "null"]
+        plays:
+          type: integer
+          description: How often its user played it
+        first_at:
+          type: ["integer", "null"]
+          description: When its user first played it
     PlaylistTrack:
       type: object
       required: ["id","title","artist","duration_ms","added_at","added_by"]

@@ -71,3 +71,9 @@ from imports where user_id = $1 order by id desc limit 100;
 
 -- name: TransfersStopImport :execrows
 delete from imports where id = $1 and user_id = $2;
+
+-- name: TransfersExportPins :many
+select json_build_object('type', 'pin', 'kind', case when p.track_id is null then 'albums' else 'tracks' end, 'artist', a.name, 'title', coalesce(t.title, al.title), 'note', p.note)::text as line,
+  p.position::bigint as a, 0::bigint as b
+from pins p left join tracks t on t.id = p.track_id left join albums al on al.id = p.album_id join artists a on a.id = coalesce(t.artist_id, al.artist_id)
+where p.user_id = @user_id::bigint and (p.position::bigint, 0::bigint) > (coalesce(sqlc.narg('after_a')::bigint, -1), coalesce(sqlc.narg('after_b')::bigint, 0)) order by p.position limit @page::bigint;
