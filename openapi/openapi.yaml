@@ -1175,6 +1175,30 @@ paths:
           "$ref": "#/components/responses/BadRequest"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/shared":
+    get:
+      operationId: showShared
+      summary: What the caller and someone else share
+      description: "Any token. The artists both play, those both play a lot first, and the track the other plays most of all that the caller never played or loved. Not found when either is private."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Shared"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/users/{username}/similarity":
     get:
       operationId: similarity
@@ -1552,7 +1576,19 @@ paths:
               properties:
                 body:
                   type: string
-                  description: "1 to 1000 characters of plain text; line breaks are kept"
+                  description: "1 to 1000 characters of plain text; line breaks are kept. Empty only with an item"
+                item:
+                  description: "An album or a track the shout carries"
+                  oneOf:
+                    - type: object
+                      required: ["kind", "id"]
+                      properties:
+                        kind:
+                          type: string
+                          enum: ["albums", "tracks"]
+                        id:
+                          type: integer
+                    - type: "null"
       responses:
         "201":
           description: Success
@@ -2360,7 +2396,7 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: ["id", "author", "profile", "body", "created_at"]
+                      required: ["id", "author", "profile", "body", "item", "created_at"]
                       properties:
                         id:
                           type: integer
@@ -2386,6 +2422,11 @@ paths:
                               type: ["string", "null"]
                         body:
                           type: string
+                        item:
+                          description: "The album or track the shout carries"
+                          oneOf:
+                            - "$ref": "#/components/schemas/ShoutItem"
+                            - type: "null"
                         created_at:
                           type: integer
                   next:
@@ -5686,9 +5727,67 @@ components:
           type: array
           items:
             "$ref": "#/components/schemas/PlaylistTrack"
+    Shared:
+      type: object
+      required: ["artists", "total", "suggestion"]
+      properties:
+        artists:
+          type: array
+          maxItems: 6
+          items:
+            type: object
+            required: ["id", "name"]
+            properties:
+              id:
+                type: integer
+              name:
+                type: string
+        total:
+          type: integer
+          description: "How many artists both play"
+        suggestion:
+          oneOf:
+            - type: object
+              required: ["id", "title", "artist", "plays"]
+              properties:
+                id:
+                  type: integer
+                title:
+                  type: string
+                artist:
+                  type: object
+                  required: ["id", "name"]
+                  properties:
+                    id:
+                      type: integer
+                    name:
+                      type: string
+                plays:
+                  type: integer
+                  description: "How often the other played it"
+            - type: "null"
+    ShoutItem:
+      type: object
+      required: ["kind", "id", "title", "artist"]
+      properties:
+        kind:
+          type: string
+          enum: ["albums", "tracks"]
+        id:
+          type: integer
+        title:
+          type: string
+        artist:
+          type: object
+          required: ["id", "name"]
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
     Shout:
       type: object
-      required: ["id", "author", "body", "created_at"]
+      required: ["id", "author", "body", "item", "created_at"]
       properties:
         id:
           type: integer
@@ -5706,6 +5805,11 @@ components:
         body:
           type: string
           description: Plain text
+        item:
+          description: "The album or track the shout carries"
+          oneOf:
+            - "$ref": "#/components/schemas/ShoutItem"
+            - type: "null"
         created_at:
           type: integer
     Neighbour:

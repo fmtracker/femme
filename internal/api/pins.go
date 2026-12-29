@@ -137,18 +137,9 @@ func setPins(r *Request) error {
 		return err
 	}
 	if body.Track != nil {
-		id, err := corrections.Current(r.Ctx, q, caller.UserID, catalog.Tracks, body.Track.ID)
+		id, err := holdItem(r.Ctx, q, caller.UserID, catalog.Tracks, body.Track.ID)
 		if err != nil {
 			return err
-		}
-		if id != nil {
-			held, err := q.PinsHoldTrack(r.Ctx, *id)
-			if err != nil {
-				return err
-			}
-			if held == 0 {
-				id = nil
-			}
 		}
 		if id == nil {
 			return r.Fail(CodeNotFound, "no such track")

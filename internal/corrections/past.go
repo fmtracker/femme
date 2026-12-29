@@ -145,6 +145,9 @@ func MoveAll(ctx context.Context, q *db.Queries, kind catalog.Kind, ids Moves) e
 		if err := q.CorrectionsMovePlaylistTracks(ctx, db.CorrectionsMovePlaylistTracksParams(ids)); err != nil {
 			return err
 		}
+		if err := q.ProfilesMoveShoutTracks(ctx, db.ProfilesMoveShoutTracksParams(ids)); err != nil {
+			return err
+		}
 		if err := q.CorrectionsAllMoveTrackPlays(ctx, db.CorrectionsAllMoveTrackPlaysParams(ids)); err != nil {
 			return err
 		}
@@ -152,6 +155,9 @@ func MoveAll(ctx context.Context, q *db.Queries, kind catalog.Kind, ids Moves) e
 			return err
 		}
 	case catalog.Albums:
+		if err := q.ProfilesMoveShoutAlbums(ctx, db.ProfilesMoveShoutAlbumsParams(ids)); err != nil {
+			return err
+		}
 		if err := q.CorrectionsAllMoveAlbumPlays(ctx, db.CorrectionsAllMoveAlbumPlaysParams(ids)); err != nil {
 			return err
 		}

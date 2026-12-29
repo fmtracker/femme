@@ -432,8 +432,10 @@ func (q *Queries) TransfersExportScrobbles(ctx context.Context, arg TransfersExp
 
 const transfersExportShouts = `-- name: TransfersExportShouts :many
 select json_build_object('type', 'shout', 'profile', case when u.id = $1::bigint or not u.is_private then u.username end, 'body', s.body,
+  'item', case when s.track_id is not null or s.album_id is not null then json_build_object('kind', case when s.track_id is null then 'albums' else 'tracks' end, 'artist', ar.name, 'title', coalesce(t.title, al.title)) end,
   'created_at', extract(epoch from s.created_at)::bigint)::text as line, s.id as a, 0::bigint as b
-from (select id, profile_id, author_id, body, created_at, author_id as user_id from shouts) s join users u on u.id = s.profile_id
+from (select id, profile_id, author_id, body, created_at, album_id, track_id, author_id as user_id from shouts) s join users u on u.id = s.profile_id
+  left join tracks t on t.id = s.track_id left join albums al on al.id = s.album_id left join artists ar on ar.id = coalesce(t.artist_id, al.artist_id)
 where s.user_id = $1::bigint and (s.id, 0::bigint) > (coalesce($2::bigint, 0), coalesce($3::bigint, 0)) order by s.id limit $4::bigint
 `
 

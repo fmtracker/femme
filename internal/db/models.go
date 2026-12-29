@@ -297,6 +297,8 @@ type Shout struct {
 	AuthorID  int64
 	Body      string
 	CreatedAt time.Time
+	AlbumID   *int64
+	TrackID   *int64
 }
 
 type SyncState struct {
