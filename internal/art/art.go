@@ -24,6 +24,9 @@ import (
 const (
 	maxImage = 10 * 1024 * 1024
 	timeout  = 5 * time.Second
+	// eachTimeout is for all sources together, when an admin waits for them.
+	eachTimeout = 8 * time.Second
+	archive     = "coverartarchive"
 )
 
 // Placeholder is an SVG image for when no source has one: a known album or artist always has an image.
@@ -122,17 +125,68 @@ func sources(c *client, conf config.Config) pipeline {
 	}
 }
 
-// Album returns the cover of an album, or nil when no source has a usable one.
-func (f *Finder) Album(ctx context.Context, album db.ArtAlbumRow, size Size) *Image {
+func albumQuery(album db.ArtAlbumRow, size Size) query {
 	q := query{Kind: kindAlbum, Artist: album.Artist, Album: album.Title, Size: size}
 	for _, url := range album.SpotifyImages {
 		q.Known = append(q.Known, spotifyImage{URL: url})
 	}
-	image := f.find(ctx, q)
-	if image == nil && album.Mbid != nil {
-		image = fetch(ctx, f.app.HTTP, "coverartarchive", f.app.Config.CAAURL+"/release-group/"+*album.Mbid+"/front-"+size.Pixels())
+	return q
+}
+
+// Album returns the cover of an album, or nil when no source has a usable one.
+func (f *Finder) Album(ctx context.Context, album db.ArtAlbumRow, size Size) *Image {
+	image := f.find(ctx, albumQuery(album, size))
+	if image == nil {
+		image = f.archived(ctx, album.Mbid, size)
 	}
 	return image
+}
+
+// archived is the cover at the Cover Art Archive, if there is one.
+func (f *Finder) archived(ctx context.Context, mbid *string, size Size) *Image {
+	if mbid == nil {
+		return nil
+	}
+	return fetch(ctx, f.app.HTTP, archive, f.app.Config.CAAURL+"/release-group/"+*mbid+"/front-"+size.Pixels())
+}
+
+// AlbumFromEach asks each source again, or only the one of that name, and returns the covers they have.
+func (f *Finder) AlbumFromEach(ctx context.Context, album db.ArtAlbumRow, size Size, only string) []*Image {
+	ctx, cancel := context.WithTimeout(ctx, eachTimeout)
+	defer cancel()
+	images := f.fromEach(ctx, albumQuery(album, size), only)
+	if only == "" || only == archive {
+		if image := f.archived(ctx, album.Mbid, size); image != nil {
+			images = append(images, image)
+		}
+	}
+	return images
+}
+
+// ArtistFromEach is AlbumFromEach for the picture of an artist.
+func (f *Finder) ArtistFromEach(ctx context.Context, name string, size Size, only string) []*Image {
+	ctx, cancel := context.WithTimeout(ctx, eachTimeout)
+	defer cancel()
+	return f.fromEach(ctx, query{Kind: kindArtist, Artist: name, Size: size}, only)
+}
+
+func (f *Finder) fromEach(ctx context.Context, q query, only string) []*Image {
+	var images []*Image
+	for i, s := range f.sources {
+		// Two sources are Spotify. A search there is spared when a play brought the images.
+		had := slices.ContainsFunc(images, func(image *Image) bool { return image.Source == s.Name() })
+		if had || (only != "" && only != s.Name()) {
+			continue
+		}
+		// One share is for the Cover Art Archive.
+		image, err := fetchWithShare(ctx, s, q, len(f.sources)-i+1)
+		if err != nil {
+			warn(q, err)
+			continue
+		}
+		images = append(images, image)
+	}
+	return images
 }
 
 // Artist returns the picture of an artist, or nil when no source has a usable one.
@@ -151,14 +205,18 @@ func (f *Finder) find(ctx context.Context, q query) *Image {
 	image, err := f.sources.Fetch(ctx, q)
 	if err != nil {
 		f.cache.SetError(key, err)
-		// A limit is logged once, when it begins.
-		if !errors.Is(err, upstream.ErrNotFound) && !errors.Is(err, errNoAccess) && !errors.Is(err, errResting) {
-			logx.Warn("art", "%s %q by %q: %v", q.Kind, q.Album, q.Artist, err)
-		}
+		warn(q, err)
 		return nil
 	}
 	f.cache.Set(key, image)
 	return image
+}
+
+func warn(q query, err error) {
+	// A limit is logged once, when it begins.
+	if !errors.Is(err, upstream.ErrNotFound) && !errors.Is(err, errNoAccess) && !errors.Is(err, errResting) {
+		logx.Warn("art", "%s %q by %q: %v", q.Kind, q.Album, q.Artist, err)
+	}
 }
 
 // fetch returns the image at url, or nil when the source does not have a usable one.

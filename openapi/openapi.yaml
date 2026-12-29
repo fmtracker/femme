@@ -2538,7 +2538,7 @@ paths:
     get:
       operationId: adminGetItem
       summary: "An artist, album or track with what admins can change"
-      description: "Needs a session token of an owner. An artist has `name`, `country`, `genres` and `state`; an album `title`, `artist` and `release_year`; a track also `duration_ms`, `genres` and `state`. `fixed` means that lookups leave it alone. `has_picture` is about one that an admin set."
+      description: "Needs a session token of an owner. An artist has `name`, `country`, `genres` and `state`; an album `title`, `artist` and `release_year`; a track also `duration_ms`, `genres` and `state`. `fixed` means that lookups leave it alone. `has_picture` is about one that an admin set. A track has no picture of its own: `albums` are the up to 10 it was played from, most played first."
       security:
         - bearer: []
       parameters:
@@ -2595,6 +2595,16 @@ paths:
                     type: integer
                   has_picture:
                     type: boolean
+                  albums:
+                    type: array
+                    items:
+                      type: object
+                      required: ["id", "title"]
+                      properties:
+                        id:
+                          type: integer
+                        title:
+                          type: string
                   other_names:
                     type: array
                     items:
@@ -2823,6 +2833,96 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "403":
           "$ref": "#/components/responses/Forbidden"
+  "/v1/admin/{kind}/{id}/picture/sources":
+    get:
+      operationId: listItemPictures
+      summary: "Ask the art sources again for the picture of an artist or album"
+      description: "Needs a session token of an owner. Shows what each source has now, which can take 8 seconds, and changes nothing."
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums"]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: ["source", "type", "image"]
+                      properties:
+                        source:
+                          type: string
+                          description: "applemusic, spotify, deezer or coverartarchive"
+                        type:
+                          type: string
+                          description: "Such as image/jpeg"
+                        image:
+                          type: string
+                          contentEncoding: base64
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    post:
+      operationId: takeItemPicture
+      summary: "Set the picture that an art source has"
+      description: "Needs a session token of an owner. It stays until it is replaced or removed, as one that was sent."
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums"]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["source"]
+              properties:
+                source:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/admin/artists/{id}/split":
     post:
       operationId: splitArtist

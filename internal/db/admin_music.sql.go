@@ -245,6 +245,36 @@ func (q *Queries) AdminMusicTrack(ctx context.Context, id int64) (AdminMusicTrac
 	return i, err
 }
 
+const adminMusicTrackAlbums = `-- name: AdminMusicTrackAlbums :many
+select x.id, x.title from scrobbles s join users u on u.id = s.user_id and not u.is_private join albums x on x.id = s.album_id
+where s.track_id = $1 group by x.id order by count(*) desc, x.id limit 10
+`
+
+type AdminMusicTrackAlbumsRow struct {
+	ID    int64
+	Title string
+}
+
+func (q *Queries) AdminMusicTrackAlbums(ctx context.Context, trackID int64) ([]AdminMusicTrackAlbumsRow, error) {
+	rows, err := q.db.Query(ctx, adminMusicTrackAlbums, trackID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminMusicTrackAlbumsRow
+	for rows.Next() {
+		var i AdminMusicTrackAlbumsRow
+		if err := rows.Scan(&i.ID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const adminMusicTrackTitle = `-- name: AdminMusicTrackTitle :one
 select title from tracks where id = $1
 `
