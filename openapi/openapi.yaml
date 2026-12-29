@@ -138,8 +138,8 @@ paths:
                   description: "Up to 10000 characters, kept as typed. Empty for none"
                 accent:
                   type: string
-                  pattern: "^(default|banner|#[0-9A-Fa-f]{6})$"
-                  description: "The color of the profile: default for the site's own, banner for that of the banner, or a color. Not #000000 or #ffffff"
+                  pattern: "^(default|banner|cover|week|#[0-9A-Fa-f]{6})$"
+                  description: "The color of the profile: default for the site's own, banner for that of the banner, cover for that of what you play, week for that of your top albums of the last 7 days, or a color. Not #000000 or #ffffff"
                 banner_color:
                   type: string
                   pattern: "^#[0-9A-Fa-f]{6}$"
@@ -4912,7 +4912,7 @@ components:
           description: "Path of the image on this server"
         accent:
           type: ["string", "null"]
-          description: "banner, a color, or null for the site's own"
+          description: "banner, cover, week, a color, or null for the site's own"
         banner_color:
           type: ["string", "null"]
         country:
@@ -5214,7 +5214,7 @@ components:
           type: boolean
     Profile:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "country", "widget", "layout", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
+      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "accent_from", "country", "widget", "layout", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
       properties:
         username:
           type: string
@@ -5238,7 +5238,11 @@ components:
             - type: "null"
         accent_color:
           type: ["string", "null"]
-          description: "The color of the profile, such as #ffb454. Null for the site's own"
+          description: "The color of the profile, such as #ffb454. Null for the site's own, or when accent_from is set"
+        accent_from:
+          type: ["string", "null"]
+          enum: ["cover", "week", null]
+          description: "Where a color that changes by itself comes from: the cover of now_playing, or else last_played, or the top albums of the last 7 days. The app reads it off the images"
         country:
           type: ["string", "null"]
           description: "A code of ISO 3166-1 such as SE, or XK"

@@ -153,6 +153,21 @@ func TestTheAccentIsTheSitesOwnTheBannersOrAChosenColour(t *testing.T) {
 	s.want(204, s.json(http.MethodDelete, "/v1/me/banner", user.token, nil))
 	equal(t, nil, shown())
 
+	// These change by themselves, so the profile names where they come from and no colour.
+	from := func() *string {
+		t.Helper()
+		return parse[struct {
+			AccentFrom *string `json:"accent_from" femme:"required"`
+		}](t, s.json(http.MethodGet, "/v1/users/ada", "", nil)).AccentFrom
+	}
+	for _, living := range []string{"cover", "week"} {
+		equal(t, nil, from())
+		equalPtr(t, living, change(object{"accent": living}).Accent)
+		equalPtr(t, living, from())
+		equal(t, nil, shown())
+		change(object{"accent": "#ffb454"})
+	}
+
 	change(object{"accent": "#010101"})
 	contains(t, s.json(http.MethodGet, "/v1/me/export", user.token, nil).body, "#010101")
 	equal(t, nil, change(object{"accent": "default"}).Accent)
