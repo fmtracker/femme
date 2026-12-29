@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,7 +72,8 @@ func TestSpotifyRemembersAcrossRestarts(t *testing.T) {
 			w.WriteHeader(http.StatusTooManyRequests)
 		default:
 			searches++
-			fmt.Fprintf(w, `{"albums":{"items":[{"name":"Kid A","artists":[{"name":"Radiohead"}],"images":[{"url":"%s/img"}]}]}}`, srv.URL)
+			album, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Query().Get("q"), "album:"), " artist:")
+			fmt.Fprintf(w, `{"albums":{"items":[{"name":%q,"artists":[{"name":"Radiohead"}],"images":[{"url":"%s/img"}]}]}}`, album, srv.URL)
 		}
 	}))
 	t.Cleanup(srv.Close)

@@ -211,9 +211,9 @@ func TestAConnectionTheSourceHasClosedSinceDoesNotLoseTheImage(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	// Images of the archive are not kept in memory, so each is asked for.
+	// Each size is another image, so each is asked for.
 	s, album, _ := startArt(t, "", func(c *config.Config) { c.CAAURL = "http://" + listener.Addr().String() })
-	for range 3 {
-		equal(t, "coverartarchive", s.art(album).header("X-Art-Source"))
+	for _, size := range []string{"small", "medium", "large"} {
+		equal(t, "coverartarchive", s.art(album+"?size="+size).header("X-Art-Source"))
 	}
 }

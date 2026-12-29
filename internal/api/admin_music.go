@@ -39,6 +39,7 @@ func (s *Server) adminMusicRoutes(router gin.IRoutes) {
 			router.POST(base+"/picture/sources", s.admins(adminOwner, adminTakePicture(kind)))
 		}
 	}
+	router.POST("/v1/admin/art/refetch", s.admins(adminOwner, adminRefetchArt))
 	router.POST("/v1/admin/artists/:id/split", s.admins(adminOwner, adminSplitArtist))
 }
 
@@ -556,6 +557,16 @@ func adminTakePicture(kind catalog.Kind) func(*Request, admin) error {
 		}
 		return r.Fail(CodeNotFound, "that source has no picture right now")
 	}
+}
+
+// adminRefetchArt makes all images be asked for again, each when it is next shown. Those that were set stay.
+func adminRefetchArt(r *Request, a admin) error {
+	r.finder.Forget()
+	if err := a.record(r.Ctx, r.App.Queries(), "art.refetch", "all covers", nil); err != nil {
+		return err
+	}
+	r.Status(http.StatusNoContent)
+	return nil
 }
 
 func adminRemovePicture(kind catalog.Kind) func(*Request, admin) error {

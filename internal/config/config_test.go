@@ -19,7 +19,8 @@ func TestOnlyTheDatabaseIsRequired(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Listen.String() != "127.0.0.1:5882" || c.DBPool != 16 || c.CORSOrigin != "" || c.TrustProxy || c.MBMinIntervalMS != 1100 ||
-		c.MBPublicURL != "https://musicbrainz.org" || c.DeezerURL != "https://api.deezer.com" || c.CAAURL != "https://coverartarchive.org" || c.S3 != nil {
+		c.MBPublicURL != "https://musicbrainz.org" || c.DeezerURL != "https://api.deezer.com" || c.ITunesURL != "https://itunes.apple.com" ||
+		c.TidalAPIURL != "https://openapi.tidal.com/v2" || c.CAAURL != "https://coverartarchive.org" || c.S3 != nil {
 		t.Errorf("defaults: %+v", c)
 	}
 }

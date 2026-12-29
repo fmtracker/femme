@@ -20,7 +20,7 @@ const (
 
 func newFinder(deezer, archive string) *Finder {
 	c := config.Default()
-	c.DeezerURL, c.CAAURL = deezer, archive
+	c.DeezerURL, c.ITunesURL, c.CAAURL = deezer, "http://127.0.0.1:1", archive
 	return NewFinder(app.New(c, nil))
 }
 
@@ -85,9 +85,25 @@ func TestConnectionTheSourceHasClosedSinceDoesNotLoseTheImage(t *testing.T) {
 		}
 	}()
 	f := newFinder("http://127.0.0.1:1", "http://"+listener.Addr().String())
-	for range 20 {
-		if f.Album(t.Context(), db.ArtAlbumRow{Artist: "A", Title: "T", Mbid: new("mbid")}, Medium) == nil {
+	for i := range 20 {
+		if f.Album(t.Context(), db.ArtAlbumRow{Artist: "A", Title: fmt.Sprint(i), Mbid: new("mbid")}, Medium) == nil {
 			t.Fatal("an image was lost")
 		}
+	}
+}
+
+func TestForgottenImagesAreAskedForAgain(t *testing.T) {
+	fake := apptest.StartUpstream(t,
+		apptest.Route{Match: "/search/album", Body: `{"data":[{"title":"T","artist":{"name":"A"},"cover_xl":"{url}/xl"}]}`},
+		apptest.Route{Match: "/xl", Body: png, ContentType: "image/png"},
+	)
+	f := newFinder(fake.URL, "http://127.0.0.1:1")
+	for range 2 {
+		f.Album(t.Context(), db.ArtAlbumRow{Artist: "A", Title: "T"}, Large)
+	}
+	f.Forget()
+	f.Album(t.Context(), db.ArtAlbumRow{Artist: "A", Title: "T"}, Large)
+	if n := fake.Count("/search/"); n != 2 {
+		t.Errorf("searched %d times, want once before and once after", n)
 	}
 }

@@ -3,9 +3,7 @@ package art
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/fmtracker/femme/internal/upstream"
 )
@@ -23,6 +21,8 @@ type query struct {
 	Size          Size
 	// Known are the images Spotify has of the album, largest first, if a play brought them.
 	Known []spotifyImage
+	// Mbid is the id of the album at MusicBrainz, if it is known.
+	Mbid *string
 }
 
 type source interface {
@@ -82,38 +82,4 @@ func fetchWithShare(ctx context.Context, s source, q query, left int) (*Image, e
 		defer cancel()
 	}
 	return s.Fetch(ctx, q)
-}
-
-// pick returns the first item matching the earliest predicate, else items[0].
-func pick[T any](items []T, preds ...func(T) bool) T {
-	for _, ok := range preds {
-		for _, it := range items {
-			if ok(it) {
-				return it
-			}
-		}
-	}
-	return items[0]
-}
-
-func same(a, b string) bool {
-	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
-}
-
-// alike is same but for punctuation and a " - Single" or " - EP" at the end. What stands in
-// brackets counts, as another version often has another cover.
-func alike(a, b string) bool {
-	a, b = plain(a), plain(b)
-	return a != "" && a == b
-}
-
-func plain(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	s = strings.TrimSuffix(strings.TrimSuffix(s, " - single"), " - ep")
-	return strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.L, unicode.M, unicode.N) {
-			return r
-		}
-		return -1
-	}, s)
 }

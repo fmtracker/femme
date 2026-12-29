@@ -1,12 +1,11 @@
-// Package art finds cover art at Apple Music, Deezer and Spotify, then the Cover Art Archive. Images are
-// only kept in memory.
+// Package art finds cover art at Spotify, Deezer, Tidal, iTunes and the Cover Art Archive. Images are only
+// kept in memory.
 package art
 
 import (
 	"context"
 	_ "embed" // for the placeholder
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -23,10 +22,8 @@ import (
 
 const (
 	maxImage = 10 * 1024 * 1024
-	timeout  = 5 * time.Second
-	// eachTimeout is for all sources together, when an admin waits for them.
-	eachTimeout = 8 * time.Second
-	archive     = "coverartarchive"
+	// timeout is for all sources together.
+	timeout = 8 * time.Second
 )
 
 // Placeholder is an SVG image for when no source has one: a known album or artist always has an image.
@@ -104,29 +101,32 @@ type Image struct {
 // Finder asks the sources. It remembers images, the limits of the sources and what Spotify answered, so
 // a process has one.
 type Finder struct {
-	app     *app.App
 	sources pipeline
 	cache   *cache
 }
 
 // NewFinder returns a Finder that has read the state of its last run.
 func NewFinder(a *app.App) *Finder {
-	return &Finder{app: a, sources: sources(newClient(), a.Config), cache: newCache(24 * time.Hour)}
+	return &Finder{sources: sources(newClient(), a.Config), cache: newCache(24 * time.Hour)}
 }
 
-// sources are in the order they are asked. Spotify bans for a day when it is searched too much, so that
-// only gets what the others lack.
+// sources are in the order they are asked. First what a play named, then by how often the cover is the one
+// that the Cover Art Archive has: Deezer 57 and iTunes 28 of the 58 and 28 it could be compared for, of the
+// 100 albums most played in December 2026, where iTunes knew half as many. Tidal could not be compared. The
+// archive itself is slow. Spotify bans for a day when it is searched too much, so it only gets what the others lack.
 func sources(c *client, conf config.Config) pipeline {
 	return pipeline{
-		newAppleMusic(c, conf.AppleMusicURL, conf.AppleMusicToken),
 		connected{c},
 		newDeezer(c, conf.DeezerURL),
+		newTidal(c, conf),
+		newITunes(c, conf.ITunesURL),
+		archive{c, conf.CAAURL},
 		newSpotify(c, conf),
 	}
 }
 
 func albumQuery(album db.ArtAlbumRow, size Size) query {
-	q := query{Kind: kindAlbum, Artist: album.Artist, Album: album.Title, Size: size}
+	q := query{Kind: kindAlbum, Artist: album.Artist, Album: album.Title, Size: size, Mbid: album.Mbid}
 	for _, url := range album.SpotifyImages {
 		q.Known = append(q.Known, spotifyImage{URL: url})
 	}
@@ -135,42 +135,22 @@ func albumQuery(album db.ArtAlbumRow, size Size) query {
 
 // Album returns the cover of an album, or nil when no source has a usable one.
 func (f *Finder) Album(ctx context.Context, album db.ArtAlbumRow, size Size) *Image {
-	image := f.find(ctx, albumQuery(album, size))
-	if image == nil {
-		image = f.archived(ctx, album.Mbid, size)
-	}
-	return image
-}
-
-// archived is the cover at the Cover Art Archive, if there is one.
-func (f *Finder) archived(ctx context.Context, mbid *string, size Size) *Image {
-	if mbid == nil {
-		return nil
-	}
-	return fetch(ctx, f.app.HTTP, archive, f.app.Config.CAAURL+"/release-group/"+*mbid+"/front-"+size.Pixels())
+	return f.find(ctx, albumQuery(album, size))
 }
 
 // AlbumFromEach asks each source again, or only the one of that name, and returns the covers they have.
 func (f *Finder) AlbumFromEach(ctx context.Context, album db.ArtAlbumRow, size Size, only string) []*Image {
-	ctx, cancel := context.WithTimeout(ctx, eachTimeout)
-	defer cancel()
-	images := f.fromEach(ctx, albumQuery(album, size), only)
-	if only == "" || only == archive {
-		if image := f.archived(ctx, album.Mbid, size); image != nil {
-			images = append(images, image)
-		}
-	}
-	return images
+	return f.fromEach(ctx, albumQuery(album, size), only)
 }
 
 // ArtistFromEach is AlbumFromEach for the picture of an artist.
 func (f *Finder) ArtistFromEach(ctx context.Context, name string, size Size, only string) []*Image {
-	ctx, cancel := context.WithTimeout(ctx, eachTimeout)
-	defer cancel()
 	return f.fromEach(ctx, query{Kind: kindArtist, Artist: name, Size: size}, only)
 }
 
 func (f *Finder) fromEach(ctx context.Context, q query, only string) []*Image {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	var images []*Image
 	for i, s := range f.sources {
 		// Two sources are Spotify. A search there is spared when a play brought the images.
@@ -178,8 +158,7 @@ func (f *Finder) fromEach(ctx context.Context, q query, only string) []*Image {
 		if had || (only != "" && only != s.Name()) {
 			continue
 		}
-		// One share is for the Cover Art Archive.
-		image, err := fetchWithShare(ctx, s, q, len(f.sources)-i+1)
+		image, err := fetchWithShare(ctx, s, q, len(f.sources)-i)
 		if err != nil {
 			warn(q, err)
 			continue
@@ -192,6 +171,17 @@ func (f *Finder) fromEach(ctx context.Context, q query, only string) []*Image {
 // Artist returns the picture of an artist, or nil when no source has a usable one.
 func (f *Finder) Artist(ctx context.Context, name string, size Size) *Image {
 	return f.find(ctx, query{Kind: kindArtist, Artist: name, Size: size})
+}
+
+// Forget makes each image be asked for again, also those that Spotify was searched for.
+func (f *Finder) Forget() {
+	f.cache.clear()
+	for _, s := range f.sources {
+		if s, ok := s.(*spotify); ok {
+			s.found.restore(nil)
+			s.save()
+		}
+	}
 }
 
 // find asks the cache, then the sources.
@@ -217,19 +207,6 @@ func warn(q query, err error) {
 	if !errors.Is(err, upstream.ErrNotFound) && !errors.Is(err, errNoAccess) && !errors.Is(err, errResting) {
 		logx.Warn("art", "%s %q by %q: %v", q.Kind, q.Album, q.Artist, err)
 	}
-}
-
-// fetch returns the image at url, or nil when the source does not have a usable one.
-func fetch(ctx context.Context, client *http.Client, source, url string) *Image {
-	answer, err := upstream.Do(ctx, client, upstream.Call{URL: url, Timeout: timeout, MaxBody: maxImage})
-	if err != nil {
-		if !errors.Is(err, upstream.ErrNotFound) {
-			logx.Warn("art", "%s: %v", source, err)
-		}
-		return nil
-	}
-	image, _ := usable(source, answer)
-	return image
 }
 
 var errNotImage = errors.New("not an image")

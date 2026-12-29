@@ -37,7 +37,7 @@ func TestSourcesPriority(t *testing.T) {
 	for _, s := range sources(newClient(), config.Default()) {
 		names = append(names, s.Name())
 	}
-	want := []string{"applemusic", "spotify", "deezer", "spotify"}
+	want := []string{"spotify", "deezer", "tidal", "itunes", "coverartarchive", "spotify"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("order %v, want %v", names, want)
 	}
