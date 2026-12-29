@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"math"
 	"net"
 	"net/http"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/fmtracker/femme/internal/catalog"
 	"github.com/fmtracker/femme/internal/db"
 	"github.com/fmtracker/femme/internal/live"
 	"github.com/fmtracker/femme/internal/stats"
@@ -277,7 +279,24 @@ func statsTop(r *Request) error {
 	if err != nil || span == nil {
 		return err
 	}
-	items, err := stats.Top(r.Ctx, r.App.Queries(), user.ID, *span, kind, limit, offset)
+	q := r.App.Queries()
+	var items []stats.Item
+	if value := query.Ptr("artist"); value == nil {
+		items, err = stats.Top(r.Ctx, q, user.ID, *span, kind, limit, offset)
+	} else {
+		id, ok := intParam(value, 0, 1, math.MaxInt64)
+		if !ok || kind != stats.Tracks {
+			return r.Fail(CodeInvalidRequest, "artist is an id, for tracks only")
+		}
+		artist, err := catalog.FollowArtist(r.Ctx, q, id)
+		if err != nil {
+			return err
+		}
+		items, err = stats.TopTracks(r.Ctx, q, user.ID, *span, &artist, limit, offset)
+		if err != nil {
+			return err
+		}
+	}
 	if err != nil {
 		return err
 	}

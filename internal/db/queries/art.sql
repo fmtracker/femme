@@ -18,3 +18,9 @@ select key, image from profile_images where key = @key;
 
 -- name: ArtRemoveCover :exec
 delete from covers where user_id = @user_id and track_id = @track_id;
+
+-- name: ArtTrack :one
+-- A track has no album of its own: this is the one it was played from most.
+select t.artist_id, (select s.album_id from scrobbles s join users u on u.id = s.user_id and not u.is_private
+  where s.track_id = t.id and s.album_id is not null group by s.album_id order by count(*) desc, s.album_id limit 1) as album_id
+from tracks t where t.id = @id;

@@ -66,7 +66,8 @@ with p as (
   from scrobbles s join tracks t on t.id = s.track_id
   where s.user_id = @user_id
     and s.listened_at >= coalesce(to_timestamp(sqlc.narg('from')::bigint), '-infinity')
-    and s.listened_at < coalesce(to_timestamp(sqlc.narg('to')::bigint), 'infinity'))
+    and s.listened_at < coalesce(to_timestamp(sqlc.narg('to')::bigint), 'infinity')
+    and (sqlc.narg('artist')::bigint is null or t.artist_id = sqlc.narg('artist')::bigint))
 select t.id, t.title as name, a.name::varchar as artist,
   count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
 from p join tracks t on t.id = p.track_id join artists a on a.id = t.artist_id

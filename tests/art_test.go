@@ -232,3 +232,60 @@ func TestAConnectionTheSourceHasClosedSinceDoesNotLoseTheImage(t *testing.T) {
 		equal(t, "coverartarchive", s.art(album+"?size="+size).header("X-Art-Source"))
 	}
 }
+
+func TestATrackShowsTheCoverOfTheAlbumItWasPlayedFromMost(t *testing.T) {
+	deezer := apptest.StartUpstream(t,
+		apptest.Route{Match: "/search/album?limit=5&q=Burial+Untrue", Body: `{"data":[{"title":"Untrue","artist":{"name":"Burial"},"cover_medium":"{url}/untrue"}]}`},
+		apptest.Route{Match: "/search/album?limit=5&q=Burial+Secret", Body: `{"data":[{"title":"Secret","artist":{"name":"Burial"},"cover_medium":"{url}/wrong"}]}`},
+		apptest.Route{Match: "/search/album?limit=5&q=Burial+Tunes", Body: `{"data":[{"title":"Tunes","artist":{"name":"Burial"},"cover_medium":"{url}/wrong"}]}`},
+		apptest.Route{Match: "/search/artist", Body: `{"data":[{"name":"Burial","picture_medium":"{url}/artist"}]}`},
+		apptest.Route{Match: "/untrue", Body: pngPixels, ContentType: "image/png"},
+		apptest.Route{Match: "/artist", Body: jpegPixels, ContentType: "image/jpeg"},
+		apptest.Route{Match: "/wrong", Body: webpPixels, ContentType: "image/webp"},
+	)
+	s := start(t, func(c *config.Config) { c.DeezerURL = deezer.URL })
+	ada, hidden := s.user("ada"), s.user("hidden")
+	playOnce(s, ada, "Burial", "Archangel", "Tunes", 1_700_000_000)
+	playOnce(s, ada, "Burial", "Archangel", "Untrue", 1_700_001_000)
+	playOnce(s, ada, "Burial", "Archangel", "Untrue", 1_700_002_000)
+	for i := range int64(3) {
+		playOnce(s, hidden, "Burial", "Archangel", "Secret", 1_700_003_000+i*1000)
+	}
+	s.want(200, s.json(http.MethodPost, "/v1/scrobbles", ada.token, object{"scrobbles": []object{{"artist": "Burial", "title": "Near Dark", "listened_at": 1_700_009_000}}}))
+	s.Exec("update users set is_private = true where username = 'hidden'")
+	path := func(title string) string { return fmt.Sprintf("/v1/art/tracks/%d", s.Count(trackNamed, title)) }
+	equal(t, pngPixels, s.art(path("Archangel")).body)
+	// It was played from no album.
+	equal(t, jpegPixels, s.art(path("Near Dark")).body)
+	s.want(404, s.request(http.MethodGet, "/v1/art/tracks/999999", ""))
+	s.want(400, s.request(http.MethodGet, path("Archangel")+"?size=huge", ""))
+}
+
+func TestTheTracksSomeonePlayedOfAnArtist(t *testing.T) {
+	s := start(t, nil)
+	ada := s.user("ada")
+	playOnce(s, ada, "Burial", "Archangel", "Untrue", 1_700_000_000)
+	playOnce(s, ada, "Burial", "Near Dark", "Untrue", 1_700_001_000)
+	playOnce(s, ada, "Burial", "Near Dark", "Untrue", 1_700_002_000)
+	playOnce(s, ada, "Portishead", "Roads", "Dummy", 1_700_003_000)
+	s.Exec("insert into artists (name, name_key, redirect_id) select 'Will Bevan', text_key('Will Bevan'), id from artists where name = 'Burial'")
+	type top struct {
+		Items []struct {
+			Name  string `json:"name"`
+			Plays int64  `json:"plays"`
+		} `json:"items"`
+	}
+	for _, name := range []string{"Burial", "Will Bevan"} {
+		of := fmt.Sprintf("/v1/users/ada/top/%%s?artist=%d", s.Count(artistNamed, name))
+		items := parse[top](t, s.want(200, s.request(http.MethodGet, fmt.Sprintf(of, "tracks"), ""))).Items
+		equal(t, 2, len(items))
+		equal(t, "Near Dark", items[0].Name)
+		equal(t, 2, items[0].Plays)
+		equal(t, "Archangel", items[1].Name)
+		s.want(400, s.request(http.MethodGet, fmt.Sprintf(of, "albums"), ""))
+	}
+	equal(t, 0, len(parse[top](t, s.request(http.MethodGet, "/v1/users/ada/top/tracks?artist=999999", "")).Items))
+	s.want(400, s.request(http.MethodGet, "/v1/users/ada/top/tracks?artist=burial", ""))
+	s.Exec("update users set is_private = true")
+	s.want(404, s.request(http.MethodGet, "/v1/users/ada/top/tracks?artist=1", ""))
+}
