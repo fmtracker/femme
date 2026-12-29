@@ -42,8 +42,10 @@ const maxObject = 4 * 1024 * 1024
 // ErrBucketNotConfigured is an image in a bucket this process does not know.
 var ErrBucketNotConfigured = errors.New("BucketNotConfigured")
 
-// ImageType is what the bytes are, whatever the server called them; empty for anything but JPEG, PNG
-// and WebP.
+const gif = "image/gif"
+
+// ImageType is what the bytes are, whatever the server called them; empty for anything but JPEG,
+// PNG, WebP and GIF.
 func ImageType(body []byte) string {
 	switch s := string(body[:min(len(body), 12)]); {
 	case strings.HasPrefix(s, "\xff\xd8\xff"):
@@ -52,6 +54,16 @@ func ImageType(body []byte) string {
 		return "image/png"
 	case len(s) == 12 && s[:4] == "RIFF" && s[8:] == "WEBP":
 		return "image/webp"
+	case strings.HasPrefix(s, "GIF87a"), strings.HasPrefix(s, "GIF89a"):
+		return gif
+	}
+	return ""
+}
+
+// CoverType is ImageType for covers, which are no GIF: players show them too.
+func CoverType(body []byte) string {
+	if contentType := ImageType(body); contentType != gif {
+		return contentType
 	}
 	return ""
 }

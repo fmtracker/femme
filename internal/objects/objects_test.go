@@ -222,10 +222,17 @@ func TestOnlyFailuresOfTheBucketAreOutages(t *testing.T) {
 	}
 }
 
+func TestCoversAreNoGIF(t *testing.T) {
+	if objects.CoverType([]byte("GIF89a")) != "" || objects.CoverType([]byte(png)) != "image/png" {
+		t.Error("wrong types")
+	}
+}
+
 func TestImageTypes(t *testing.T) {
 	for body, want := range map[string]string{
 		png: "image/png", jpeg: "image/jpeg", "RIFF\x01\x02\x03\x04WEBP": "image/webp", "RIFF\x01\x02\x03\x04WAVE": "", "RIFF\x01\x02\x03\x04WEB": "",
 		"": "", "\xff\xd8": "", "<svg/>": "",
+		"GIF89a\x01": "image/gif", "GIF87a\x01": "image/gif", "GIF88a\x01": "", "GIF": "",
 	} {
 		if got := objects.ImageType([]byte(body)); got != want {
 			t.Errorf("%q is %q, want %q", body, got, want)
