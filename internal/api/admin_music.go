@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/fmtracker/femme/internal/art"
 	"github.com/fmtracker/femme/internal/catalog"
 	"github.com/fmtracker/femme/internal/curation"
 	"github.com/fmtracker/femme/internal/db"
@@ -34,6 +35,8 @@ func (s *Server) adminMusicRoutes(router gin.IRoutes) {
 		if kind != catalog.Tracks {
 			router.PUT(base+"/picture", s.admins(adminOwner, adminSetPicture(kind)))
 			router.DELETE(base+"/picture", s.admins(adminOwner, adminRemovePicture(kind)))
+			router.GET(base+"/picture/sources", s.admins(adminOwner, adminListPictures(kind)))
+			router.POST(base+"/picture/sources", s.admins(adminOwner, adminTakePicture(kind)))
 		}
 	}
 	router.POST("/v1/admin/artists/:id/split", s.admins(adminOwner, adminSplitArtist))
@@ -147,6 +150,11 @@ func adminShowAlbum(r *Request, _ admin) error {
 	}{row.ID, row.Title, adminArtistRef{row.ArtistID, row.Artist}, row.Mbid, row.ReleaseYear, row.Fixed, row.Plays, row.HasPicture, names})
 }
 
+type adminAlbumRef struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+}
+
 func adminShowTrack(r *Request, _ admin) error {
 	conn, err := r.App.Acquire(r.Ctx)
 	if err != nil {
@@ -169,6 +177,14 @@ func adminShowTrack(r *Request, _ admin) error {
 	if err != nil {
 		return err
 	}
+	rows, err := q.AdminMusicTrackAlbums(r.Ctx, row.ID)
+	if err != nil {
+		return err
+	}
+	albums := make([]adminAlbumRef, len(rows))
+	for i, album := range rows {
+		albums[i] = adminAlbumRef(album)
+	}
 	return r.JSON(http.StatusOK, struct {
 		ID          int64            `json:"id"`
 		Title       string           `json:"title"`
@@ -180,8 +196,9 @@ func adminShowTrack(r *Request, _ admin) error {
 		Fixed       bool             `json:"fixed"`
 		State       string           `json:"state"`
 		Plays       int64            `json:"plays"`
+		Albums      []adminAlbumRef  `json:"albums"`
 		OtherNames  []adminOtherName `json:"other_names"`
-	}{row.ID, row.Title, adminArtistRef{row.ArtistID, row.Artist}, row.Mbid, row.ReleaseYear, row.DurationMs, genres, row.State == "fixed", row.State, row.Plays, names})
+	}{row.ID, row.Title, adminArtistRef{row.ArtistID, row.Artist}, row.Mbid, row.ReleaseYear, row.DurationMs, genres, row.State == "fixed", row.State, row.Plays, albums, names})
 }
 
 // answerOutcome says why something was not done, or which item has it all now.
@@ -425,44 +442,119 @@ func adminLookUp(kind catalog.Kind) func(*Request, admin) error {
 	}
 }
 
+const maxPicture = 1024 * 1024
+
 // adminSetPicture takes a body that is the image itself.
 func adminSetPicture(kind catalog.Kind) func(*Request, admin) error {
 	return func(r *Request, a admin) error {
 		image := r.Body()
-		if len(image) > 1024*1024 {
+		if len(image) > maxPicture {
 			return r.Fail(CodeInvalidRequest, "a picture is at most 1 MB")
 		}
 		if objects.ImageType(image) == "" {
 			return r.Fail(CodeInvalidRequest, "send a JPEG, PNG or WebP image")
 		}
-		conn, err := r.App.Acquire(r.Ctx)
+		return r.storePicture(a, kind, image)
+	}
+}
+
+func (r *Request) storePicture(a admin, kind catalog.Kind, image []byte) error {
+	conn, err := r.App.Acquire(r.Ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	q := db.New(conn)
+	id, err := r.adminItemID(q, kind)
+	if err != nil {
+		return err
+	}
+	// shortcut: always in the database, as admins set few; move to the bucket like package covers when they grow to gigabytes.
+	var stored int64
+	if kind == catalog.Artists {
+		stored, err = q.AdminMusicSetArtistPicture(r.Ctx, db.AdminMusicSetArtistPictureParams{ID: id, Image: image})
+	} else {
+		stored, err = q.AdminMusicSetAlbumPicture(r.Ctx, db.AdminMusicSetAlbumPictureParams{ID: id, Image: image})
+	}
+	if err != nil {
+		return err
+	}
+	if stored != 1 {
+		return r.Fail(CodeNotFound, "no such %s", oneOf(kind))
+	}
+	if err := a.record(r.Ctx, q, oneOf(kind)+".picture", strconv.FormatInt(id, 10), new("set")); err != nil {
+		return err
+	}
+	r.Status(http.StatusNoContent)
+	return nil
+}
+
+// picturesFromEach asks the sources for the picture of the item, or only one of them. It fails with
+// pgx.ErrNoRows when there is no such item.
+func (r *Request) picturesFromEach(kind catalog.Kind, size art.Size, only string) ([]*art.Image, error) {
+	if kind == catalog.Artists {
+		name, err := r.App.Queries().ArtArtist(r.Ctx, r.adminID())
 		if err != nil {
-			return err
+			return nil, err
 		}
-		defer conn.Release()
-		q := db.New(conn)
-		id, err := r.adminItemID(q, kind)
-		if err != nil {
-			return err
-		}
-		// shortcut: always in the database, as admins set few; move to the bucket like package covers when they grow to gigabytes.
-		var stored int64
-		if kind == catalog.Artists {
-			stored, err = q.AdminMusicSetArtistPicture(r.Ctx, db.AdminMusicSetArtistPictureParams{ID: id, Image: image})
-		} else {
-			stored, err = q.AdminMusicSetAlbumPicture(r.Ctx, db.AdminMusicSetAlbumPictureParams{ID: id, Image: image})
-		}
-		if err != nil {
-			return err
-		}
-		if stored != 1 {
+		return r.finder.ArtistFromEach(r.Ctx, name, size, only), nil
+	}
+	album, err := r.App.Queries().ArtAlbum(r.Ctx, r.adminID())
+	if err != nil {
+		return nil, err
+	}
+	return r.finder.AlbumFromEach(r.Ctx, album, size, only), nil
+}
+
+type adminPicture struct {
+	Source string `json:"source"`
+	Type   string `json:"type"`
+	Image  []byte `json:"image"`
+}
+
+// adminListPictures shows what each source has now, so that an owner can take the right one.
+func adminListPictures(kind catalog.Kind) func(*Request, admin) error {
+	return func(r *Request, _ admin) error {
+		images, err := r.picturesFromEach(kind, art.Medium, "")
+		if errors.Is(err, pgx.ErrNoRows) {
 			return r.Fail(CodeNotFound, "no such %s", oneOf(kind))
 		}
-		if err := a.record(r.Ctx, q, oneOf(kind)+".picture", strconv.FormatInt(id, 10), new("set")); err != nil {
+		if err != nil {
 			return err
 		}
-		r.Status(http.StatusNoContent)
-		return nil
+		items := make([]adminPicture, len(images))
+		for i, image := range images {
+			items[i] = adminPicture{image.Source, image.ContentType, image.Body}
+		}
+		return r.JSON(http.StatusOK, struct {
+			Items []adminPicture `json:"items"`
+		}{items})
+	}
+}
+
+// adminTakePicture sets the picture that a source has.
+func adminTakePicture(kind catalog.Kind) func(*Request, admin) error {
+	return func(r *Request, a admin) error {
+		var body struct {
+			Source string `json:"source"`
+		}
+		if !r.Parse(&body) || body.Source == "" {
+			return r.Fail(CodeInvalidRequest, "expected source, the name of one")
+		}
+		// The large one can be over the limit, mostly at the Cover Art Archive.
+		for _, size := range []art.Size{art.Large, art.Medium} {
+			images, err := r.picturesFromEach(kind, size, body.Source)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return r.Fail(CodeNotFound, "no such %s", oneOf(kind))
+			}
+			if err != nil {
+				return err
+			}
+			if len(images) > 0 && len(images[0].Body) <= maxPicture {
+				return r.storePicture(a, kind, images[0].Body)
+			}
+		}
+		return r.Fail(CodeNotFound, "that source has no picture right now")
 	}
 }
 

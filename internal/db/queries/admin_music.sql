@@ -21,6 +21,10 @@ select x.id, x.title, a.id as artist_id, a.name as artist, x.mbid::varchar as mb
   (select count(*) from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.track_id = x.id)::bigint as plays
 from tracks x join artists a on a.id = x.artist_id where x.id = $1;
 
+-- name: AdminMusicTrackAlbums :many
+select x.id, x.title from scrobbles s join users u on u.id = s.user_id and not u.is_private join albums x on x.id = s.album_id
+where s.track_id = @track_id group by x.id order by count(*) desc, x.id limit 10;
+
 -- name: AdminMusicArtistName :one
 select name from artists where id = $1;
 

@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -74,6 +75,10 @@ func TestModeratorsHandleContentAndSuspensionsAndNothingThatIsForOwners(t *testi
 		{"DELETE", "/v1/admin/artists/1/picture"},
 		{"PUT", "/v1/admin/albums/1/picture"},
 		{"DELETE", "/v1/admin/albums/1/picture"},
+		{"GET", "/v1/admin/artists/1/picture/sources"},
+		{"POST", "/v1/admin/artists/1/picture/sources"},
+		{"GET", "/v1/admin/albums/1/picture/sources"},
+		{"POST", "/v1/admin/albums/1/picture/sources"},
 	} {
 		s.want(403, s.json(r.method, r.path, mod.token, nil))
 		s.want(403, s.json(r.method, r.path, other.token, nil))
@@ -478,6 +483,83 @@ func TestAPictureAnOwnerSetsShowsInPlaceOfTheFoundOne(t *testing.T) {
 	equal(t, png, s.request(http.MethodGet, shown, "").body)
 	s.want(204, s.request(http.MethodDelete, picture, "", bearer))
 	equal(t, "placeholder", s.request(http.MethodGet, shown, "").header("X-Art-Source"))
+}
+
+type foundPictures struct {
+	Items []struct {
+		Source string `json:"source"`
+		Type   string `json:"type"`
+		Image  string `json:"image"`
+	} `json:"items"`
+}
+
+func TestAnOwnerSeesWhatEachSourceHasAndTakesTheRightCover(t *testing.T) {
+	large := pngPixels + strings.Repeat("x", 1024*1024)
+	deezer := apptest.StartUpstream(t,
+		apptest.Route{Match: "/search/album", Body: `{"data":[{"title":"Untrue","artist":{"name":"Burial"},"cover_medium":"{url}/wrong","cover_xl":"{url}/wrong"}]}`},
+		apptest.Route{Match: "/search/artist", Body: `{"data":[{"name":"Burial","picture_medium":"{url}/artist","picture_xl":"{url}/artist"}]}`},
+		apptest.Route{Match: "/wrong", Body: webpPixels, ContentType: "image/webp"},
+		apptest.Route{Match: "/artist", Body: webpPixels, ContentType: "image/webp"},
+	)
+	archive := apptest.StartUpstream(t,
+		apptest.Route{Match: "/release-group/" + releaseGroup + "/front-500", Body: pngPixels, ContentType: "image/png"},
+		apptest.Route{Match: "/release-group/" + releaseGroup + "/front-1200", Body: large, ContentType: "image/png"},
+	)
+	s := start(t, func(c *config.Config) { c.DeezerURL, c.CAAURL = deezer.URL, archive.URL })
+	owner := s.user("owner")
+	setRole(s, owner, "owner")
+	playOnce(s, owner, "Burial", "Archangel", "Untrue", 1_700_000_000)
+	s.Exec("update albums set mbid = $1", releaseGroup)
+	album, artist := s.Count(albumNamed, "Untrue"), s.Count(artistNamed, "Burial")
+	shown := fmt.Sprintf("/v1/art/albums/%d", album)
+	equal(t, "deezer", s.art(shown).header("X-Art-Source"))
+
+	sources := adminItem("albums", album) + "/picture/sources"
+	found := parse[foundPictures](t, s.want(200, s.json(http.MethodGet, sources, owner.token, nil)))
+	equal(t, 2, len(found.Items))
+	equal(t, "deezer", found.Items[0].Source)
+	equal(t, base64.StdEncoding.EncodeToString([]byte(webpPixels)), found.Items[0].Image)
+	equal(t, "coverartarchive", found.Items[1].Source)
+	equal(t, "image/png", found.Items[1].Type)
+	// Looking changes nothing.
+	equal(t, webpPixels, s.art(shown).body)
+
+	// The large one is over the limit, so the medium one is set.
+	s.want(204, s.json(http.MethodPost, sources, owner.token, object{"source": "coverartarchive"}))
+	equal(t, "admin", s.art(shown).header("X-Art-Source"))
+	equal(t, pngPixels, s.art(shown).body)
+
+	s.want(400, s.json(http.MethodPost, sources, owner.token, object{}))
+	s.want(404, s.json(http.MethodPost, sources, owner.token, object{"source": "spotify"}))
+	equal(t, pngPixels, s.art(shown).body)
+	s.want(404, s.json(http.MethodGet, adminItem("albums", 999_999)+"/picture/sources", owner.token, nil))
+	s.want(404, s.json(http.MethodGet, adminItem("artists", 999_999)+"/picture/sources", owner.token, nil))
+
+	ofArtist := adminItem("artists", artist) + "/picture/sources"
+	equal(t, 1, len(parse[foundPictures](t, s.json(http.MethodGet, ofArtist, owner.token, nil)).Items))
+	s.want(204, s.json(http.MethodPost, ofArtist, owner.token, object{"source": "deezer"}))
+	equal(t, "admin", s.art(fmt.Sprintf("/v1/art/artists/%d", artist)).header("X-Art-Source"))
+}
+
+func TestATrackLeadsToTheAlbumsWhoseCoverItShows(t *testing.T) {
+	s := start(t, nil)
+	owner, hidden := s.user("owner"), s.user("hidden")
+	setRole(s, owner, "owner")
+	playOnce(s, owner, "Burial", "Archangel", "Tunes", 1_700_000_000)
+	playOnce(s, owner, "Burial", "Archangel", "Untrue", 1_700_001_000)
+	playOnce(s, owner, "Burial", "Archangel", "Untrue", 1_700_002_000)
+	playOnce(s, hidden, "Burial", "Archangel", "Secret", 1_700_003_000)
+	s.Exec("update users set is_private = true where username = 'hidden'")
+	track := parse[struct {
+		Albums []struct {
+			ID    int64  `json:"id"`
+			Title string `json:"title"`
+		} `json:"albums"`
+	}](t, s.json(http.MethodGet, adminItem("tracks", s.Count(trackNamed, "Archangel")), owner.token, nil))
+	equal(t, 2, len(track.Albums))
+	equal(t, "Untrue", track.Albums[0].Title)
+	equal(t, s.Count(albumNamed, "Untrue"), track.Albums[0].ID)
+	equal(t, "Tunes", track.Albums[1].Title)
 }
 
 func TestAccountsAndContentAreChangedAndRemovedAndTheLogTellsWhoDidIt(t *testing.T) {
