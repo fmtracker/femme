@@ -372,7 +372,7 @@ func (r *Request) checkProfile(changes profileChanges) (*profileChanges, error) 
 		}
 		changes.About = &about
 	}
-	if changes.Accent != nil && *changes.Accent != "banner" {
+	if changes.Accent != nil && !slices.Contains([]string{"banner", "cover", "week"}, *changes.Accent) {
 		accent, ok := "", true
 		if *changes.Accent != "default" {
 			accent, ok = text.CleanColor(*changes.Accent)

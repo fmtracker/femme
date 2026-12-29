@@ -85,14 +85,16 @@ type profileYou struct {
 }
 
 type profileJSON struct {
-	Username    string        `json:"username"`
-	DisplayName *string       `json:"display_name"`
-	Avatar      *string       `json:"avatar"`
-	Banner      *string       `json:"banner"`
-	About       *string       `json:"about"`
-	AccentColor *string       `json:"accent_color"`
-	Country     *string       `json:"country"`
-	Widget      profileWidget `json:"widget"`
+	Username    string  `json:"username"`
+	DisplayName *string `json:"display_name"`
+	Avatar      *string `json:"avatar"`
+	Banner      *string `json:"banner"`
+	About       *string `json:"about"`
+	AccentColor *string `json:"accent_color"`
+	// AccentFrom is where an accent that changes by itself comes from. Whoever shows the profile reads it off the covers.
+	AccentFrom *string       `json:"accent_from"`
+	Country    *string       `json:"country"`
+	Widget     profileWidget `json:"widget"`
 	// Layout is null for the standard one.
 	Layout               *[]profiles.Placed  `json:"layout"`
 	Connections          []profileConnection `json:"connections"`
@@ -169,6 +171,7 @@ func showProfile(r *Request) error {
 		Banner:      look.Banner,
 		About:       look.About,
 		AccentColor: look.AccentColor,
+		AccentFrom:  look.AccentFrom,
 		Country:     look.Country,
 		Widget: profileWidget{
 			Color: look.WidgetColor, Visualizer: look.WidgetVisualizer, Background: look.WidgetBackground,
