@@ -15,6 +15,23 @@ join users me on me.id = n.user_id and not me.is_private
 where n.user_id = @user_id
 order by n.score desc, u.username_key;
 
+-- name: DiscoveryShared :many
+-- What both play a lot comes first, so the fewer plays of the two count.
+with mine as (select t.artist_id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id where s.user_id = @user_id group by 1),
+theirs as (select t.artist_id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id where s.user_id = @other_id group by 1)
+select a.id, a.name, count(*) over () as total
+from mine join theirs using (artist_id) join artists a on a.id = mine.artist_id
+order by least(mine.plays, theirs.plays) desc, mine.plays + theirs.plays desc, a.name_key limit 6;
+
+-- name: DiscoverySuggestion :one
+-- What the other plays most of all that the user never played or loved.
+with theirs as (select s.track_id, count(*) as plays from scrobbles s where s.user_id = @other_id group by 1)
+select t.id, t.title, a.id as artist_id, a.name as artist, theirs.plays
+from theirs join tracks t on t.id = theirs.track_id join artists a on a.id = t.artist_id
+where not exists (select 1 from scrobbles s where s.user_id = @user_id and s.track_id = t.id)
+  and not exists (select 1 from loves l where l.user_id = @user_id and l.kind = 'tracks' and l.item_id = t.id)
+order by theirs.plays desc, t.id limit 1;
+
 -- name: DiscoveryIsReady :one
 select exists(select 1 from user_genre_taste where user_id = @user_id);
 

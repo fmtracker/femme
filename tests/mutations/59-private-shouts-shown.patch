@@ -1,10 +1,10 @@
 Expect-fail: TestAPrivateUsersShoutsShowToNobodyElseAndAPrivateProfileTakesNone
 --- a/internal/db/api_profiles.sql.go
 +++ b/internal/db/api_profiles.sql.go
-@@ -83,7 +83,7 @@
-   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar,
-   s.body, extract(epoch from s.created_at)::bigint as created_at
+@@ -133,7 +133,7 @@
+   coalesce(t.title, al.title)::varchar as item_title, ar.id as item_artist_id, ar.name as item_artist
  from shouts s join users u on u.id = s.author_id
+   left join tracks t on t.id = s.track_id left join albums al on al.id = s.album_id left join artists ar on ar.id = coalesce(t.artist_id, al.artist_id)
 -where s.profile_id = $1 and (not u.is_private or u.id = $2::bigint) and s.id < $3::bigint order by s.id desc limit $4::bigint
 +where s.profile_id = $1 and (not u.is_private or u.id = $2::bigint or true) and s.id < $3::bigint order by s.id desc limit $4::bigint
  `

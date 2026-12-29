@@ -262,6 +262,82 @@ func (q *Queries) DiscoveryRelatedGenres(ctx context.Context, id int64) ([]Disco
 	return items, nil
 }
 
+const discoveryShared = `-- name: DiscoveryShared :many
+with mine as (select t.artist_id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id where s.user_id = $1 group by 1),
+theirs as (select t.artist_id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id where s.user_id = $2 group by 1)
+select a.id, a.name, count(*) over () as total
+from mine join theirs using (artist_id) join artists a on a.id = mine.artist_id
+order by least(mine.plays, theirs.plays) desc, mine.plays + theirs.plays desc, a.name_key limit 6
+`
+
+type DiscoverySharedParams struct {
+	UserID  int64
+	OtherID int64
+}
+
+type DiscoverySharedRow struct {
+	ID    int64
+	Name  string
+	Total int64
+}
+
+// What both play a lot comes first, so the fewer plays of the two count.
+func (q *Queries) DiscoveryShared(ctx context.Context, arg DiscoverySharedParams) ([]DiscoverySharedRow, error) {
+	rows, err := q.db.Query(ctx, discoveryShared, arg.UserID, arg.OtherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DiscoverySharedRow
+	for rows.Next() {
+		var i DiscoverySharedRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const discoverySuggestion = `-- name: DiscoverySuggestion :one
+with theirs as (select s.track_id, count(*) as plays from scrobbles s where s.user_id = $2 group by 1)
+select t.id, t.title, a.id as artist_id, a.name as artist, theirs.plays
+from theirs join tracks t on t.id = theirs.track_id join artists a on a.id = t.artist_id
+where not exists (select 1 from scrobbles s where s.user_id = $1 and s.track_id = t.id)
+  and not exists (select 1 from loves l where l.user_id = $1 and l.kind = 'tracks' and l.item_id = t.id)
+order by theirs.plays desc, t.id limit 1
+`
+
+type DiscoverySuggestionParams struct {
+	UserID  int64
+	OtherID int64
+}
+
+type DiscoverySuggestionRow struct {
+	ID       int64
+	Title    string
+	ArtistID int64
+	Artist   string
+	Plays    int64
+}
+
+// What the other plays most of all that the user never played or loved.
+func (q *Queries) DiscoverySuggestion(ctx context.Context, arg DiscoverySuggestionParams) (DiscoverySuggestionRow, error) {
+	row := q.db.QueryRow(ctx, discoverySuggestion, arg.UserID, arg.OtherID)
+	var i DiscoverySuggestionRow
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.ArtistID,
+		&i.Artist,
+		&i.Plays,
+	)
+	return i, err
+}
+
 const discoveryTracks = `-- name: DiscoveryTracks :many
 select t.id, t.title as name, a.name::varchar as artist, round(r.score::numeric, 4)::float8 as score,
   array(select g.name from unnest(r.genre_ids) with ordinality w(id, n) join genres g on g.id = w.id order by w.n)::text[] as because_genres

@@ -31,10 +31,18 @@ type profile struct {
 }
 
 type shout struct {
-	ID        int64  `json:"id"`
-	Author    author `json:"author"`
-	Body      string `json:"body"`
-	CreatedAt int64  `json:"created_at"`
+	ID     int64  `json:"id"`
+	Author author `json:"author"`
+	Body   string `json:"body"`
+	Item   *struct {
+		Kind   string `json:"kind"`
+		ID     int64  `json:"id"`
+		Title  string `json:"title"`
+		Artist struct {
+			Name string `json:"name"`
+		} `json:"artist"`
+	} `json:"item" femme:"required"`
+	CreatedAt int64 `json:"created_at"`
 }
 
 type shoutPage struct {
@@ -480,4 +488,95 @@ func TestABlockOnlyItsUserSeesCannotBeReadAnywhereElse(t *testing.T) {
 	s.want(403, s.json(http.MethodPost, "/v1/users/ada/shouts", bob.token, object{"body": "hello"}))
 	s.want(201, s.json(http.MethodPost, "/v1/users/ada/shouts", ada.token, object{"body": "a note to myself"}))
 	s.want(400, s.json(http.MethodPatch, "/v1/me", ada.token, object{"layout": []object{{"type": "shouts", "width": "full", "visibility": "friends"}}}))
+}
+
+func TestAShoutCarriesAnAlbumOrATrackThatFollowsMerges(t *testing.T) {
+	s := start(t, nil)
+	owner, ada := s.user("owner"), s.user("ada")
+	setRole(s, owner, "owner")
+	live, roads := newTrack(s, "Portishead", "Roads Live"), newTrack(s, "Portishead", "Roads")
+	deluxe, dummy := newAlbum(s, "Portishead", "Dummy Deluxe"), newAlbum(s, "Portishead", "Dummy")
+	send := func(body string, item any) response {
+		return s.json(http.MethodPost, "/v1/users/owner/shouts", ada.token, object{"body": body, "item": item})
+	}
+	// With music the text can be missing.
+	sent := parse[shout](t, s.want(201, send(" ", object{"kind": "tracks", "id": live})))
+	equal(t, "", sent.Body)
+	equal(t, "Roads Live", sent.Item.Title)
+	equal(t, "Portishead", sent.Item.Artist.Name)
+	s.want(201, send("this one", object{"kind": "albums", "id": deluxe}))
+	s.want(201, send("only words", nil))
+
+	s.want(400, send(" ", nil))
+	s.want(400, send("x", object{"kind": "artists", "id": 1}))
+	s.want(400, send(strings.Repeat("x", 1001), object{"kind": "tracks", "id": live}))
+	s.want(404, send("x", object{"kind": "tracks", "id": 999999}))
+	s.want(404, send("x", object{"kind": "albums", "id": 999999}))
+
+	s.want(200, s.json(http.MethodPost, adminItem("tracks", live)+"/merge", owner.token, object{"into": roads}))
+	s.want(200, s.json(http.MethodPost, adminItem("albums", deluxe)+"/merge", owner.token, object{"into": dummy}))
+	items := listShouts(s, "owner", "", "").Items
+	equal(t, 3, len(items))
+	equal(t, true, items[0].Item == nil)
+	equal(t, "albums Dummy", items[1].Item.Kind+" "+items[1].Item.Title)
+	equal(t, dummy, items[1].Item.ID)
+	equal(t, "tracks Roads", items[2].Item.Kind+" "+items[2].Item.Title)
+	equal(t, roads, items[2].Item.ID)
+
+	contains(t, s.json(http.MethodGet, "/v1/me/export", ada.token, nil).body, `"Dummy"`)
+	contains(t, s.want(200, s.json(http.MethodGet, "/v1/admin/shouts", owner.token, nil)).body, `"title":"Roads"`)
+}
+
+func TestTwoPeopleShareArtistsAndOneSuggestsWhatTheOtherNeverHeard(t *testing.T) {
+	s := start(t, nil)
+	ada, bob := s.user("ada"), s.user("bob")
+	at := int64(1_600_000_000)
+	listen := func(u user, artist, title string, times int) {
+		for range times {
+			playOnce(s, u, artist, title, "Album", at)
+			at += 1000
+		}
+	}
+	type shared struct {
+		Artists []struct {
+			Name string `json:"name"`
+		} `json:"artists"`
+		Total      int64 `json:"total"`
+		Suggestion *struct {
+			ID    int64  `json:"id"`
+			Title string `json:"title"`
+			Plays int64  `json:"plays"`
+		} `json:"suggestion" femme:"required"`
+	}
+	ask := func(token string) shared {
+		t.Helper()
+		return parse[shared](t, s.want(200, s.json(http.MethodGet, "/v1/users/ada/shared", token, nil)))
+	}
+	equal(t, 0, len(ask(bob.token).Artists))
+	equal(t, true, ask(bob.token).Suggestion == nil)
+
+	// One play against many counts less than a few of both.
+	listen(ada, "Burial", "Archangel", 9)
+	listen(bob, "Burial", "Archangel", 1)
+	listen(ada, "Portishead", "Roads", 3)
+	listen(bob, "Portishead", "Glory Box", 3)
+	listen(ada, "Björk", "Hunter", 2)
+	listen(bob, "Moby", "Porcelain", 5)
+	found := ask(bob.token)
+	equal(t, int64(2), found.Total)
+	equal(t, "Portishead", found.Artists[0].Name)
+	equal(t, "Burial", found.Artists[1].Name)
+	equal(t, "Roads", found.Suggestion.Title)
+	equal(t, int64(3), found.Suggestion.Plays)
+
+	// Loving it is knowing it, so the next one comes up.
+	s.want(204, s.json(http.MethodPut, fmt.Sprintf("/v1/me/loves/tracks/%d", found.Suggestion.ID), bob.token, nil))
+	equal(t, "Hunter", ask(bob.token).Suggestion.Title)
+
+	s.want(401, s.json(http.MethodGet, "/v1/users/ada/shared", "", nil))
+	s.want(200, changeMe(s, bob.token, object{"is_private": true}))
+	s.want(404, s.json(http.MethodGet, "/v1/users/ada/shared", bob.token, nil))
+	s.want(200, changeMe(s, bob.token, object{"is_private": false}))
+	s.want(200, changeMe(s, ada.token, object{"is_private": true}))
+	s.want(404, s.json(http.MethodGet, "/v1/users/ada/shared", bob.token, nil))
 }

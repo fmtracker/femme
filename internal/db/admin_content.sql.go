@@ -194,8 +194,10 @@ select s.id, a.username as a_username, a.display_name as a_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = a.id and i.kind = 'avatar')::varchar as a_avatar,
   p.username as p_username, p.display_name as p_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = p.id and i.kind = 'avatar')::varchar as p_avatar,
-  s.body, extract(epoch from s.created_at)::bigint as created_at
+  s.body, extract(epoch from s.created_at)::bigint as created_at, s.album_id, s.track_id,
+  coalesce(t.title, al.title)::varchar as item_title, ar.id as item_artist_id, ar.name as item_artist
 from shouts s join users a on a.id = s.author_id join users p on p.id = s.profile_id
+  left join tracks t on t.id = s.track_id left join albums al on al.id = s.album_id left join artists ar on ar.id = coalesce(t.artist_id, al.artist_id)
 where s.id < $1 and not coalesce(a.private_before, a.is_private) and not coalesce(p.private_before, p.is_private)
   and (strpos(lower(s.body), lower($2::text)) > 0 or a.username_key = lower($2::text) or p.username_key = lower($2::text))
 order by s.id desc limit $3::bigint
@@ -208,15 +210,20 @@ type AdminContentShoutsParams struct {
 }
 
 type AdminContentShoutsRow struct {
-	ID        int64
-	AUsername string
-	AName     *string
-	AAvatar   *string
-	PUsername string
-	PName     *string
-	PAvatar   *string
-	Body      string
-	CreatedAt int64
+	ID           int64
+	AUsername    string
+	AName        *string
+	AAvatar      *string
+	PUsername    string
+	PName        *string
+	PAvatar      *string
+	Body         string
+	CreatedAt    int64
+	AlbumID      *int64
+	TrackID      *int64
+	ItemTitle    *string
+	ItemArtistID *int64
+	ItemArtist   *string
 }
 
 // Nothing of someone who chose to be private. Of someone suspended it would show again later.
@@ -239,6 +246,11 @@ func (q *Queries) AdminContentShouts(ctx context.Context, arg AdminContentShouts
 			&i.PAvatar,
 			&i.Body,
 			&i.CreatedAt,
+			&i.AlbumID,
+			&i.TrackID,
+			&i.ItemTitle,
+			&i.ItemArtistID,
+			&i.ItemArtist,
 		); err != nil {
 			return nil, err
 		}

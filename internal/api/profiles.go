@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -10,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/fmtracker/femme/internal/auth"
+	"github.com/fmtracker/femme/internal/catalog"
+	"github.com/fmtracker/femme/internal/corrections"
 	"github.com/fmtracker/femme/internal/db"
 	"github.com/fmtracker/femme/internal/profiles"
 	"github.com/fmtracker/femme/internal/text"
@@ -76,15 +79,38 @@ type person struct {
 	Avatar      *string `json:"avatar"`
 }
 
+// shoutItem is the album or track a shout carries.
+type shoutItem struct {
+	Kind   catalog.Kind `json:"kind"`
+	ID     int64        `json:"id"`
+	Title  string       `json:"title"`
+	Artist namedItem    `json:"artist"`
+}
+
+func newShoutItem(albumID, trackID *int64, title *string, artistID *int64, artist *string) *shoutItem {
+	if title == nil || artistID == nil || artist == nil {
+		return nil
+	}
+	item := shoutItem{Title: *title, Artist: namedItem{ID: *artistID, Name: *artist}}
+	if trackID != nil {
+		item.Kind, item.ID = catalog.Tracks, *trackID
+	} else {
+		item.Kind, item.ID = catalog.Albums, *albumID
+	}
+	return &item
+}
+
 type shoutJSON struct {
-	ID        int64  `json:"id"`
-	Author    person `json:"author"`
-	Body      string `json:"body"`
-	CreatedAt int64  `json:"created_at"`
+	ID        int64      `json:"id"`
+	Author    person     `json:"author"`
+	Body      string     `json:"body"`
+	Item      *shoutItem `json:"item"`
+	CreatedAt int64      `json:"created_at"`
 }
 
 func newShoutJSON(row db.ProfilesShoutsRow) shoutJSON {
-	return shoutJSON{ID: row.ID, Author: person{row.Username, row.DisplayName, row.Avatar}, Body: row.Body, CreatedAt: row.CreatedAt}
+	return shoutJSON{ID: row.ID, Author: person{row.Username, row.DisplayName, row.Avatar}, Body: row.Body, CreatedAt: row.CreatedAt,
+		Item: newShoutItem(row.AlbumID, row.TrackID, row.ItemTitle, row.ItemArtistID, row.ItemArtist)}
 }
 
 // listShouts answers newest first. What a private user wrote shows only to that user, as nobody else
@@ -159,12 +185,16 @@ func shout(r *Request) error {
 	}
 	var sent struct {
 		Body string `json:"body"`
+		Item *struct {
+			Kind catalog.Kind `json:"kind"`
+			ID   int64        `json:"id"`
+		} `json:"item" femme:"optional"`
 	}
-	if !r.Parse(&sent) {
-		return r.Fail(CodeInvalidRequest, "expected body")
+	if !r.Parse(&sent) || sent.Item != nil && sent.Item.Kind != catalog.Albums && sent.Item.Kind != catalog.Tracks {
+		return r.Fail(CodeInvalidRequest, "expected body, and optionally an item with the kind albums or tracks and an id")
 	}
-	body, _ := text.CleanBlock(sent.Body, int(values.ShoutLength))
-	if body == "" {
+	body, ok := text.CleanBlock(sent.Body, int(values.ShoutLength))
+	if !ok || body == "" && sent.Item == nil {
 		return r.Fail(CodeInvalidRequest, "a shout is 1 to %d characters", values.ShoutLength)
 	}
 	q := r.App.Queries()
@@ -175,14 +205,62 @@ func shout(r *Request) error {
 	if uint32(count) > values.ShoutsPerHour {
 		return r.Fail(CodeRateLimited, "at most %d shouts an hour, try again later", values.ShoutsPerHour)
 	}
-	row, err := q.ProfilesShout(r.Ctx, db.ProfilesShoutParams{ProfileID: user.ID, AuthorID: caller.UserID, Body: body})
+	params := db.ProfilesShoutParams{ProfileID: user.ID, AuthorID: caller.UserID, Body: body}
+	conn, err := r.App.Acquire(r.Ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	tx, err := conn.Begin(r.Ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Ctx)
+	q = db.New(tx)
+	if sent.Item != nil {
+		id, err := holdItem(r.Ctx, q, caller.UserID, sent.Item.Kind, sent.Item.ID)
+		if err != nil {
+			return err
+		}
+		if id == nil {
+			return r.Fail(CodeNotFound, "no such album or track")
+		}
+		if sent.Item.Kind == catalog.Tracks {
+			params.TrackID = id
+		} else {
+			params.AlbumID = id
+		}
+	}
+	row, err := q.ProfilesShout(r.Ctx, params)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r.Fail(CodeForbidden, "a private profile cannot shout at others, who would not see it")
 	}
 	if err != nil {
 		return err
 	}
+	if err := tx.Commit(r.Ctx); err != nil {
+		return err
+	}
 	return r.JSON(http.StatusCreated, newShoutJSON(db.ProfilesShoutsRow(row)))
+}
+
+// holdItem returns the id an album or track has now, and keeps it until the transaction ends: a merge
+// waits, and takes along what then refers to it. Nil when there is none.
+func holdItem(ctx context.Context, q *db.Queries, userID int64, kind catalog.Kind, askedID int64) (*int64, error) {
+	id, err := corrections.Current(ctx, q, userID, kind, askedID)
+	if err != nil || id == nil {
+		return nil, err
+	}
+	var held int64
+	if kind == catalog.Tracks {
+		held, err = q.PinsHoldTrack(ctx, *id)
+	} else {
+		held, err = q.PinsHoldAlbums(ctx, []int64{*id})
+	}
+	if err != nil || held == 0 {
+		return nil, err
+	}
+	return id, nil
 }
 
 // deleteShout is for who wrote it and whose profile it is on.

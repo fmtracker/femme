@@ -18,6 +18,7 @@ func (s *Server) discoveryRoutes(router gin.IRoutes) {
 	router.GET("/v1/me/neighbours", s.handle(listNeighbours))
 	router.GET("/v1/me/recommendations", s.handle(listRecommendations))
 	router.GET("/v1/users/:username/similarity", s.handle(showSimilarity))
+	router.GET("/v1/users/:username/shared", s.handle(showShared))
 	router.GET("/v1/genres", s.handle(listGenres))
 	router.GET("/v1/genres/:id", s.handle(showGenre))
 }
@@ -43,14 +44,16 @@ func listNeighbours(r *Request) error {
 	return r.JSON(http.StatusOK, each(rows, func(row db.DiscoveryNeighboursRow) neighbourJSON { return neighbourJSON(row) }))
 }
 
-func showSimilarity(r *Request) error {
+// loadComparable returns the caller and the user in the path. When either is private nothing about
+// both is told: it answers the request itself and returns nil.
+func loadComparable(r *Request) (*auth.Identity, *PublicUser, error) {
 	caller, err := r.Require(auth.AccessRead)
 	if err != nil || caller == nil {
-		return err
+		return nil, nil, err
 	}
 	other, err := loadVisibleUser(r)
 	if err != nil || other == nil {
-		return err
+		return nil, nil, err
 	}
 	q := r.App.Queries()
 	isPrivate := other.IsPrivate
@@ -60,13 +63,56 @@ func showSimilarity(r *Request) error {
 			isPrivate, err = true, nil
 		}
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
 	if isPrivate {
-		return r.Fail(CodeNotFound, "no such user")
+		return nil, nil, r.Fail(CodeNotFound, "no such user")
 	}
-	percent, err := taste.Similarity(r.Ctx, q, caller.UserID, other.ID)
+	return caller, other, nil
+}
+
+func showShared(r *Request) error {
+	caller, other, err := loadComparable(r)
+	if err != nil || other == nil {
+		return err
+	}
+	type suggested struct {
+		ID     int64     `json:"id"`
+		Title  string    `json:"title"`
+		Artist namedItem `json:"artist"`
+		Plays  int64     `json:"plays"`
+	}
+	var answer struct {
+		Artists    []namedItem `json:"artists"`
+		Total      int64       `json:"total"`
+		Suggestion *suggested  `json:"suggestion"`
+	}
+	q := r.App.Queries()
+	rows, err := q.DiscoveryShared(r.Ctx, db.DiscoverySharedParams{UserID: caller.UserID, OtherID: other.ID})
+	if err != nil {
+		return err
+	}
+	answer.Artists = make([]namedItem, len(rows))
+	for i, row := range rows {
+		answer.Artists[i], answer.Total = namedItem{ID: row.ID, Name: row.Name}, row.Total
+	}
+	found, err := q.DiscoverySuggestion(r.Ctx, db.DiscoverySuggestionParams{UserID: caller.UserID, OtherID: other.ID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		answer.Suggestion = &suggested{found.ID, found.Title, namedItem{ID: found.ArtistID, Name: found.Artist}, found.Plays}
+	}
+	return r.JSON(http.StatusOK, answer)
+}
+
+func showSimilarity(r *Request) error {
+	caller, other, err := loadComparable(r)
+	if err != nil || other == nil {
+		return err
+	}
+	percent, err := taste.Similarity(r.Ctx, r.App.Queries(), caller.UserID, other.ID)
 	if err != nil {
 		return err
 	}

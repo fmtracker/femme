@@ -35,6 +35,7 @@ func adminListShouts(r *Request, _ admin) error {
 		Author    adminPerson `json:"author"`
 		Profile   adminPerson `json:"profile"`
 		Body      string      `json:"body"`
+		Item      *shoutItem  `json:"item"`
 		CreatedAt int64       `json:"created_at"`
 	}
 	page, err := r.adminPage()
@@ -51,6 +52,7 @@ func adminListShouts(r *Request, _ admin) error {
 			Author:    adminPerson{row.AUsername, row.AName, row.AAvatar},
 			Profile:   adminPerson{row.PUsername, row.PName, row.PAvatar},
 			Body:      row.Body,
+			Item:      newShoutItem(row.AlbumID, row.TrackID, row.ItemTitle, row.ItemArtistID, row.ItemArtist),
 			CreatedAt: row.CreatedAt,
 		}
 	})

@@ -26,6 +26,34 @@ func (q *Queries) ProfilesDeleteShout(ctx context.Context, arg ProfilesDeleteSho
 	return result.RowsAffected(), nil
 }
 
+const profilesMoveShoutAlbums = `-- name: ProfilesMoveShoutAlbums :exec
+update shouts s set album_id = m.new from (select unnest($1::bigint[]) as old, unnest($2::bigint[]) as new) m where s.album_id = m.old
+`
+
+type ProfilesMoveShoutAlbumsParams struct {
+	Old []int64
+	New []int64
+}
+
+func (q *Queries) ProfilesMoveShoutAlbums(ctx context.Context, arg ProfilesMoveShoutAlbumsParams) error {
+	_, err := q.db.Exec(ctx, profilesMoveShoutAlbums, arg.Old, arg.New)
+	return err
+}
+
+const profilesMoveShoutTracks = `-- name: ProfilesMoveShoutTracks :exec
+update shouts s set track_id = m.new from (select unnest($1::bigint[]) as old, unnest($2::bigint[]) as new) m where s.track_id = m.old
+`
+
+type ProfilesMoveShoutTracksParams struct {
+	Old []int64
+	New []int64
+}
+
+func (q *Queries) ProfilesMoveShoutTracks(ctx context.Context, arg ProfilesMoveShoutTracksParams) error {
+	_, err := q.db.Exec(ctx, profilesMoveShoutTracks, arg.Old, arg.New)
+	return err
+}
+
 const profilesRemovePicture = `-- name: ProfilesRemovePicture :exec
 delete from profile_images where user_id = $1 and kind = $2
 `
@@ -41,31 +69,46 @@ func (q *Queries) ProfilesRemovePicture(ctx context.Context, arg ProfilesRemoveP
 }
 
 const profilesShout = `-- name: ProfilesShout :one
-with s as (insert into shouts (profile_id, author_id, body)
-  select $1::bigint, id, $2::text from users where id = $3::bigint and (not is_private or id = $1::bigint) returning id, profile_id, author_id, body, created_at)
+with s as (insert into shouts (profile_id, author_id, body, album_id, track_id)
+  select $1::bigint, id, $2::text, $3::bigint, $4::bigint from users where id = $5::bigint and (not is_private or id = $1::bigint) returning id, profile_id, author_id, body, created_at, album_id, track_id)
 select s.id, u.username, u.display_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar,
-  s.body, extract(epoch from s.created_at)::bigint as created_at
+  s.body, extract(epoch from s.created_at)::bigint as created_at, s.album_id, s.track_id,
+  coalesce(t.title, al.title)::varchar as item_title, ar.id as item_artist_id, ar.name as item_artist
 from s join users u on u.id = s.author_id
+  left join tracks t on t.id = s.track_id left join albums al on al.id = s.album_id left join artists ar on ar.id = coalesce(t.artist_id, al.artist_id)
 `
 
 type ProfilesShoutParams struct {
 	ProfileID int64
 	Body      string
+	AlbumID   *int64
+	TrackID   *int64
 	AuthorID  int64
 }
 
 type ProfilesShoutRow struct {
-	ID          int64
-	Username    string
-	DisplayName *string
-	Avatar      *string
-	Body        string
-	CreatedAt   int64
+	ID           int64
+	Username     string
+	DisplayName  *string
+	Avatar       *string
+	Body         string
+	CreatedAt    int64
+	AlbumID      *int64
+	TrackID      *int64
+	ItemTitle    *string
+	ItemArtistID *int64
+	ItemArtist   *string
 }
 
 func (q *Queries) ProfilesShout(ctx context.Context, arg ProfilesShoutParams) (ProfilesShoutRow, error) {
-	row := q.db.QueryRow(ctx, profilesShout, arg.ProfileID, arg.Body, arg.AuthorID)
+	row := q.db.QueryRow(ctx, profilesShout,
+		arg.ProfileID,
+		arg.Body,
+		arg.AlbumID,
+		arg.TrackID,
+		arg.AuthorID,
+	)
 	var i ProfilesShoutRow
 	err := row.Scan(
 		&i.ID,
@@ -74,6 +117,11 @@ func (q *Queries) ProfilesShout(ctx context.Context, arg ProfilesShoutParams) (P
 		&i.Avatar,
 		&i.Body,
 		&i.CreatedAt,
+		&i.AlbumID,
+		&i.TrackID,
+		&i.ItemTitle,
+		&i.ItemArtistID,
+		&i.ItemArtist,
 	)
 	return i, err
 }
@@ -81,8 +129,10 @@ func (q *Queries) ProfilesShout(ctx context.Context, arg ProfilesShoutParams) (P
 const profilesShouts = `-- name: ProfilesShouts :many
 select s.id, u.username, u.display_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar,
-  s.body, extract(epoch from s.created_at)::bigint as created_at
+  s.body, extract(epoch from s.created_at)::bigint as created_at, s.album_id, s.track_id,
+  coalesce(t.title, al.title)::varchar as item_title, ar.id as item_artist_id, ar.name as item_artist
 from shouts s join users u on u.id = s.author_id
+  left join tracks t on t.id = s.track_id left join albums al on al.id = s.album_id left join artists ar on ar.id = coalesce(t.artist_id, al.artist_id)
 where s.profile_id = $1 and (not u.is_private or u.id = $2::bigint) and s.id < $3::bigint order by s.id desc limit $4::bigint
 `
 
@@ -94,12 +144,17 @@ type ProfilesShoutsParams struct {
 }
 
 type ProfilesShoutsRow struct {
-	ID          int64
-	Username    string
-	DisplayName *string
-	Avatar      *string
-	Body        string
-	CreatedAt   int64
+	ID           int64
+	Username     string
+	DisplayName  *string
+	Avatar       *string
+	Body         string
+	CreatedAt    int64
+	AlbumID      *int64
+	TrackID      *int64
+	ItemTitle    *string
+	ItemArtistID *int64
+	ItemArtist   *string
 }
 
 func (q *Queries) ProfilesShouts(ctx context.Context, arg ProfilesShoutsParams) ([]ProfilesShoutsRow, error) {
@@ -123,6 +178,11 @@ func (q *Queries) ProfilesShouts(ctx context.Context, arg ProfilesShoutsParams) 
 			&i.Avatar,
 			&i.Body,
 			&i.CreatedAt,
+			&i.AlbumID,
+			&i.TrackID,
+			&i.ItemTitle,
+			&i.ItemArtistID,
+			&i.ItemArtist,
 		); err != nil {
 			return nil, err
 		}

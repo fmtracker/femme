@@ -45,8 +45,10 @@ where p.user_id = @user_id::bigint and ((case p.kind when 'avatar' then 1 else 2
 -- name: TransfersExportShouts :many
 -- A private profile looks like a missing one here too.
 select json_build_object('type', 'shout', 'profile', case when u.id = @user_id::bigint or not u.is_private then u.username end, 'body', s.body,
+  'item', case when s.track_id is not null or s.album_id is not null then json_build_object('kind', case when s.track_id is null then 'albums' else 'tracks' end, 'artist', ar.name, 'title', coalesce(t.title, al.title)) end,
   'created_at', extract(epoch from s.created_at)::bigint)::text as line, s.id as a, 0::bigint as b
 from (select *, author_id as user_id from shouts) s join users u on u.id = s.profile_id
+  left join tracks t on t.id = s.track_id left join albums al on al.id = s.album_id left join artists ar on ar.id = coalesce(t.artist_id, al.artist_id)
 where s.user_id = @user_id::bigint and (s.id, 0::bigint) > (coalesce(sqlc.narg('after_a')::bigint, 0), coalesce(sqlc.narg('after_b')::bigint, 0)) order by s.id limit @page::bigint;
 
 -- name: TransfersExportFollows :many
