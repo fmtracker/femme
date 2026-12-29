@@ -81,6 +81,7 @@ one address, so all its users share one limit. More keys from one address do not
 
 Only what has the same artist and title counts. Another edition, or an artist whose name is written in another
 script, waits until all others were asked.
+An artist that was merged from several is also searched for by up to three of the other names, but not at Spotify.
 
 Spotify bans an app for about a day when it searches too much. So there are at most 200 searches in 24
 hours, and one every 10 seconds after a burst of 10. What they found is remembered for 30 days, or 7 when

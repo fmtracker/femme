@@ -180,3 +180,49 @@ func TestCacheBoundsBytes(t *testing.T) {
 		t.Fatalf("replacing one image left %d, want 64", len(c.items))
 	}
 }
+
+// byName has art of some artists, and counts how often it is asked.
+type byName struct {
+	art   map[string]*Image
+	calls *int
+}
+
+func (byName) Name() string { return "byName" }
+
+func (s byName) Fetch(_ context.Context, q query) (*Image, error) {
+	*s.calls++
+	if image := s.art[q.Artist]; image != nil {
+		return image, nil
+	}
+	return nil, upstream.ErrNotFound
+}
+
+func TestNamedTriesTheOtherNamesOfAnArtist(t *testing.T) {
+	ye, kanye, guess := &Image{}, &Image{}, &Image{Guess: true}
+	for _, c := range []struct {
+		art   map[string]*Image
+		want  *Image
+		calls int
+	}{
+		{map[string]*Image{"Ye": ye, "Kanye West": kanye}, ye, 1},
+		{map[string]*Image{"Kanye West": kanye}, kanye, 2},
+		{map[string]*Image{"Ye": guess, "Kanye West": kanye}, kanye, 2},
+		{map[string]*Image{"Ye": guess}, guess, 3},
+		{map[string]*Image{"Yeezy": guess}, guess, 3},
+	} {
+		calls := 0
+		got, err := named{byName{c.art, &calls}}.Fetch(t.Context(), query{Artist: "Ye", OtherNames: []string{"Kanye West", "Yeezy"}})
+		if got != c.want || err != nil || calls != c.calls {
+			t.Errorf("%v: got %v, %v after %d calls, want %d", c.art, got, err, calls, c.calls)
+		}
+	}
+	calls := 0
+	if _, err := (named{byName{nil, &calls}}).Fetch(t.Context(), query{Artist: "Ye", OtherNames: []string{"Kanye West"}}); !errors.Is(err, upstream.ErrNotFound) || calls != 2 {
+		t.Errorf("nothing: got %v after %d calls", err, calls)
+	}
+	// One that limits requests is not asked on.
+	calls = 0
+	if _, err := (named{stubSource{name: "a", err: errResting, calls: &calls}}).Fetch(t.Context(), query{Artist: "Ye", OtherNames: []string{"Kanye West"}}); !errors.Is(err, errResting) || calls != 1 {
+		t.Errorf("resting: got %v after %d calls", err, calls)
+	}
+}

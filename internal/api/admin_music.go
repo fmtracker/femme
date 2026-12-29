@@ -494,11 +494,11 @@ func (r *Request) storePicture(a admin, kind catalog.Kind, image []byte) error {
 // pgx.ErrNoRows when there is no such item.
 func (r *Request) picturesFromEach(kind catalog.Kind, size art.Size, only string) ([]*art.Image, error) {
 	if kind == catalog.Artists {
-		name, err := r.App.Queries().ArtArtist(r.Ctx, r.adminID())
+		artist, err := r.App.Queries().ArtArtist(r.Ctx, r.adminID())
 		if err != nil {
 			return nil, err
 		}
-		return r.finder.ArtistFromEach(r.Ctx, name, size, only), nil
+		return r.finder.ArtistFromEach(r.Ctx, artist, size, only), nil
 	}
 	album, err := r.App.Queries().ArtAlbum(r.Ctx, r.adminID())
 	if err != nil {

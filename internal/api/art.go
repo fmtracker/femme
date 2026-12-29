@@ -143,14 +143,14 @@ func artistArt(r *Request) error {
 	if sent, err := r.sendChosen(q, catalog.Artists, followed); err != nil || sent {
 		return err
 	}
-	name, err := q.ArtArtist(r.Ctx, id)
+	artist, err := q.ArtArtist(r.Ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r.Fail(CodeNotFound, "no such artist")
 	}
 	if err != nil {
 		return err
 	}
-	r.sendFetched(func() *art.Image { return r.finder.Artist(r.Ctx, name, size) })
+	r.sendFetched(func() *art.Image { return r.finder.Artist(r.Ctx, artist, size) })
 	return nil
 }
 

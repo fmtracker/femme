@@ -18,7 +18,9 @@ const (
 type query struct {
 	Kind          kind
 	Artist, Album string
-	Size          Size
+	// OtherNames are of the same artist.
+	OtherNames []string
+	Size       Size
 	// Known are the images Spotify has of the album, largest first, if a play brought them.
 	Known []spotifyImage
 	// Mbid is the id of the album at MusicBrainz, if it is known.
