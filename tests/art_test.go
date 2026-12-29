@@ -72,6 +72,21 @@ func TestDeezerAnswersForAlbumsAndArtists(t *testing.T) {
 	equal(t, webpPixels, s.art(artistPath+"?size=small").body)
 }
 
+func TestACoverIsFoundByAnotherNameOfTheArtist(t *testing.T) {
+	deezer := apptest.StartUpstream(t,
+		apptest.Route{Match: "/search/album?limit=5&q=Bjork+Gu%C3%B0mundsd%C3%B3ttir+Me+%26+You", Body: `{"data":[{"title":"Me & You","artist":{"name":"Bjork Guðmundsdóttir"},"cover_medium":"{url}/cover"}]}`},
+		apptest.Route{Match: "/search/artist?limit=5&q=Bjork+Gu%C3%B0mundsd%C3%B3ttir", Body: `{"data":[{"name":"Bjork Guðmundsdóttir","picture_medium":"{url}/cover"}]}`},
+		apptest.Route{Match: "/search/", Body: `{"data":[{"title":"Me & You","name":"Someone","artist":{"name":"Someone"},"cover_medium":"{url}/wrong","picture_medium":"{url}/wrong"}]}`},
+		apptest.Route{Match: "/cover", Body: pngPixels, ContentType: "image/png"},
+		apptest.Route{Match: "/wrong", Body: webpPixels, ContentType: "image/webp"},
+	)
+	s, album, artist := startArt(t, deezer.URL, nil)
+	s.expectPlaceholder(artist)
+	s.Exec("insert into artists (name, name_key, redirect_id) select $1, text_key($1), id from artists", "Bjork Guðmundsdóttir")
+	equal(t, pngPixels, s.art(album).body)
+	equal(t, pngPixels, s.art(artist+"?size=large").body)
+}
+
 func TestTheCoverArtArchiveIsAskedWhenDeezerHasNothing(t *testing.T) {
 	deezer := apptest.StartUpstream(t)
 	archive := apptest.StartUpstream(t, apptest.Route{Match: "/release-group/" + releaseGroup + "/front-1200", Body: jpegPixels, ContentType: "image/jpeg"})

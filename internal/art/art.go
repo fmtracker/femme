@@ -117,16 +117,16 @@ func NewFinder(a *app.App) *Finder {
 func sources(c *client, conf config.Config) pipeline {
 	return pipeline{
 		connected{c},
-		newDeezer(c, conf.DeezerURL),
-		newTidal(c, conf),
-		newITunes(c, conf.ITunesURL),
+		named{newDeezer(c, conf.DeezerURL)},
+		named{newTidal(c, conf)},
+		named{newITunes(c, conf.ITunesURL)},
 		archive{c, conf.CAAURL},
 		newSpotify(c, conf),
 	}
 }
 
 func albumQuery(album db.ArtAlbumRow, size Size) query {
-	q := query{Kind: kindAlbum, Artist: album.Artist, Album: album.Title, Size: size, Mbid: album.Mbid}
+	q := query{Kind: kindAlbum, Artist: album.Artist, Album: album.Title, Size: size, Mbid: album.Mbid, OtherNames: album.OtherNames}
 	for _, url := range album.SpotifyImages {
 		q.Known = append(q.Known, spotifyImage{URL: url})
 	}
@@ -144,8 +144,8 @@ func (f *Finder) AlbumFromEach(ctx context.Context, album db.ArtAlbumRow, size S
 }
 
 // ArtistFromEach is AlbumFromEach for the picture of an artist.
-func (f *Finder) ArtistFromEach(ctx context.Context, name string, size Size, only string) []*Image {
-	return f.fromEach(ctx, query{Kind: kindArtist, Artist: name, Size: size}, only)
+func (f *Finder) ArtistFromEach(ctx context.Context, artist db.ArtArtistRow, size Size, only string) []*Image {
+	return f.fromEach(ctx, query{Kind: kindArtist, Artist: artist.Name, OtherNames: artist.OtherNames, Size: size}, only)
 }
 
 func (f *Finder) fromEach(ctx context.Context, q query, only string) []*Image {
@@ -169,8 +169,8 @@ func (f *Finder) fromEach(ctx context.Context, q query, only string) []*Image {
 }
 
 // Artist returns the picture of an artist, or nil when no source has a usable one.
-func (f *Finder) Artist(ctx context.Context, name string, size Size) *Image {
-	return f.find(ctx, query{Kind: kindArtist, Artist: name, Size: size})
+func (f *Finder) Artist(ctx context.Context, artist db.ArtArtistRow, size Size) *Image {
+	return f.find(ctx, query{Kind: kindArtist, Artist: artist.Name, OtherNames: artist.OtherNames, Size: size})
 }
 
 // Forget makes each image be asked for again, also those that Spotify was searched for.

@@ -10,7 +10,9 @@ import (
 )
 
 const artAlbum = `-- name: ArtAlbum :one
-select a.name as artist, al.title, al.mbid::varchar as mbid, al.spotify_images from albums al join artists a on a.id = al.artist_id where al.id = $1
+select a.name as artist, al.title, al.mbid::varchar as mbid, al.spotify_images,
+  array(select name from artists where redirect_id = a.id order by id limit 3)::text[] as other_names
+from albums al join artists a on a.id = al.artist_id where al.id = $1
 `
 
 type ArtAlbumRow struct {
@@ -18,8 +20,10 @@ type ArtAlbumRow struct {
 	Title         string
 	Mbid          *string
 	SpotifyImages []string
+	OtherNames    []string
 }
 
+// other_names are of the artist. Each can cost a search, so they are few.
 func (q *Queries) ArtAlbum(ctx context.Context, id int64) (ArtAlbumRow, error) {
 	row := q.db.QueryRow(ctx, artAlbum, id)
 	var i ArtAlbumRow
@@ -28,19 +32,25 @@ func (q *Queries) ArtAlbum(ctx context.Context, id int64) (ArtAlbumRow, error) {
 		&i.Title,
 		&i.Mbid,
 		&i.SpotifyImages,
+		&i.OtherNames,
 	)
 	return i, err
 }
 
 const artArtist = `-- name: ArtArtist :one
-select a.name from artists x join artists a on a.id = coalesce(x.redirect_id, x.id) where x.id = $1
+select a.name, array(select name from artists where redirect_id = a.id order by id limit 3)::text[] as other_names from artists x join artists a on a.id = coalesce(x.redirect_id, x.id) where x.id = $1
 `
 
-func (q *Queries) ArtArtist(ctx context.Context, id int64) (string, error) {
+type ArtArtistRow struct {
+	Name       string
+	OtherNames []string
+}
+
+func (q *Queries) ArtArtist(ctx context.Context, id int64) (ArtArtistRow, error) {
 	row := q.db.QueryRow(ctx, artArtist, id)
-	var name string
-	err := row.Scan(&name)
-	return name, err
+	var i ArtArtistRow
+	err := row.Scan(&i.Name, &i.OtherNames)
+	return i, err
 }
 
 const artCover = `-- name: ArtCover :one
