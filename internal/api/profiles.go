@@ -115,6 +115,13 @@ func listShouts(r *Request) error {
 	if err != nil {
 		return err
 	}
+	hidden, err := r.conceals(user, "shouts")
+	if err != nil {
+		return err
+	}
+	if hidden {
+		rows = nil
+	}
 	var next *int64
 	if int64(len(rows)) > limit {
 		rows = rows[:limit]
@@ -142,6 +149,13 @@ func shout(r *Request) error {
 	user, err := loadVisibleUser(r)
 	if err != nil || user == nil {
 		return err
+	}
+	closed, err := r.conceals(user, "shouts")
+	if err != nil {
+		return err
+	}
+	if closed {
+		return r.Fail(CodeForbidden, "this profile takes no shouts")
 	}
 	var sent struct {
 		Body string `json:"body"`

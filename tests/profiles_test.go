@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fmtracker/femme/internal/auth"
+	"github.com/fmtracker/femme/internal/catalog"
 	"github.com/fmtracker/femme/internal/profiles"
 )
 
@@ -397,4 +399,70 @@ func TestTheBlocksOfAProfileArePutInOrderAndBackToTheStandardOnes(t *testing.T) 
 
 	s.want(200, s.json(http.MethodPatch, "/v1/me", ada.token, object{"layout": []object{}}))
 	equal(t, "standard", layout())
+}
+
+func TestABlockOnlyItsUserSeesCannotBeReadAnywhereElse(t *testing.T) {
+	s := start(t, nil)
+	ada, bob := s.user("ada"), s.user("bob")
+	title := "Homogenic"
+	song := catalog.Submission{Artist: "Björk", Title: "Hunter", Album: &title, ListenedAt: time.Now().Add(-time.Hour).Unix()}
+	s.submit(ada.id, song)
+	found := resolveSong(s, song)
+	track, album := found.TrackID, *found.AlbumID
+	s.want(200, s.json(http.MethodPatch, "/v1/me", ada.token, object{"about": "secret text"}))
+	s.want(204, s.json(http.MethodPut, "/v1/me/pins", ada.token, object{"albums": []object{{"id": album, "note": "secret album"}}, "track": object{"id": track, "note": "secret song"}}))
+	s.want(204, s.json(http.MethodPut, fmt.Sprintf("/v1/me/loves/tracks/%d", track), ada.token, nil))
+	s.want(201, s.json(http.MethodPost, "/v1/users/ada/shouts", bob.token, object{"body": "secret shout"}))
+	s.want(201, s.json(http.MethodPost, "/v1/me/playlists", ada.token, object{"title": "secret list"}))
+
+	lastfm := "/2.0/?api_key=any&format=json&user=ada&username=ada&artist=Bj%C3%B6rk&track=Hunter&extended=1&method="
+	places := []struct{ block, path, text string }{
+		{"about", "/v1/users/ada", "secret text"},
+		{"shelf", "/v1/users/ada/pins", "secret album"},
+		{"song", "/v1/users/ada/pins", "secret song"},
+		{"loved", "/v1/users/ada/loves?kind=tracks", "Hunter"},
+		{"shouts", "/v1/users/ada/shouts", "secret shout"},
+		{"playlists", "/v1/users/ada/playlists", "secret list"},
+		{"loved", lastfm + "user.getLovedTracks", "Hunter"},
+		{"loved", lastfm + "user.getRecentTracks", `"loved":"1"`},
+		{"loved", lastfm + "track.getInfo", `"userloved":"1"`},
+	}
+	read := func(path, token string) string {
+		t.Helper()
+		headers := []string{}
+		if token != "" {
+			headers = append(headers, "Authorization: Bearer "+token)
+		}
+		return s.want(200, s.request(http.MethodGet, path, "", headers...)).body
+	}
+	for _, place := range places {
+		show := func(visibility string) {
+			t.Helper()
+			s.want(200, s.json(http.MethodPatch, "/v1/me", ada.token, object{"layout": []object{
+				{"type": "plays", "width": "full"}, {"type": place.block, "width": "half", "visibility": visibility},
+			}}))
+		}
+		show("everyone")
+		contains(t, read(place.path, ""), place.text)
+		show("me")
+		for _, token := range []string{"", bob.token} {
+			if strings.Contains(read(place.path, token), place.text) {
+				t.Errorf("%s is readable at %s", place.block, place.path)
+			}
+			if strings.Contains(read("/v1/users/ada", token), `"type":"`+place.block+`"`) {
+				t.Errorf("the profile tells of the hidden block %s", place.block)
+			}
+		}
+		if strings.HasPrefix(place.path, "/v1") {
+			contains(t, read(place.path, ada.token), place.text)
+		}
+		contains(t, read("/v1/users/ada", ada.token), `"visibility":"me"`)
+	}
+
+	// One block that is hidden leaves the others as they are.
+	s.want(200, s.json(http.MethodPatch, "/v1/me", ada.token, object{"layout": []object{{"type": "shouts", "width": "full", "visibility": "me"}}}))
+	contains(t, read("/v1/users/ada/pins", ""), "secret album")
+	s.want(403, s.json(http.MethodPost, "/v1/users/ada/shouts", bob.token, object{"body": "hello"}))
+	s.want(201, s.json(http.MethodPost, "/v1/users/ada/shouts", ada.token, object{"body": "a note to myself"}))
+	s.want(400, s.json(http.MethodPatch, "/v1/me", ada.token, object{"layout": []object{{"type": "shouts", "width": "full", "visibility": "friends"}}}))
 }

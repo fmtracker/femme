@@ -2,7 +2,9 @@
 package profiles
 
 import (
+	"cmp"
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"strings"
@@ -69,10 +71,41 @@ type Width string
 // Names lists the widths there are.
 func (Width) Names() []string { return []string{"full", "wide", "half", "narrow"} }
 
-// Placed is a block in its place.
+// Visibility is who sees a part of a profile.
+type Visibility string
+
+// The visibilities.
+const (
+	VisibleToEveryone Visibility = "everyone"
+	VisibleToMe       Visibility = "me"
+)
+
+// Names lists who a part of a profile can show to.
+func (Visibility) Names() []string { return []string{"everyone", "me"} }
+
+// Placed is a block in its place. Without a visibility everyone sees it.
 type Placed struct {
-	Type  Block `json:"type"`
-	Width Width `json:"width"`
+	Type       Block      `json:"type"`
+	Width      Width      `json:"width"`
+	Visibility Visibility `json:"visibility" femme:"optional"`
+}
+
+// LayoutFor returns a stored layout as its user or anyone else may see it. Nil is the standard one.
+func LayoutFor(stored []byte, owner bool) (*[]Placed, error) {
+	if stored == nil {
+		return nil, nil
+	}
+	var layout []Placed
+	if err := json.Unmarshal(stored, &layout); err != nil {
+		return nil, err
+	}
+	for i := range layout {
+		layout[i].Visibility = cmp.Or(layout[i].Visibility, VisibleToEveryone)
+	}
+	if !owner {
+		layout = slices.DeleteFunc(layout, func(block Placed) bool { return block.Visibility == VisibleToMe })
+	}
+	return &layout, nil
 }
 
 // IsCountry reports whether code is one of them.

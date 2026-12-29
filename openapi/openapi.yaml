@@ -1462,6 +1462,7 @@ paths:
     get:
       operationId: showPins
       summary: The albums and the track someone pinned to their profile
+      description: "Empty for everyone else when the user keeps this block to themselves."
       security:
         - {}
         - bearer: []
@@ -1492,7 +1493,7 @@ paths:
     get:
       operationId: listShouts
       summary: Shouts on a profile, newest first
-      description: "What a private user wrote shows only to that user."
+      description: "What a private user wrote shows only to that user. Empty for everyone else when the user keeps this block to themselves."
       security:
         - {}
         - bearer: []
@@ -1536,7 +1537,7 @@ paths:
     post:
       operationId: shout
       summary: Leave a shout on a profile
-      description: "Needs a session token. A private user can shout only on the own profile. At most 30 an hour."
+      description: "Needs a session token. A private user can shout only on the own profile, and nobody else on one that keeps its shouts to itself. At most 30 an hour."
       security:
         - bearer: []
       parameters:
@@ -3387,7 +3388,7 @@ paths:
     get:
       operationId: listPlaylists
       summary: "The playlists of a user and those they joined, last changed first"
-      description: "Only those the caller may see."
+      description: "Only those the caller may see. Empty for everyone else when the user keeps this block to themselves."
       security:
         - {}
         - bearer: []
@@ -3745,6 +3746,7 @@ paths:
     get:
       operationId: listLoves
       summary: "What a user loves, latest first"
+      description: "Empty for everyone else when the user keeps this block to themselves."
       security:
         - {}
         - bearer: []
@@ -5228,7 +5230,7 @@ components:
           type: ["string", "null"]
           description: "Markdown and HTML exactly as the user typed it. Sanitize it before showing it as HTML."
         layout:
-          description: "The blocks of the profile in their order. Null for the standard ones"
+          description: "The blocks of the profile in their order, without those only the user sees unless it is them who asks. Null for the standard ones"
           oneOf:
             - type: array
               items:
@@ -5586,6 +5588,11 @@ components:
           type: string
           enum: ["full", "wide", "half", "narrow"]
           description: "All of a row, three fifths, half or two fifths of it"
+        visibility:
+          type: string
+          enum: ["everyone", "me"]
+          default: "everyone"
+          description: "With me, nobody else gets the block, nor the pins, text, shouts, loves or list of playlists it shows. A public playlist still opens by its id. Blocks made of plays are only left out of the layout: the plays and the numbers stay readable"
     Pin:
       type: object
       required: ["id"]

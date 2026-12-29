@@ -90,6 +90,13 @@ func userPlaylists(r *Request) error {
 	if err != nil {
 		return err
 	}
+	hidden, err := r.conceals(user, "playlists")
+	if err != nil {
+		return err
+	}
+	if hidden {
+		rows = nil
+	}
 	items := make([]listedPlaylist, len(rows))
 	for i, row := range rows {
 		items[i] = newListedPlaylist(db.PlaylistsMineRow(row))

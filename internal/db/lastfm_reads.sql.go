@@ -315,16 +315,18 @@ func (q *Queries) LastfmReadsLoved(ctx context.Context, arg LastfmReadsLovedPara
 
 const lastfmReadsLovedBy = `-- name: LastfmReadsLovedBy :one
 select exists(select 1 from loves l join users u on u.id = l.user_id
-  where u.username_key = lower($1::text) and l.kind = 'tracks' and l.item_id = $2)::int::text as loved
+  where u.username_key = lower($1::text) and l.kind = 'tracks' and l.item_id = $2
+    and (u.id = $3 or not coalesce(u.layout @> '[{"type": "loved", "visibility": "me"}]', false)))::int::text as loved
 `
 
 type LastfmReadsLovedByParams struct {
 	Username string
 	ID       int64
+	Viewer   *int64
 }
 
 func (q *Queries) LastfmReadsLovedBy(ctx context.Context, arg LastfmReadsLovedByParams) (string, error) {
-	row := q.db.QueryRow(ctx, lastfmReadsLovedBy, arg.Username, arg.ID)
+	row := q.db.QueryRow(ctx, lastfmReadsLovedBy, arg.Username, arg.ID, arg.Viewer)
 	var loved string
 	err := row.Scan(&loved)
 	return loved, err

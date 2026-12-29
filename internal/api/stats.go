@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json/jsontext"
 	"errors"
 	"math"
 	"net"
@@ -18,6 +17,7 @@ import (
 	"github.com/fmtracker/femme/internal/catalog"
 	"github.com/fmtracker/femme/internal/db"
 	"github.com/fmtracker/femme/internal/live"
+	"github.com/fmtracker/femme/internal/profiles"
 	"github.com/fmtracker/femme/internal/stats"
 )
 
@@ -94,7 +94,7 @@ type profileJSON struct {
 	Country     *string       `json:"country"`
 	Widget      profileWidget `json:"widget"`
 	// Layout is null for the standard one.
-	Layout               jsontext.Value      `json:"layout"`
+	Layout               *[]profiles.Placed  `json:"layout"`
 	Connections          []profileConnection `json:"connections"`
 	CreatedAt            int64               `json:"created_at"`
 	Plays                int64               `json:"plays"`
@@ -145,6 +145,19 @@ func showProfile(r *Request) error {
 	if err != nil {
 		return err
 	}
+	layout, err := profiles.LayoutFor(look.Layout, owner)
+	if err != nil {
+		return err
+	}
+	if !owner {
+		hidden, err := hides(r.Ctx, q, user.ID, "about")
+		if err != nil {
+			return err
+		}
+		if hidden {
+			look.About = nil
+		}
+	}
 	var you *profileYou
 	if viewerID != nil && !owner {
 		you = &profileYou{Follows: circle.Follows, FollowedBy: circle.FollowedBy}
@@ -161,7 +174,7 @@ func showProfile(r *Request) error {
 			Color: look.WidgetColor, Visualizer: look.WidgetVisualizer, Background: look.WidgetBackground,
 			Cover: look.WidgetCover, Client: look.WidgetClient,
 		},
-		Layout: look.Layout,
+		Layout: layout,
 		Connections: each(shown, func(row db.APIStatsConnectionsRow) profileConnection {
 			return profileConnection{row.Service, row.AccountName, row.AccountUrl}
 		}),

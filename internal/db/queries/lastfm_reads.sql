@@ -118,4 +118,5 @@ join albums al on al.id = s.album_id join artists a on a.id = al.artist_id;
 
 -- name: LastfmReadsLovedBy :one
 select exists(select 1 from loves l join users u on u.id = l.user_id
-  where u.username_key = lower(@username::text) and l.kind = 'tracks' and l.item_id = @id)::int::text as loved;
+  where u.username_key = lower(@username::text) and l.kind = 'tracks' and l.item_id = @id
+    and (u.id = sqlc.narg('viewer') or not coalesce(u.layout @> '[{"type": "loved", "visibility": "me"}]', false)))::int::text as loved;

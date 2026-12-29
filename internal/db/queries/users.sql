@@ -7,3 +7,6 @@ where not is_private and starts_with(username_key, lower(@q::text)) order by len
 
 -- name: UsersFindVisible :one
 select id, username, is_private, extract(epoch from created_at)::bigint as created_at from users where username_key = lower(@username::text);
+
+-- name: UsersHides :one
+select coalesce(layout @> jsonb_build_array(jsonb_build_object('type', @block::text, 'visibility', 'me')), false)::bool as hides from users where id = @id;

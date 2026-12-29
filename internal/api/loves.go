@@ -77,6 +77,13 @@ func listLoves(r *Request) error {
 	if err != nil {
 		return err
 	}
+	hidden, err := r.conceals(user, "loved")
+	if err != nil {
+		return err
+	}
+	if hidden {
+		rows = nil
+	}
 	type entry struct {
 		ID      int64   `json:"id"`
 		Name    string  `json:"name"`

@@ -32,6 +32,22 @@ func (q *Queries) UsersFindVisible(ctx context.Context, username string) (UsersF
 	return i, err
 }
 
+const usersHides = `-- name: UsersHides :one
+select coalesce(layout @> jsonb_build_array(jsonb_build_object('type', $1::text, 'visibility', 'me')), false)::bool as hides from users where id = $2
+`
+
+type UsersHidesParams struct {
+	Block string
+	ID    int64
+}
+
+func (q *Queries) UsersHides(ctx context.Context, arg UsersHidesParams) (bool, error) {
+	row := q.db.QueryRow(ctx, usersHides, arg.Block, arg.ID)
+	var hides bool
+	err := row.Scan(&hides)
+	return hides, err
+}
+
 const usersSearch = `-- name: UsersSearch :many
 select users.username, users.display_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,
