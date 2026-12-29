@@ -3,6 +3,7 @@ package tests
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -202,4 +203,21 @@ func TestWhileTheBucketIsDownNothingIsLostAndWhatWasHalfStoredGoesLater(t *testi
 	s.tidy(new(objects.Tidier))
 	s.Expect(0, unusedImages)
 	equal(t, 1, stored.count())
+}
+
+func TestAnAnimatedPictureIsServedAsItWasSent(t *testing.T) {
+	s := start(t, nil)
+	user := s.user("ada")
+	const gif = "GIF89a-frames"
+	// Such pictures are large.
+	large := gif + strings.Repeat("x", 2_000_000-len(gif))
+	s.putImage(204, "/v1/me/avatar", user.token, large)
+	shown := s.request(http.MethodGet, s.avatarPath(), "")
+	equal(t, "image/gif", shown.header("Content-Type"))
+	equal(t, true, large == shown.body)
+	s.putImage(204, "/v1/me/banner", user.token, gif)
+	s.putImage(400, "/v1/me/avatar", user.token, "GIF")
+	// Players show covers too, and not all of them know this type.
+	playOnce(s, user, "Burial", "Archangel", "Untrue", 1_700_000_000)
+	s.putImage(400, fmt.Sprintf("/v1/me/covers/%d", s.Count(trackNamed, "Archangel")), user.token, gif)
 }

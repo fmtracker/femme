@@ -213,7 +213,7 @@ var errNotImage = errors.New("not an image")
 
 // usable is the image in an answer, which anyone may be shown.
 func usable(source string, answer upstream.Response) (*Image, error) {
-	contentType := objects.ImageType(answer.Body)
+	contentType := objects.CoverType(answer.Body)
 	// Both the label and the bytes must say image.
 	if contentType == "" || !strings.HasPrefix(compat.Lower(answer.ContentType), contentType) {
 		return nil, errNotImage

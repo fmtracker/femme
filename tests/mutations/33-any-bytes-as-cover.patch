@@ -5,7 +5,7 @@ Expect-fail: TestABadCoverIsRefusedAndItsPlayIsKept
  	if len(image) > MaxImage {
  		return OutcomeTooLarge, nil
  	}
--	if objects.ImageType(image) == "" {
+-	if objects.CoverType(image) == "" {
 +	if len(image) == 0 {
  		return OutcomeNotImage, nil
  	}

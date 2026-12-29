@@ -226,7 +226,7 @@ paths:
     put:
       operationId: setAvatar
       summary: Set your avatar
-      description: "Needs a session token. The body is a JPEG, PNG or WebP image of at most 1 MB. 60 pictures an hour can be new."
+      description: "Needs a session token. The body is a JPEG, PNG, WebP or GIF image of at most 2 MB, which can be animated. 60 pictures an hour can be new."
       security:
         - bearer: []
       requestBody:
@@ -235,6 +235,7 @@ paths:
           image/jpeg: {}
           image/png: {}
           image/webp: {}
+          image/gif: {}
       responses:
         "204":
           description: Done
@@ -263,7 +264,7 @@ paths:
     put:
       operationId: setBanner
       summary: Set your banner
-      description: "Needs a session token. The body is a JPEG, PNG or WebP image of at most 1 MB. 60 pictures an hour can be new."
+      description: "Needs a session token. The body is a JPEG, PNG, WebP or GIF image of at most 2 MB, which can be animated. 60 pictures an hour can be new."
       security:
         - bearer: []
       requestBody:
@@ -272,6 +273,7 @@ paths:
           image/jpeg: {}
           image/png: {}
           image/webp: {}
+          image/gif: {}
       responses:
         "204":
           description: Done

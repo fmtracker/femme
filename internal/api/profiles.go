@@ -42,7 +42,7 @@ func setPicture(picture profiles.Picture) handler {
 		}
 		switch outcome {
 		case profiles.NotImage:
-			return r.Fail(CodeInvalidRequest, "send a JPEG, PNG or WebP image")
+			return r.Fail(CodeInvalidRequest, "send a JPEG, PNG, WebP or GIF image")
 		case profiles.TooLarge:
 			return r.Fail(CodeInvalidRequest, "a picture is at most %d KB", values.PictureBytes/1024)
 		case profiles.Unavailable:

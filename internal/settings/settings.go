@@ -57,7 +57,8 @@ func Defaults(c config.Config) Values {
 	return Values{
 		SignUps: true, Shouts: true, Playlists: true, Imports: true, Connections: true, Pictures: true, Apps: true,
 		AnonRate: c.AnonRate, KeyRate: c.KeyRate, RegistrationsPerHour: 5, LoginFailures: 50, RenamesPerDay: 5,
-		PicturesPerHour: 60, PictureBytes: 1024 * 1024, AboutLength: 10_000, ShoutLength: 1000, ShoutsPerHour: 30,
+		// A picture has to stay below what a request can hold, or the client gets no proper answer.
+		PicturesPerHour: 60, PictureBytes: 2_000_000, AboutLength: 10_000, ShoutLength: 1000, ShoutsPerHour: 30,
 		Following: 2000, FollowsPerHour: 200, PlaylistsPerUser: 200, PlaylistTracks: 1000, PlaylistMembers: 50,
 		AppsPerUser: 10, CorrectionsPerUser: 1000, CoversPerHour: 500, CoversBytes: 100 * 1024 * 1024,
 		ImportsWaiting: 5, StreamsPerAddress: 20, MusicbrainzIntervalMS: c.MBMinIntervalMS,

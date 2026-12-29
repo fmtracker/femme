@@ -42,7 +42,7 @@ func Set(ctx context.Context, a *app.App, userID, sentID int64, image []byte) (O
 	if len(image) > MaxImage {
 		return OutcomeTooLarge, nil
 	}
-	if objects.ImageType(image) == "" {
+	if objects.CoverType(image) == "" {
 		return OutcomeNotImage, nil
 	}
 	values := a.Values()

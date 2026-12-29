@@ -3,7 +3,7 @@ Expect-fail: TestOnlyRealImagesArePassedOn
 +++ b/internal/art/art.go
 @@ -180,7 +180,7 @@
  func usable(source string, answer upstream.Response) (*Image, error) {
- 	contentType := objects.ImageType(answer.Body)
+ 	contentType := objects.CoverType(answer.Body)
  	// Both the label and the bytes must say image.
 -	if contentType == "" || !strings.HasPrefix(compat.Lower(answer.ContentType), contentType) {
 +	if !strings.HasPrefix(compat.Lower(answer.ContentType), contentType) {

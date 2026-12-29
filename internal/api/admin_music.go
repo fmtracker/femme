@@ -452,7 +452,7 @@ func adminSetPicture(kind catalog.Kind) func(*Request, admin) error {
 		if len(image) > maxPicture {
 			return r.Fail(CodeInvalidRequest, "a picture is at most 1 MB")
 		}
-		if objects.ImageType(image) == "" {
+		if objects.CoverType(image) == "" {
 			return r.Fail(CodeInvalidRequest, "send a JPEG, PNG or WebP image")
 		}
 		return r.storePicture(a, kind, image)
