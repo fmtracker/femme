@@ -48,16 +48,11 @@ func (s *deezer) Fetch(ctx context.Context, q query) (*Image, error) {
 		if err := s.search(ctx, "album", q.Artist+" "+q.Album, &out); err != nil {
 			return nil, err
 		}
-		if len(out.Data) == 0 {
-			return nil, upstream.ErrNotFound
+		a, guess, err := best(out.Data, q, func(a deezerAlbum) ([]string, string) { return []string{a.Artist.Name}, a.Title })
+		if err != nil {
+			return nil, err
 		}
-		a := pick(out.Data,
-			func(a deezerAlbum) bool { return same(a.Artist.Name, q.Artist) && same(a.Title, q.Album) },
-			func(a deezerAlbum) bool { return alike(a.Artist.Name, q.Artist) && alike(a.Title, q.Album) },
-			func(a deezerAlbum) bool { return same(a.Artist.Name, q.Artist) },
-		)
-		known := (same(a.Artist.Name, q.Artist) || alike(a.Artist.Name, q.Artist)) && (same(a.Title, q.Album) || alike(a.Title, q.Album))
-		return s.image(ctx, known, deezerImageURL(q.Size, a.Cover, a.CoverSmall, a.CoverMedium, a.CoverBig, a.CoverXL))
+		return s.image(ctx, guess, deezerImageURL(q.Size, a.Cover, a.CoverSmall, a.CoverMedium, a.CoverBig, a.CoverXL))
 	case kindArtist:
 		var out struct {
 			Data []deezerArtist `json:"data"`
@@ -65,27 +60,22 @@ func (s *deezer) Fetch(ctx context.Context, q query) (*Image, error) {
 		if err := s.search(ctx, "artist", q.Artist, &out); err != nil {
 			return nil, err
 		}
-		if len(out.Data) == 0 {
-			return nil, upstream.ErrNotFound
+		a, guess, err := best(out.Data, q, func(a deezerArtist) ([]string, string) { return []string{a.Name}, "" })
+		if err != nil {
+			return nil, err
 		}
-		a := pick(out.Data,
-			func(a deezerArtist) bool { return same(a.Name, q.Artist) },
-			func(a deezerArtist) bool { return alike(a.Name, q.Artist) },
-		)
-		known := same(a.Name, q.Artist) || alike(a.Name, q.Artist)
-		return s.image(ctx, known, deezerImageURL(q.Size, a.Picture, a.PictureSmall, a.PictureMedium, a.PictureBig, a.PictureXL))
+		return s.image(ctx, guess, deezerImageURL(q.Size, a.Picture, a.PictureSmall, a.PictureMedium, a.PictureBig, a.PictureXL))
 	default:
 		return nil, upstream.ErrNotFound
 	}
 }
 
-// image fetches what the search came up with, which is a guess unless the names match.
-func (s *deezer) image(ctx context.Context, known bool, url string) (*Image, error) {
+func (s *deezer) image(ctx context.Context, guess bool, url string) (*Image, error) {
 	a, err := s.HTTP.image(ctx, s.Name(), url)
 	if err != nil {
 		return nil, err
 	}
-	a.Guess = !known
+	a.Guess = guess
 	return a, nil
 }
 

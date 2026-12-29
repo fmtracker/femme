@@ -2,8 +2,6 @@ package art
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -16,20 +14,9 @@ import (
 )
 
 type spotify struct {
-	HTTP         *client
-	APIBaseURL   string
-	TokenURL     string
-	ClientID     string
-	ClientSecret string
-
-	mu      sync.Mutex
-	token   string
-	expires time.Time
-	// After a failed token fetch, retryAt holds off the next one and
-	// tokenErr is returned meanwhile, so bad credentials can't flood
-	// the token endpoint.
-	retryAt  time.Time
-	tokenErr error
+	*appToken
+	HTTP       *client
+	APIBaseURL string
 
 	// Budget for searches. Going over Spotify's unpublished limit can bring a ban
 	// of about a day. One search a second did within half an hour, and one every 10 seconds
@@ -45,9 +32,8 @@ type spotify struct {
 }
 
 const (
-	spotifyTokenRetry = 30 * time.Second
-	spotifyPerSec     = 0.1
-	spotifyBurst      = 10
+	spotifyPerSec = 0.1
+	spotifyBurst  = 10
 	// A guess, to adjust by what the log says.
 	spotifyPerDay = 200
 )
@@ -55,11 +41,9 @@ const (
 // newSpotify keeps what Spotify answered in the state file of the config, or only in memory without one.
 func newSpotify(c *client, conf config.Config) *spotify {
 	s := &spotify{
-		HTTP:         c,
-		APIBaseURL:   conf.SpotifyAPIURL,
-		TokenURL:     conf.SpotifyAuthURL + "/api/token",
-		ClientID:     strings.TrimSpace(conf.SpotifyClientID),
-		ClientSecret: strings.TrimSpace(conf.SpotifyClientSecret),
+		appToken:   newAppToken(c, conf.SpotifyAuthURL+"/api/token", conf.SpotifyClientID, conf.SpotifyClientSecret),
+		HTTP:       c,
+		APIBaseURL: conf.SpotifyAPIURL,
 		// shortcut: counted per process, move it to the database when serve runs more than once.
 		budget: newBudget(spotifyPerSec, spotifyBurst),
 		day:    window{max: spotifyPerDay, period: 24 * time.Hour},
@@ -114,7 +98,7 @@ func (s connected) Fetch(ctx context.Context, q query) (*Image, error) {
 }
 
 func (s *spotify) Fetch(ctx context.Context, q query) (*Image, error) {
-	if s.ClientID == "" || s.ClientSecret == "" {
+	if !s.configured() {
 		return nil, errNoAccess
 	}
 	key := strings.ToLower(string(q.Kind) + "\x00" + q.Artist + "\x00" + q.Album)
@@ -168,26 +152,22 @@ func (s *spotify) search(ctx context.Context, q query, key string) ([]spotifyIma
 		return nil, err
 	}
 
-	var best spotifyItem
-	if items := out.Albums.Items; q.Kind == kindAlbum && len(items) > 0 {
-		best = pick(items,
-			func(a spotifyItem) bool { return same(a.Name, q.Album) && a.hasArtist(q.Artist) },
-			func(a spotifyItem) bool { return a.hasArtist(q.Artist) },
-		)
-	} else if items := out.Artists.Items; q.Kind == kindArtist && len(items) > 0 {
-		best = pick(items, func(a spotifyItem) bool { return same(a.Name, q.Artist) })
+	items := out.Artists.Items
+	names := func(a spotifyItem) ([]string, string) { return []string{a.Name}, "" }
+	if q.Kind == kindAlbum {
+		items, names = out.Albums.Items, spotifyItem.names
 	}
-	s.found.set(key, best.Images)
-	return best.Images, nil
+	// Without one, that there are no images is remembered.
+	found, _, _ := best(items, q, names)
+	s.found.set(key, found.Images)
+	return found.Images, nil
 }
 
-func (it spotifyItem) hasArtist(name string) bool {
+func (it spotifyItem) names() (artists []string, title string) {
 	for _, a := range it.Artists {
-		if same(a.Name, name) {
-			return true
-		}
+		artists = append(artists, a.Name)
 	}
-	return false
+	return artists, it.Name
 }
 
 // spotifyImageURL picks from images, which Spotify orders largest first.
@@ -203,66 +183,4 @@ func spotifyImageURL(images []spotifyImage, size Size) string {
 	default:
 		return images[0].URL
 	}
-}
-
-// resetToken drops tok unless another request already replaced it, and holds
-// off the next fetch so a token that is rejected on sight can't loop.
-func (s *spotify) resetToken(tok string, err error) {
-	s.mu.Lock()
-	if s.token == tok {
-		s.token = ""
-		s.retryAt, s.tokenErr = time.Now().Add(spotifyTokenRetry), err
-	}
-	s.mu.Unlock()
-}
-
-// accessToken returns a cached client-credentials token, refreshing it when
-// expired. The lock is held during refresh so concurrent callers share one.
-func (s *spotify) accessToken(ctx context.Context) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	if s.token != "" && now.Before(s.expires) {
-		return s.token, nil
-	}
-	if now.Before(s.retryAt) {
-		return "", s.tokenErr
-	}
-	tok, err := s.fetchToken(ctx)
-	if err != nil {
-		// Don't hold off on our own cancellation; that says nothing about Spotify.
-		if ctx.Err() == nil {
-			s.retryAt, s.tokenErr = now.Add(spotifyTokenRetry), err
-		}
-		return "", err
-	}
-	return tok, nil
-}
-
-// fetchToken requests a new token; the caller holds s.mu.
-func (s *spotify) fetchToken(ctx context.Context) (string, error) {
-	answer, err := s.HTTP.do(ctx, upstream.Call{
-		Method:        "POST",
-		URL:           s.TokenURL,
-		Body:          []byte("grant_type=client_credentials"),
-		ContentType:   "application/x-www-form-urlencoded",
-		Authorization: "Basic " + base64.StdEncoding.EncodeToString([]byte(s.ClientID+":"+s.ClientSecret)),
-	})
-	if err != nil {
-		return "", err
-	}
-	var out struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int    `json:"expires_in"`
-	}
-	if err := json.Unmarshal(answer.Body, &out); err != nil {
-		return "", err
-	}
-	if out.AccessToken == "" {
-		return "", errNoAccess
-	}
-	ttl := max(out.ExpiresIn-30, 30)
-	s.token = out.AccessToken
-	s.expires = time.Now().Add(time.Duration(ttl) * time.Second)
-	return s.token, nil
 }

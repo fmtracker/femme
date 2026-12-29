@@ -67,6 +67,13 @@ func (c *cache) Set(key string, a *Image) {
 	c.set(key, cacheItem{art: a, size: cap(a.Body)}, ttl)
 }
 
+func (c *cache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.items)
+	c.bytes = 0
+}
+
 // SetError remembers that no source has it, or for less long that one limits requests. Other errors may be gone at once.
 func (c *cache) SetError(key string, err error) {
 	switch {

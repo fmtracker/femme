@@ -55,7 +55,10 @@ func (c *client) do(ctx context.Context, call upstream.Call) (upstream.Response,
 		return upstream.Response{}, fmt.Errorf("%s: %w", host, errResting)
 	}
 	var refusal upstream.Refusal
-	call.Refusal, call.Timeout, call.MaxBody = &refusal, requestTimeout, maxImage
+	call.Refusal, call.MaxBody = &refusal, maxImage
+	if call.Timeout == 0 {
+		call.Timeout = requestTimeout
+	}
 	answer, err := upstream.Do(ctx, c.http, call)
 	if err == nil {
 		return answer, nil

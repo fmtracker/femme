@@ -79,6 +79,7 @@ func TestModeratorsHandleContentAndSuspensionsAndNothingThatIsForOwners(t *testi
 		{"POST", "/v1/admin/artists/1/picture/sources"},
 		{"GET", "/v1/admin/albums/1/picture/sources"},
 		{"POST", "/v1/admin/albums/1/picture/sources"},
+		{"POST", "/v1/admin/art/refetch"},
 	} {
 		s.want(403, s.json(r.method, r.path, mod.token, nil))
 		s.want(403, s.json(r.method, r.path, other.token, nil))
@@ -539,6 +540,30 @@ func TestAnOwnerSeesWhatEachSourceHasAndTakesTheRightCover(t *testing.T) {
 	equal(t, 1, len(parse[foundPictures](t, s.json(http.MethodGet, ofArtist, owner.token, nil)).Items))
 	s.want(204, s.json(http.MethodPost, ofArtist, owner.token, object{"source": "deezer"}))
 	equal(t, "admin", s.art(fmt.Sprintf("/v1/art/artists/%d", artist)).header("X-Art-Source"))
+}
+
+func TestAllCoversAreAskedForAgainButThoseAnOwnerSet(t *testing.T) {
+	deezer := apptest.StartUpstream(t,
+		apptest.Route{Match: "/search/album", Body: `{"data":[{"title":"Untrue","artist":{"name":"Burial"},"cover_medium":"{url}/cover"}]}`},
+		apptest.Route{Match: "/cover", Body: webpPixels, ContentType: "image/webp", Times: 1},
+		apptest.Route{Match: "/cover", Body: pngPixels, ContentType: "image/png"},
+	)
+	s := start(t, func(c *config.Config) { c.DeezerURL = deezer.URL })
+	owner := s.user("owner")
+	setRole(s, owner, "owner")
+	playOnce(s, owner, "Burial", "Archangel", "Untrue", 1_700_000_000)
+	album := s.Count(albumNamed, "Untrue")
+	shown := fmt.Sprintf("/v1/art/albums/%d", album)
+	for range 2 {
+		equal(t, webpPixels, s.art(shown).body)
+	}
+	s.want(204, s.json(http.MethodPost, "/v1/admin/art/refetch", owner.token, nil))
+	equal(t, pngPixels, s.art(shown).body)
+
+	s.want(204, s.request(http.MethodPut, adminItem("albums", album)+"/picture", jpegPixels, "Authorization: Bearer "+owner.token))
+	s.want(204, s.json(http.MethodPost, "/v1/admin/art/refetch", owner.token, nil))
+	equal(t, jpegPixels, s.art(shown).body)
+	s.Expect(2, "select count(*) from admin_log where action = 'art.refetch' and target = 'all covers'")
 }
 
 func TestATrackLeadsToTheAlbumsWhoseCoverItShows(t *testing.T) {

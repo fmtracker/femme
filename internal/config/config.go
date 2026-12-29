@@ -25,9 +25,13 @@ type Config struct {
 	MBPublicURL     string
 	MBMinIntervalMS uint32
 	CAAURL          string
-	AppleMusicURL   string
-	AppleMusicToken string // without one, Apple Music is not asked for covers
 	DeezerURL       string
+	ITunesURL       string
+	TidalAuthURL    string
+	TidalAPIURL     string
+	// TidalClientID and TidalClientSecret are of an app; without them, Tidal is not asked for covers.
+	TidalClientID     string
+	TidalClientSecret string
 	// AnonRate and KeyRate are the reads per minute from one address without a token, and with an
 	// API key; 0 is no limit.
 	AnonRate uint32
@@ -70,8 +74,10 @@ func Default() Config {
 		MBPublicURL:     "https://musicbrainz.org",
 		MBMinIntervalMS: 1100,
 		CAAURL:          "https://coverartarchive.org",
-		AppleMusicURL:   "https://api.music.apple.com",
 		DeezerURL:       "https://api.deezer.com",
+		ITunesURL:       "https://itunes.apple.com",
+		TidalAuthURL:    "https://auth.tidal.com",
+		TidalAPIURL:     "https://openapi.tidal.com/v2",
 		AnonRate:        120,
 		KeyRate:         600,
 		SpotifyAuthURL:  "https://accounts.spotify.com",
@@ -109,7 +115,9 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	for name, field := range map[string]*string{
 		"FEMME_CORS_ORIGIN": &c.CORSOrigin, "FEMME_WEB_URL": &c.WebURL, "FEMME_PUBLIC_URL": &c.PublicURL,
 		"FEMME_MB_MIRROR_URL": &c.MBMirrorURL, "FEMME_MB_PUBLIC_URL": &c.MBPublicURL, "FEMME_CAA_URL": &c.CAAURL,
-		"FEMME_APPLE_MUSIC_URL": &c.AppleMusicURL, "FEMME_APPLE_MUSIC_TOKEN": &c.AppleMusicToken, "FEMME_DEEZER_URL": &c.DeezerURL,
+		"FEMME_DEEZER_URL": &c.DeezerURL, "FEMME_ITUNES_URL": &c.ITunesURL,
+		"FEMME_TIDAL_AUTH_URL": &c.TidalAuthURL, "FEMME_TIDAL_API_URL": &c.TidalAPIURL,
+		"FEMME_TIDAL_CLIENT_ID": &c.TidalClientID, "FEMME_TIDAL_CLIENT_SECRET": &c.TidalClientSecret,
 		"FEMME_SPOTIFY_AUTH_URL": &c.SpotifyAuthURL, "FEMME_SPOTIFY_API_URL": &c.SpotifyAPIURL,
 		"FEMME_SPOTIFY_CLIENT_ID": &c.SpotifyClientID, "FEMME_SPOTIFY_CLIENT_SECRET": &c.SpotifyClientSecret, "FEMME_SPOTIFY_STATE": &c.SpotifyState,
 	} {

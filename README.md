@@ -49,8 +49,11 @@ one address, so all its users share one limit. More keys from one address do not
 | `FEMME_MB_MIN_INTERVAL_MS` | `1100` |
 | `FEMME_CAA_URL` | `https://coverartarchive.org` |
 | `FEMME_DEEZER_URL` | `https://api.deezer.com` |
-| `FEMME_APPLE_MUSIC_URL` | `https://api.music.apple.com` |
-| `FEMME_APPLE_MUSIC_TOKEN` | unset; see [Cover art](#cover-art) |
+| `FEMME_ITUNES_URL` | `https://itunes.apple.com` |
+| `FEMME_TIDAL_AUTH_URL` | `https://auth.tidal.com` |
+| `FEMME_TIDAL_API_URL` | `https://openapi.tidal.com/v2` |
+| `FEMME_TIDAL_CLIENT_ID` | unset; see [Cover art](#cover-art) |
+| `FEMME_TIDAL_CLIENT_SECRET` | unset |
 | `FEMME_SPOTIFY_CLIENT_ID` | unset |
 | `FEMME_SPOTIFY_CLIENT_SECRET` | unset |
 | `FEMME_SPOTIFY_STATE` | unset, `/data/state.json` in the Docker image; a file |
@@ -67,12 +70,17 @@ one address, so all its users share one limit. More keys from one address do not
 
 `serve` asks these for the image of an album or artist, and sends the first it gets:
 
-1. Apple Music, with `FEMME_APPLE_MUSIC_TOKEN`.
-2. Spotify, for an album someone with a [connected account](#connected-accounts) played. The address of the
+1. Spotify, for an album someone with a [connected account](#connected-accounts) played. The address of the
    cover comes with the play, so this needs no credentials and no search.
-3. Deezer. When it only has something with another name, that waits until Spotify was asked.
-4. A search at Spotify, with `FEMME_SPOTIFY_CLIENT_ID` and `FEMME_SPOTIFY_CLIENT_SECRET`.
-5. The Cover Art Archive, for albums.
+2. Deezer.
+3. Tidal, with `FEMME_TIDAL_CLIENT_ID` and `FEMME_TIDAL_CLIENT_SECRET` of an app from
+   [developer.tidal.com](https://developer.tidal.com).
+4. iTunes, for albums, at most 20 searches a minute. It needs no credentials.
+5. The Cover Art Archive, for albums with an id at MusicBrainz.
+6. A search at Spotify, with `FEMME_SPOTIFY_CLIENT_ID` and `FEMME_SPOTIFY_CLIENT_SECRET`.
+
+Only what has the same artist and title counts. Another edition, or an artist whose name is written in another
+script, waits until all others were asked.
 
 Spotify bans an app for about a day when it searches too much. So there are at most 200 searches in 24
 hours, and one every 10 seconds after a burst of 10. What they found is remembered for 30 days, or 7 when
@@ -86,7 +94,7 @@ This was a service of its own, liebe. To move from it:
 
 | liebe | femme |
 |---|---|
-| `APPLE_MUSIC_TOKEN` | `FEMME_APPLE_MUSIC_TOKEN` |
+| `APPLE_MUSIC_TOKEN` | gone; Apple Music is not asked any more |
 | `SPOTIFY_CLIENT_ID` | `FEMME_SPOTIFY_CLIENT_ID` |
 | `SPOTIFY_CLIENT_SECRET` | `FEMME_SPOTIFY_CLIENT_SECRET` |
 | `LIEBE_STATE` | `FEMME_SPOTIFY_STATE`; the file stays as it is |

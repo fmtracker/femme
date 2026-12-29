@@ -86,9 +86,7 @@ func TestDeezer(t *testing.T) {
 	}{
 		{albumQ, false},
 		{artistQ, false},
-		{query{Kind: kindAlbum, Artist: "Radiohead", Album: "Amnesiac"}, true},
-		{query{Kind: kindAlbum, Artist: "Ye", Album: "Kid A"}, true},
-		{query{Kind: kindArtist, Artist: "Ye"}, true},
+		{query{Kind: kindAlbum, Artist: "Radiohead", Album: "Kid A (Deluxe)"}, true},
 	} {
 		if a, err := s.Fetch(t.Context(), c.q); err != nil || a.Guess != c.guess {
 			t.Fatalf("%v: got %v, %v; want guess %v", c.q, a, err, c.guess)
@@ -96,22 +94,138 @@ func TestDeezer(t *testing.T) {
 	}
 }
 
-func TestAppleMusic(t *testing.T) {
+// What a search has first is by anyone. "Ye" once got the "Graduation" of Yellopain.
+func TestBest(t *testing.T) {
+	type item struct{ artist, title string }
+	names := func(i item) ([]string, string) { return []string{i.artist}, i.title }
+	album := func(artist, title string) query { return query{Kind: kindAlbum, Artist: artist, Album: title} }
+	for _, c := range []struct {
+		q     query
+		items []item
+		want  int // -1 is none
+		guess bool
+	}{
+		{album("Ye", "Graduation"), []item{{"Yellopain", "Graduation"}, {"Kanye West", "Graduation"}}, -1, false},
+		{album("Radiohead", "Amnesiac"), []item{{"Radiohead", "Kid A"}}, -1, false},
+		{album("A", "T"), nil, -1, false},
+		{album("Marc Seguí", "Tiroteo"), []item{{"Los Elegantes", "Tiroteo"}, {"Marc Segui", "Tiroteo (Remix)"}, {"Marc Segui", "Tiroteo"}}, 2, false},
+		{album("柊マグネタイト", "TETORIS"), []item{{"Hiiragi Magnetite", "Tetoris"}}, 0, true},
+		{album("Jesse & Joy", "¿Con Quién? (Deluxe)"), []item{{"Jesse & Joy", "¿Con Quién? (iTunes Exclusive)"}}, 0, true},
+		{album("Various Artists", "Radio, Vol. 2"), []item{{"VV.AA.", "Radio, Vol. 2"}}, 0, true},
+		// These marks are no accents: they make another letter.
+		{album("A", "がが"), []item{{"A", "かか"}}, -1, false},
+		{query{Kind: kindArtist, Artist: "Ye"}, []item{{"Yellopain", ""}}, -1, false},
+		{query{Kind: kindArtist, Artist: "ヨルシカ"}, []item{{"Yorushika", ""}}, 0, true},
+	} {
+		found, guess, err := best(c.items, c.q, names)
+		if c.want < 0 {
+			if !errors.Is(err, upstream.ErrNotFound) {
+				t.Errorf("%v: got %v, %v; want none", c.q, found, err)
+			}
+		} else if err != nil || found != c.items[c.want] || guess != c.guess {
+			t.Errorf("%v: got %v, guess %v, %v", c.q, found, guess, err)
+		}
+	}
+}
+
+func TestITunes(t *testing.T) {
 	srv := fakeUpstream(t, map[string]func(string) string{
-		"/v1/catalog/us/search": func(b string) string {
-			return `{"results":{"albums":{"data":[
-				{"attributes":{"name":"Kid A","artistName":"Radiohead","artwork":{"url":"` + b + `/img/{w}x{h}"}}}]}}}`
+		"/search": func(b string) string {
+			return `{"resultCount":2,"results":[
+				{"artistName":"Radiohead","collectionName":"KID A MNESIA","artworkUrl100":"` + b + `/img/wrong-100x100bb.jpg"},
+				{"artistName":"Radiohead","collectionName":"Kid A","artworkUrl100":"` + b + `/img/100x100bb.jpg"}]}`
 		},
 	})
-	if _, err := newAppleMusic(newClient(), srv.URL, "").Fetch(t.Context(), albumQ); !errors.Is(err, errNoAccess) {
-		t.Fatalf("no token: %v", err)
-	}
-	s := newAppleMusic(newClient(), srv.URL, "tok")
-	if got := fetched(t, s, albumQ); got != "1200x1200" {
+	s := newITunes(newClient(), srv.URL)
+	if got := fetched(t, s, albumQ); got != "1200x1200bb.jpg" {
 		t.Fatalf("album image %q", got)
 	}
-	if _, err := s.Fetch(t.Context(), artistQ); !errors.Is(err, upstream.ErrNotFound) {
-		t.Fatalf("empty artists: %v", err)
+	if a, err := s.Fetch(t.Context(), query{Kind: kindAlbum, Artist: "Radiohead", Album: "Amnesiac"}); !errors.Is(err, upstream.ErrNotFound) {
+		t.Fatalf("another album: got %v, %v; want none", a, err)
+	}
+	// It is not asked for artists, which it has no pictures of.
+	if _, err := s.Fetch(t.Context(), artistQ); !errors.Is(err, errNoAccess) {
+		t.Fatalf("artist: %v", err)
+	}
+	for range itunesBurst {
+		_, _ = s.Fetch(t.Context(), albumQ)
+	}
+	if _, err := s.Fetch(t.Context(), albumQ); !errors.Is(err, errResting) {
+		t.Fatalf("over budget: got %v, want errResting", err)
+	}
+}
+
+// tidalAt has credentials, and asks the server at base.
+func tidalAt(base string) *tidal {
+	c := config.Default()
+	c.TidalAuthURL, c.TidalAPIURL, c.TidalClientID, c.TidalClientSecret = base, base+"/v2", "id", "secret"
+	return newTidal(newClient(), c)
+}
+
+func TestTidal(t *testing.T) {
+	tokens := 0
+	srv := fakeUpstream(t, map[string]func(string) string{
+		"/v1/oauth2/token": func(string) string {
+			tokens++
+			return `{"access_token":"tok","expires_in":86400}`
+		},
+		// What is included has no order. The first album is by someone else, and has the same name.
+		"/v2/searchResults": func(b string) string {
+			return `{"data":[{"id":"x","type":"searchResults","relationships":{
+				"albums":{"data":[{"id":"1","type":"albums"},{"id":"2","type":"albums"}]},
+				"artists":{"data":[{"id":"9","type":"artists"},{"id":"8","type":"artists"}]}}}],
+			"included":[
+				{"id":"b","type":"artworks","attributes":{"mediaType":"IMAGE","files":[
+					{"href":"` + b + `/img/1080","meta":{"width":1080,"height":1080}},
+					{"href":"` + b + `/img/160","meta":{"width":160,"height":160}},
+					{"href":"` + b + `/img/640","meta":{"width":640,"height":640}}]}},
+				{"id":"v","type":"artworks","attributes":{"mediaType":"VIDEO","files":[{"href":"` + b + `/img/video","meta":{"width":1080,"height":1080}}]}},
+				{"id":"a","type":"artworks","attributes":{"mediaType":"IMAGE","files":[{"href":"` + b + `/img/wrong","meta":{"width":1080,"height":1080}}]}},
+				{"id":"2","type":"albums","attributes":{"title":"Kid A"},"relationships":{"artists":{"data":[{"id":"8","type":"artists"}]},"coverArt":{"data":[{"id":"v","type":"artworks"},{"id":"b","type":"artworks"}]}}},
+				{"id":"1","type":"albums","attributes":{"title":"Kid A"},"relationships":{"artists":{"data":[{"id":"9","type":"artists"}]},"coverArt":{"data":[{"id":"a","type":"artworks"}]}}},
+				{"id":"8","type":"artists","attributes":{"name":"Radiohead"},"relationships":{"profileArt":{"data":[{"id":"b","type":"artworks"}]}}},
+				{"id":"9","type":"artists","attributes":{"name":"Someone"},"relationships":{"profileArt":{"data":[{"id":"a","type":"artworks"}]}}}]}`
+		},
+	})
+	if _, err := newTidal(newClient(), config.Default()).Fetch(t.Context(), albumQ); !errors.Is(err, errNoAccess) {
+		t.Fatalf("no credentials: %v", err)
+	}
+	s := tidalAt(srv.URL)
+	for size, want := range map[Size]string{Small: "160", Medium: "640", Large: "1080"} {
+		sized := albumQ
+		sized.Size = size
+		if got := fetched(t, s, sized); got != want {
+			t.Fatalf("%s album image %q, want %q", size, got, want)
+		}
+	}
+	if got := fetched(t, s, artistQ); got != "160" {
+		t.Fatalf("artist image %q", got)
+	}
+	if a, err := s.Fetch(t.Context(), query{Kind: kindAlbum, Artist: "Ye", Album: "Kid A"}); !errors.Is(err, upstream.ErrNotFound) {
+		t.Fatalf("another artist: got %v, %v; want none", a, err)
+	}
+	if tokens != 1 {
+		t.Fatalf("token fetched %d times, want 1", tokens)
+	}
+}
+
+func TestTidalWithoutAnAnswerIsAMiss(t *testing.T) {
+	asked := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/oauth2/token" {
+			fmt.Fprint(w, `{"access_token":"tok","expires_in":86400}`)
+			return
+		}
+		asked = r.URL.Query().Get("filter[query]")
+		fmt.Fprint(w, `{"data":[{"id":"x","type":"searchResults","relationships":{"albums":{"data":[]}}}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	long := query{Kind: kindAlbum, Artist: "Björk", Album: strings.Repeat("é", 300)}
+	if _, err := tidalAt(srv.URL).Fetch(t.Context(), long); !errors.Is(err, upstream.ErrNotFound) {
+		t.Fatalf("got %v, want upstream.ErrNotFound", err)
+	}
+	if want := "Björk " + strings.Repeat("é", 250); asked != want {
+		t.Fatalf("asked for %q", asked)
 	}
 }
 

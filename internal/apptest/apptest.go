@@ -36,7 +36,7 @@ func Start(t testing.TB, change func(*config.Config)) *App {
 	c := config.Default()
 	c.DatabaseURL = server[:strings.LastIndexByte(server, '/')+1] + name
 	c.MBMinIntervalMS = 0
-	c.MBPublicURL, c.DeezerURL, c.CAAURL = "http://127.0.0.1:1", "http://127.0.0.1:1", "http://127.0.0.1:1"
+	c.MBPublicURL, c.DeezerURL, c.ITunesURL, c.CAAURL = "http://127.0.0.1:1", "http://127.0.0.1:1", "http://127.0.0.1:1", "http://127.0.0.1:1"
 	if change != nil {
 		change(&c)
 	}
