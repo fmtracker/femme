@@ -624,7 +624,8 @@ with p as (
   from scrobbles s join tracks t on t.id = s.track_id
   where s.user_id = $3
     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
+    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity')
+    and ($6::bigint is null or t.artist_id = $6::bigint))
 select t.id, t.title as name, a.name::varchar as artist,
   count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
 from p join tracks t on t.id = p.track_id join artists a on a.id = t.artist_id
@@ -637,6 +638,7 @@ type StatsTopTracksParams struct {
 	UserID int64
 	From   *int64
 	To     *int64
+	Artist *int64
 }
 
 type StatsTopTracksRow struct {
@@ -655,6 +657,7 @@ func (q *Queries) StatsTopTracks(ctx context.Context, arg StatsTopTracksParams) 
 		arg.UserID,
 		arg.From,
 		arg.To,
+		arg.Artist,
 	)
 	if err != nil {
 		return nil, err

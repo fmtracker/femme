@@ -43,6 +43,7 @@ func TestTheServedOpenAPIDocumentCoversEveryRoute(t *testing.T) {
 		"/v1/genres/{id}",
 		"/v1/art/albums/{id}",
 		"/v1/art/artists/{id}",
+		"/v1/art/tracks/{id}",
 		"/1/submit-listens",
 		"/1/validate-token",
 		"/1/playing-now/delete",

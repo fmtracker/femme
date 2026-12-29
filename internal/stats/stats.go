@@ -89,7 +89,7 @@ func Top(ctx context.Context, q *db.Queries, userID int64, span Range, kind Kind
 	case Albums:
 		return ranked(q.StatsTopAlbums(ctx, db.StatsTopAlbumsParams(p)))
 	case Tracks:
-		return ranked(q.StatsTopTracks(ctx, db.StatsTopTracksParams(p)))
+		return TopTracks(ctx, q, userID, span, nil, limit, offset)
 	case Genres:
 		return ranked(q.StatsTopGenres(ctx, db.StatsTopGenresParams(p)))
 	case Years:
@@ -103,6 +103,11 @@ func Top(ctx context.Context, q *db.Queries, userID int64, span Range, kind Kind
 		return items, err
 	}
 	return nil, nil
+}
+
+// TopTracks returns the tracks the user played most, of one artist or of all.
+func TopTracks(ctx context.Context, q *db.Queries, userID int64, span Range, artist *int64, limit, offset int64) ([]Item, error) {
+	return ranked(q.StatsTopTracks(ctx, db.StatsTopTracksParams{UserID: userID, From: span.From, To: span.To, Artist: artist, Limit: limit, Offset: offset}))
 }
 
 func ranked[R db.StatsTopArtistsRow | db.StatsTopAlbumsRow | db.StatsTopTracksRow | db.StatsTopGenresRow | db.StatsTopYearsRow](rows []R, err error) ([]Item, error) {

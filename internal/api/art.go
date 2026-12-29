@@ -19,11 +19,12 @@ import (
 
 type fetches = art.Fetches
 
-// artRoutes serve cover art, then a placeholder: a known album or artist always has an image. Covers
+// artRoutes serve cover art, then a placeholder: a known album, artist or track always has an image. Covers
 // users supplied for their own plays and profiles come from where objects keeps them.
 func (s *Server) artRoutes(router gin.IRoutes) {
 	router.GET("/v1/art/albums/:id", s.handle(albumArt))
 	router.GET("/v1/art/artists/:id", s.handle(artistArt))
+	router.GET("/v1/art/tracks/:id", s.handle(trackArt))
 	router.GET("/v1/art/covers/:key", s.handle(func(r *Request) error { return userImage(r, objects.Covers) }))
 	router.GET("/v1/art/profiles/:key", s.handle(func(r *Request) error { return userImage(r, objects.ProfileImages) }))
 	router.PUT("/v1/me/covers/:track", s.handle(setCover))
@@ -111,7 +112,10 @@ func albumArt(r *Request) error {
 	if size == "" {
 		return err
 	}
-	q := r.App.Queries()
+	return r.sendAlbumArt(r.App.Queries(), id, size)
+}
+
+func (r *Request) sendAlbumArt(q *db.Queries, id int64, size art.Size) error {
 	if sent, err := r.sendChosen(q, catalog.Albums, id); err != nil || sent {
 		return err
 	}
@@ -135,7 +139,10 @@ func artistArt(r *Request) error {
 	if size == "" {
 		return err
 	}
-	q := r.App.Queries()
+	return r.sendArtistArt(r.App.Queries(), id, size)
+}
+
+func (r *Request) sendArtistArt(q *db.Queries, id int64, size art.Size) error {
 	followed, err := catalog.FollowArtist(r.Ctx, q, id)
 	if err != nil {
 		return err
@@ -152,6 +159,30 @@ func artistArt(r *Request) error {
 	}
 	r.sendFetched(func() *art.Image { return r.finder.Artist(r.Ctx, artist, size) })
 	return nil
+}
+
+// trackArt is the cover of the album the track was played from most, or else the picture of its artist.
+func trackArt(r *Request) error {
+	id, ok := r.ID("id")
+	if !ok {
+		return r.Fail(CodeNotFound, "no such track")
+	}
+	size, err := r.artSize()
+	if size == "" {
+		return err
+	}
+	q := r.App.Queries()
+	track, err := q.ArtTrack(r.Ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r.Fail(CodeNotFound, "no such track")
+	}
+	if err != nil {
+		return err
+	}
+	if track.AlbumID != nil {
+		return r.sendAlbumArt(q, *track.AlbumID, size)
+	}
+	return r.sendArtistArt(q, track.ArtistID, size)
 }
 
 // userImage may be seen by whoever has the address: pages load images without a token.

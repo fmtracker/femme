@@ -1128,6 +1128,12 @@ paths:
           schema:
             type: string
             enum: ["artists", "albums", "tracks", "genres", "countries", "years"]
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "Only tracks of this artist, by id. For tracks only."
         - name: limit
           in: query
           required: false
@@ -3981,6 +3987,25 @@ paths:
     get:
       operationId: artistArt
       summary: "Artist image, or a placeholder"
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - "$ref": "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Success
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+            "image/svg+xml": {}
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/art/tracks/{id}":
+    get:
+      operationId: trackArt
+      summary: "Cover of the album a track was played from most, or else the image of its artist"
       parameters:
         - "$ref": "#/components/parameters/Id"
         - "$ref": "#/components/parameters/Size"
