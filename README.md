@@ -224,6 +224,10 @@ the activity of followed people or the Last.fm API. A finished play is in the hi
 `PUT /v1/me/avatar` and `PUT /v1/me/banner` take a JPEG, PNG, WebP or GIF image of at most 2 MB as the
 body. It can be animated.
 
+`layout` is the blocks of the profile in their order, each once and with a width: `full`, `wide`, `half` or
+`narrow`. An empty one goes back to the standard blocks. femme only keeps it: what a block shows and what
+the standard ones are is up to the app that draws the profile.
+
 `PUT /v1/me/pins` sets what is pinned on a profile: up to 12 albums in an order, and one track, each
 with a note of up to 300 characters. It replaces all pins there were. When albums or tracks turn out to
 be one, the pins follow, and so they do with a user's own corrections.

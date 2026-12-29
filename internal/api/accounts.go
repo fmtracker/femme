@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -270,10 +272,12 @@ func updateMe(r *Request) error {
 		BannerColor *string        `json:"banner_color"`
 		Country     *string        `json:"country"`
 		Widget      *widgetChanges `json:"widget"`
+		// Empty for the standard one.
+		Layout *[]profiles.Placed `json:"layout"`
 	}
 	var body changes
 	if !r.Parse(&body) || body == (changes{}) {
-		return r.Fail(CodeInvalidRequest, "expected is_private, username, display_name, about, accent, banner_color, country or widget")
+		return r.Fail(CodeInvalidRequest, "expected is_private, username, display_name, about, accent, banner_color, country, widget or layout")
 	}
 	checked, err := r.checkProfile(profileChanges{
 		Username: body.Username, DisplayName: body.DisplayName, About: body.About, Accent: body.Accent, Country: body.Country,
@@ -297,6 +301,20 @@ func updateMe(r *Request) error {
 		widget.Color = &color
 	}
 
+	var layout []byte
+	if body.Layout != nil {
+		for i, block := range *body.Layout {
+			if slices.ContainsFunc((*body.Layout)[:i], func(other profiles.Placed) bool { return other.Type == block.Type }) {
+				return r.Fail(CodeInvalidRequest, "a block is on a profile once")
+			}
+		}
+		if len(*body.Layout) > 0 {
+			if layout, err = json.Marshal(*body.Layout); err != nil {
+				return err
+			}
+		}
+	}
+
 	renames := r.App.Values().RenamesPerDay
 	if written, err := r.writeProfile(caller.UserID, *checked, &renames); err != nil || !written {
 		return err
@@ -316,6 +334,11 @@ func updateMe(r *Request) error {
 			ID: caller.UserID, Color: widget.Color, Visualizer: (*string)(widget.Visualizer), Background: (*string)(widget.Background),
 			Cover: widget.Cover, Client: widget.Client, Hidden: hidden,
 		}); err != nil {
+			return err
+		}
+	}
+	if body.Layout != nil {
+		if err := q.AccountsSetLayout(r.Ctx, db.AccountsSetLayoutParams{ID: caller.UserID, Layout: layout}); err != nil {
 			return err
 		}
 	}

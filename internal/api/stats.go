@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json/jsontext"
 	"errors"
 	"math"
 	"net"
@@ -84,14 +85,16 @@ type profileYou struct {
 }
 
 type profileJSON struct {
-	Username             string              `json:"username"`
-	DisplayName          *string             `json:"display_name"`
-	Avatar               *string             `json:"avatar"`
-	Banner               *string             `json:"banner"`
-	About                *string             `json:"about"`
-	AccentColor          *string             `json:"accent_color"`
-	Country              *string             `json:"country"`
-	Widget               profileWidget       `json:"widget"`
+	Username    string        `json:"username"`
+	DisplayName *string       `json:"display_name"`
+	Avatar      *string       `json:"avatar"`
+	Banner      *string       `json:"banner"`
+	About       *string       `json:"about"`
+	AccentColor *string       `json:"accent_color"`
+	Country     *string       `json:"country"`
+	Widget      profileWidget `json:"widget"`
+	// Layout is null for the standard one.
+	Layout               jsontext.Value      `json:"layout"`
 	Connections          []profileConnection `json:"connections"`
 	CreatedAt            int64               `json:"created_at"`
 	Plays                int64               `json:"plays"`
@@ -158,6 +161,7 @@ func showProfile(r *Request) error {
 			Color: look.WidgetColor, Visualizer: look.WidgetVisualizer, Background: look.WidgetBackground,
 			Cover: look.WidgetCover, Client: look.WidgetClient,
 		},
+		Layout: look.Layout,
 		Connections: each(shown, func(row db.APIStatsConnectionsRow) profileConnection {
 			return profileConnection{row.Service, row.AccountName, row.AccountUrl}
 		}),

@@ -148,6 +148,11 @@ paths:
                   type: string
                   pattern: "^([A-Z]{2})?$"
                   description: "A code of ISO 3166-1 such as SE, or XK. Empty for none"
+                layout:
+                  type: array
+                  description: "The blocks of the profile in their order, each once. Empty for the standard ones"
+                  items:
+                    "$ref": "#/components/schemas/Block"
                 widget:
                   type: object
                   description: "How the profile shows what you are playing. Only the parts that are sent change"
@@ -5207,7 +5212,7 @@ components:
           type: boolean
     Profile:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "country", "widget", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
+      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "country", "widget", "layout", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
       properties:
         username:
           type: string
@@ -5222,6 +5227,13 @@ components:
         about:
           type: ["string", "null"]
           description: "Markdown and HTML exactly as the user typed it. Sanitize it before showing it as HTML."
+        layout:
+          description: "The blocks of the profile in their order. Null for the standard ones"
+          oneOf:
+            - type: array
+              items:
+                "$ref": "#/components/schemas/Block"
+            - type: "null"
         accent_color:
           type: ["string", "null"]
           description: "The color of the profile, such as #ffb454. Null for the site's own"
@@ -5563,6 +5575,17 @@ components:
         has:
           type: ["boolean", "null"]
           description: "Null when no track was asked about"
+    Block:
+      type: object
+      required: ["type","width"]
+      properties:
+        type:
+          type: string
+          enum: ["song", "shelf", "about", "shouts", "plays", "stats", "artists", "albums", "tracks", "clock", "genres", "countries", "year", "weekdays", "loved", "playlists"]
+        width:
+          type: string
+          enum: ["full", "wide", "half", "narrow"]
+          description: "All of a row, three fifths, half or two fifths of it"
     Pin:
       type: object
       required: ["id"]

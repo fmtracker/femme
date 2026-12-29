@@ -52,6 +52,29 @@ var countries = strings.Fields(`
 	SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ
 	UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW`)
 
+// Block is a part of a profile that its user can move, resize and leave out.
+type Block string
+
+// Names lists the blocks there are.
+func (Block) Names() []string {
+	return []string{
+		"song", "shelf", "about", "shouts", "plays", "stats", "artists", "albums", "tracks", "clock",
+		"genres", "countries", "year", "weekdays", "loved", "playlists",
+	}
+}
+
+// Width is how much of a row a block takes: all of it, three fifths, half or two fifths.
+type Width string
+
+// Names lists the widths there are.
+func (Width) Names() []string { return []string{"full", "wide", "half", "narrow"} }
+
+// Placed is a block in its place.
+type Placed struct {
+	Type  Block `json:"type"`
+	Width Width `json:"width"`
+}
+
 // IsCountry reports whether code is one of them.
 func IsCountry(code string) bool { return slices.Contains(countries, code) }
 
