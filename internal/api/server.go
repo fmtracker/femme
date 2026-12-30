@@ -28,6 +28,7 @@ type Server struct {
 	streams   streams
 	fetches   fetches
 	transfers transfers
+	zones     zones
 	// largeBodies limits the bodies over smallBody at once, from the read to the end of the request:
 	// anyone can send one, and a few hundred would take all the memory of a small server.
 	largeBodies app.Slots

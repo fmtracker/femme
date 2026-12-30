@@ -7,6 +7,6 @@ Expect-fail: TestACoverSentWithAPlayShowsOnThatUsersPlaysOnly
    exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id) as loved,
 -  (select '/v1/art/covers/' || c.key from covers c where c.user_id = s.user_id and c.track_id = s.track_id)::varchar as cover
 +  (select '/v1/art/covers/' || c.key from covers c where c.track_id = s.track_id limit 1)::varchar as cover
- from scrobbles s
- join tracks t on t.id = s.track_id
- join artists a on a.id = t.artist_id
+ from (select id, user_id, track_id, album_id, listened_at, duration_ms, played_ms, client, source, created_at from scrobbles s where s.user_id = $1
+  and s.listened_at >= coalesce(to_timestamp($2::bigint), '-infinity')
+  and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity')

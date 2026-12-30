@@ -286,16 +286,22 @@ func (q *Queries) StatsActivityWeekday(ctx context.Context, arg StatsActivityWee
 }
 
 const statsCounts = `-- name: StatsCounts :one
-with p as (
-  select s.listened_at, s.track_id, s.album_id, t.artist_id, t.release_year, coalesce(s.played_ms, s.duration_ms, t.duration_ms) as ms
-  from scrobbles s join tracks t on t.id = s.track_id
+with counted as (
+  select s.track_id, s.album_id, count(*) as plays, min(s.listened_at) as first_at, max(s.listened_at) as last_at,
+    coalesce(sum(coalesce(s.played_ms, s.duration_ms)), 0) as ms, count(*) filter (where coalesce(s.played_ms, s.duration_ms) is null) as unknown
+  from scrobbles s
   where s.user_id = $1
     and s.listened_at >= coalesce(to_timestamp($2::bigint), '-infinity')
-    and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity'))
-select count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays,
+    and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity')
+  group by s.track_id, s.album_id),
+p as (
+  select c.track_id, c.album_id, t.artist_id, c.plays, c.first_at, c.last_at, c.ms + c.unknown * coalesce(t.duration_ms, 0) as ms,
+    case when t.duration_ms is null then c.unknown else 0 end as unknown
+  from counted c join tracks t on t.id = c.track_id)
+select coalesce(sum(p.plays), 0)::bigint as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, coalesce(sum(p.unknown), 0)::bigint as unknown_duration_plays,
   count(distinct p.artist_id) as artists, count(distinct p.album_id) as albums, count(distinct p.track_id) as tracks,
-  (select null::bigint where false union all select floor(extract(epoch from min(p.listened_at)))::bigint) as first_at,
-  (select null::bigint where false union all select floor(extract(epoch from max(p.listened_at)))::bigint) as last_at
+  (select null::bigint where false union all select floor(extract(epoch from min(p.first_at)))::bigint) as first_at,
+  (select null::bigint where false union all select floor(extract(epoch from max(p.last_at)))::bigint) as last_at
 from p
 `
 
@@ -370,16 +376,21 @@ func (q *Queries) StatsStreaks(ctx context.Context, arg StatsStreaksParams) (Sta
 }
 
 const statsTopAlbums = `-- name: StatsTopAlbums :many
-with p as (
-  select s.listened_at, s.track_id, s.album_id, t.artist_id, t.release_year, coalesce(s.played_ms, s.duration_ms, t.duration_ms) as ms
-  from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = $3
+with counted as (
+  select s.track_id, s.album_id, count(*) as plays,
+    coalesce(sum(coalesce(s.played_ms, s.duration_ms)), 0) as ms, count(*) filter (where coalesce(s.played_ms, s.duration_ms) is null) as unknown
+  from scrobbles s
+  where s.user_id = $3 and s.album_id is not null
     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
+    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity')
+  group by s.track_id, s.album_id),
+p as (
+  select c.album_id, c.plays, c.ms + c.unknown * coalesce(t.duration_ms, 0) as ms, case when t.duration_ms is null then c.unknown else 0 end as unknown
+  from counted c join tracks t on t.id = c.track_id)
 select al.id, al.title as name, a.name::varchar as artist,
-  count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+  sum(p.plays)::bigint as plays, sum(p.ms)::bigint as listening_ms, sum(p.unknown)::bigint as unknown_duration_plays
 from p join albums al on al.id = p.album_id join artists a on a.id = al.artist_id
-group by al.id, a.id order by count(*) desc, al.title_key, al.id limit $2::bigint offset $1::bigint
+group by al.id, a.id order by sum(p.plays) desc, al.title_key, al.id limit $2::bigint offset $1::bigint
 `
 
 type StatsTopAlbumsParams struct {
@@ -433,16 +444,21 @@ func (q *Queries) StatsTopAlbums(ctx context.Context, arg StatsTopAlbumsParams) 
 }
 
 const statsTopArtists = `-- name: StatsTopArtists :many
-with p as (
-  select s.listened_at, s.track_id, s.album_id, t.artist_id, t.release_year, coalesce(s.played_ms, s.duration_ms, t.duration_ms) as ms
-  from scrobbles s join tracks t on t.id = s.track_id
+with counted as (
+  select s.track_id, count(*) as plays,
+    coalesce(sum(coalesce(s.played_ms, s.duration_ms)), 0) as ms, count(*) filter (where coalesce(s.played_ms, s.duration_ms) is null) as unknown
+  from scrobbles s
   where s.user_id = $3
     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
+    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity')
+  group by s.track_id),
+p as (
+  select t.artist_id, c.plays, c.ms + c.unknown * coalesce(t.duration_ms, 0) as ms, case when t.duration_ms is null then c.unknown else 0 end as unknown
+  from counted c join tracks t on t.id = c.track_id)
 select a.id, a.name, null::varchar as artist,
-  count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+  sum(p.plays)::bigint as plays, sum(p.ms)::bigint as listening_ms, sum(p.unknown)::bigint as unknown_duration_plays
 from p join artists a on a.id = p.artist_id
-group by a.id order by count(*) desc, a.name_key, a.id limit $2::bigint offset $1::bigint
+group by a.id order by sum(p.plays) desc, a.name_key, a.id limit $2::bigint offset $1::bigint
 `
 
 type StatsTopArtistsParams struct {
@@ -496,16 +512,21 @@ func (q *Queries) StatsTopArtists(ctx context.Context, arg StatsTopArtistsParams
 }
 
 const statsTopCountries = `-- name: StatsTopCountries :many
-with p as (
-  select s.listened_at, s.track_id, s.album_id, t.artist_id, t.release_year, coalesce(s.played_ms, s.duration_ms, t.duration_ms) as ms
-  from scrobbles s join tracks t on t.id = s.track_id
+with counted as (
+  select s.track_id, count(*) as plays,
+    coalesce(sum(coalesce(s.played_ms, s.duration_ms)), 0) as ms, count(*) filter (where coalesce(s.played_ms, s.duration_ms) is null) as unknown
+  from scrobbles s
   where s.user_id = $3
     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
+    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity')
+  group by s.track_id),
+p as (
+  select t.artist_id, c.plays, c.ms + c.unknown * coalesce(t.duration_ms, 0) as ms, case when t.duration_ms is null then c.unknown else 0 end as unknown
+  from counted c join tracks t on t.id = c.track_id)
 select a.country::text as name,
-  count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+  sum(p.plays)::bigint as plays, sum(p.ms)::bigint as listening_ms, sum(p.unknown)::bigint as unknown_duration_plays
 from p join artists a on a.id = p.artist_id and a.country is not null
-group by a.country order by count(*) desc, a.country limit $2::bigint offset $1::bigint
+group by a.country order by sum(p.plays) desc, a.country limit $2::bigint offset $1::bigint
 `
 
 type StatsTopCountriesParams struct {
@@ -555,16 +576,21 @@ func (q *Queries) StatsTopCountries(ctx context.Context, arg StatsTopCountriesPa
 }
 
 const statsTopGenres = `-- name: StatsTopGenres :many
-with p as (
-  select s.listened_at, s.track_id, s.album_id, t.artist_id, t.release_year, coalesce(s.played_ms, s.duration_ms, t.duration_ms) as ms
-  from scrobbles s join tracks t on t.id = s.track_id
+with counted as (
+  select s.track_id, count(*) as plays,
+    coalesce(sum(coalesce(s.played_ms, s.duration_ms)), 0) as ms, count(*) filter (where coalesce(s.played_ms, s.duration_ms) is null) as unknown
+  from scrobbles s
   where s.user_id = $3
     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
+    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity')
+  group by s.track_id),
+p as (
+  select c.track_id, c.plays, c.ms + c.unknown * coalesce(t.duration_ms, 0) as ms, case when t.duration_ms is null then c.unknown else 0 end as unknown
+  from counted c join tracks t on t.id = c.track_id)
 select g.id, g.name, null::varchar as artist,
-  count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+  sum(p.plays)::bigint as plays, sum(p.ms)::bigint as listening_ms, sum(p.unknown)::bigint as unknown_duration_plays
 from p join track_genres tg on tg.track_id = p.track_id join genres g on g.id = tg.genre_id
-group by g.id order by count(*) desc, g.name, g.id limit $2::bigint offset $1::bigint
+group by g.id order by sum(p.plays) desc, g.name, g.id limit $2::bigint offset $1::bigint
 `
 
 type StatsTopGenresParams struct {
@@ -619,17 +645,19 @@ func (q *Queries) StatsTopGenres(ctx context.Context, arg StatsTopGenresParams) 
 }
 
 const statsTopTracks = `-- name: StatsTopTracks :many
-with p as (
-  select s.listened_at, s.track_id, s.album_id, t.artist_id, t.release_year, coalesce(s.played_ms, s.duration_ms, t.duration_ms) as ms
-  from scrobbles s join tracks t on t.id = s.track_id
+with counted as (
+  select s.track_id, count(*) as plays,
+    coalesce(sum(coalesce(s.played_ms, s.duration_ms)), 0) as ms, count(*) filter (where coalesce(s.played_ms, s.duration_ms) is null) as unknown
+  from scrobbles s
   where s.user_id = $3
     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
     and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity')
-    and ($6::bigint is null or t.artist_id = $6::bigint))
+    and ($6::bigint is null or s.track_id = any(array(select id from tracks where artist_id = $6::bigint)))
+  group by s.track_id)
 select t.id, t.title as name, a.name::varchar as artist,
-  count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
-from p join tracks t on t.id = p.track_id join artists a on a.id = t.artist_id
-group by t.id, a.id order by count(*) desc, t.title_key, t.id limit $2::bigint offset $1::bigint
+  c.plays, (c.ms + c.unknown * coalesce(t.duration_ms, 0))::bigint as listening_ms, (case when t.duration_ms is null then c.unknown else 0 end)::bigint as unknown_duration_plays
+from counted c join tracks t on t.id = c.track_id join artists a on a.id = t.artist_id
+order by c.plays desc, t.title_key, t.id limit $2::bigint offset $1::bigint
 `
 
 type StatsTopTracksParams struct {
@@ -685,16 +713,21 @@ func (q *Queries) StatsTopTracks(ctx context.Context, arg StatsTopTracksParams) 
 }
 
 const statsTopYears = `-- name: StatsTopYears :many
-with p as (
-  select s.listened_at, s.track_id, s.album_id, t.artist_id, t.release_year, coalesce(s.played_ms, s.duration_ms, t.duration_ms) as ms
-  from scrobbles s join tracks t on t.id = s.track_id
+with counted as (
+  select s.track_id, count(*) as plays,
+    coalesce(sum(coalesce(s.played_ms, s.duration_ms)), 0) as ms, count(*) filter (where coalesce(s.played_ms, s.duration_ms) is null) as unknown
+  from scrobbles s
   where s.user_id = $3
     and s.listened_at >= coalesce(to_timestamp($4::bigint), '-infinity')
-    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity'))
+    and s.listened_at < coalesce(to_timestamp($5::bigint), 'infinity')
+  group by s.track_id),
+p as (
+  select t.release_year, c.plays, c.ms + c.unknown * coalesce(t.duration_ms, 0) as ms, case when t.duration_ms is null then c.unknown else 0 end as unknown
+  from counted c join tracks t on t.id = c.track_id)
 select p.release_year::bigint as id, p.release_year::text as name, null::varchar as artist,
-  count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
+  sum(p.plays)::bigint as plays, sum(p.ms)::bigint as listening_ms, sum(p.unknown)::bigint as unknown_duration_plays
 from p where p.release_year is not null
-group by p.release_year order by count(*) desc, p.release_year limit $2::bigint offset $1::bigint
+group by p.release_year order by sum(p.plays) desc, p.release_year limit $2::bigint offset $1::bigint
 `
 
 type StatsTopYearsParams struct {
@@ -773,6 +806,8 @@ type StatsTotalsRow struct {
 // Listening time of a play, ms, is never guessed when no source knows a duration. Everything that counts or
 // ranks over everyone leaves out private users: next to the list of public listeners, a larger total tells what
 // a private user plays, and when.
+// Where the order in time does not matter, plays are counted per track before anything is joined: a long history
+// has far more plays than tracks.
 func (q *Queries) StatsTotals(ctx context.Context, arg StatsTotalsParams) (StatsTotalsRow, error) {
 	row := q.db.QueryRow(ctx, statsTotals, arg.UserID, arg.From, arg.To)
 	var i StatsTotalsRow

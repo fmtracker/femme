@@ -38,8 +38,8 @@ func (q *Queries) APICatalogAlbum(ctx context.Context, id int64) (APICatalogAlbu
 }
 
 const aPICatalogAlbumGenres = `-- name: APICatalogAlbumGenres :many
-select g.id, g.name, sum(tg.votes)::bigint as votes from track_genres tg join genres g on g.id = tg.genre_id
-where tg.track_id in (select track_id from scrobbles where album_id = $1::bigint)
+select g.id, g.name, sum(tg.votes)::bigint as votes from (select distinct track_id from scrobbles where album_id = $1::bigint) s
+cross join lateral (select genre_id, votes from track_genres where track_id = s.track_id offset 0) tg join genres g on g.id = tg.genre_id
 group by g.id order by 3 desc, g.name limit 10
 `
 
@@ -49,7 +49,8 @@ type APICatalogAlbumGenresRow struct {
 	Votes int64
 }
 
-// Albums have no genres of their own: these are the votes of the tracks played from it.
+// Albums have no genres of their own: these are the votes of the tracks played from it. The offset keeps the
+// planner from reading the genres of every track when an album has many plays.
 func (q *Queries) APICatalogAlbumGenres(ctx context.Context, id int64) ([]APICatalogAlbumGenresRow, error) {
 	rows, err := q.db.Query(ctx, aPICatalogAlbumGenres, id)
 	if err != nil {

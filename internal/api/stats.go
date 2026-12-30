@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"math"
@@ -8,9 +9,8 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
+	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -23,6 +23,25 @@ import (
 )
 
 type streams = live.Live
+
+// zones are the time zones PostgreSQL knows, read once: its view opens the file of every one.
+type zones struct {
+	mu    sync.Mutex
+	names []string
+}
+
+func (z *zones) knows(ctx context.Context, q *db.Queries, name string) (bool, error) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if z.names == nil {
+		names, err := q.APIStatsZones(ctx)
+		if err != nil {
+			return false, err
+		}
+		z.names = names
+	}
+	return slices.Contains(z.names, name), nil
+}
 
 func (s *Server) statRoutes(router gin.IRoutes) {
 	router.GET("/v1/users/:username", s.handle(showProfile))
@@ -49,15 +68,12 @@ func statsRange(r *Request) (*stats.Range, error) {
 	}
 	span := &stats.Range{From: from, To: to, TZ: "UTC"}
 	tz, given := query.Get("tz")
-	// The view reads the time zone files, so skip it for the default.
 	if !given || tz == span.TZ {
 		return span, nil
 	}
-	known := false
-	if utf8.ValidString(tz) && !strings.Contains(tz, "\x00") {
-		if known, err = r.App.Queries().APIStatsKnowsZone(r.Ctx, tz); err != nil {
-			return nil, err
-		}
+	known, err := r.zones.knows(r.Ctx, r.App.Queries(), tz)
+	if err != nil {
+		return nil, err
 	}
 	if !known {
 		return nil, r.Fail(CodeInvalidRequest, "tz is an IANA time zone name")

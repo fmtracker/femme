@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"errors"
+	"maps"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -116,6 +117,23 @@ func TestTwoProcessesMigratingAtOnceBothSucceedAndApplyEachFileOnce(t *testing.T
 	wantError(t, nil, failures[0])
 	wantError(t, nil, failures[1])
 	a.Expect(1, "select count(*) from one")
+}
+
+func TestAProcessThatWaitsToMigrateLetsAnIndexBeBuiltConcurrently(t *testing.T) {
+	a := empty(t)
+	wantError(t, nil, db.Migrate(t.Context(), a.Pool, steps))
+	files := maps.Clone(steps)
+	files["0003_index.sql"] = &fstest.MapFile{Data: []byte("-- +goose NO TRANSACTION\n-- +goose Up\nselect pg_sleep(0.3);\ncreate index concurrently one_id on one (id);\n")}
+
+	var failures [2]error
+	var both sync.WaitGroup
+	for i := range failures {
+		both.Go(func() { failures[i] = db.Migrate(t.Context(), a.Pool, files) })
+	}
+	both.Wait()
+	wantError(t, nil, failures[0])
+	wantError(t, nil, failures[1])
+	a.Expect(3, "select count(*) from schema_migrations")
 }
 
 func TestAnAppliedMigrationThatChangedIsRefused(t *testing.T) {

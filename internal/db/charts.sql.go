@@ -10,16 +10,20 @@ import (
 )
 
 const chartsAlbums = `-- name: ChartsAlbums :many
-select al.id, al.title as name, a.name::varchar as artist, count(*) as plays, count(distinct s.user_id) as listeners
-from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id join albums al on al.id = s.album_id join artists a on a.id = al.artist_id
-where s.listened_at >= now() - make_interval(days => $1::int)
-group by al.id, a.id order by 5 desc, 4 desc, al.title_key, al.id limit $3::bigint offset $2::bigint
+with counted as (
+  select s.album_id as id, count(*) as plays, count(distinct s.user_id) as listeners
+  from scrobbles s join users u on u.id = s.user_id and not u.is_private
+  where s.listened_at >= now() - make_interval(days => $3::int) and s.album_id is not null
+  group by s.album_id)
+select al.id, al.title as name, a.name::varchar as artist, c.plays, c.listeners
+from counted c join albums al on al.id = c.id join artists a on a.id = al.artist_id
+order by c.listeners desc, c.plays desc, al.title_key, al.id limit $2::bigint offset $1::bigint
 `
 
 type ChartsAlbumsParams struct {
-	Days   int32
 	Offset int64
 	Limit  int64
+	Days   int32
 }
 
 type ChartsAlbumsRow struct {
@@ -31,7 +35,7 @@ type ChartsAlbumsRow struct {
 }
 
 func (q *Queries) ChartsAlbums(ctx context.Context, arg ChartsAlbumsParams) ([]ChartsAlbumsRow, error) {
-	rows, err := q.db.Query(ctx, chartsAlbums, arg.Days, arg.Offset, arg.Limit)
+	rows, err := q.db.Query(ctx, chartsAlbums, arg.Offset, arg.Limit, arg.Days)
 	if err != nil {
 		return nil, err
 	}
@@ -58,16 +62,20 @@ func (q *Queries) ChartsAlbums(ctx context.Context, arg ChartsAlbumsParams) ([]C
 
 const chartsArtists = `-- name: ChartsArtists :many
 
-select a.id, a.name, null::varchar as artist, count(*) as plays, count(distinct s.user_id) as listeners
-from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
-where s.listened_at >= now() - make_interval(days => $1::int)
-group by a.id order by 5 desc, 4 desc, a.name_key, a.id limit $3::bigint offset $2::bigint
+with counted as (
+  select t.artist_id as id, count(*) as plays, count(distinct s.user_id) as listeners
+  from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id
+  where s.listened_at >= now() - make_interval(days => $3::int)
+  group by t.artist_id)
+select a.id, a.name, null::varchar as artist, c.plays, c.listeners
+from counted c join artists a on a.id = c.id
+order by c.listeners desc, c.plays desc, a.name_key, a.id limit $2::bigint offset $1::bigint
 `
 
 type ChartsArtistsParams struct {
-	Days   int32
 	Offset int64
 	Limit  int64
+	Days   int32
 }
 
 type ChartsArtistsRow struct {
@@ -79,8 +87,9 @@ type ChartsArtistsRow struct {
 }
 
 // Listeners come first, so that one heavy listener cannot own the chart.
+// Plays are counted before the names are joined, which would be sorted along otherwise.
 func (q *Queries) ChartsArtists(ctx context.Context, arg ChartsArtistsParams) ([]ChartsArtistsRow, error) {
-	rows, err := q.db.Query(ctx, chartsArtists, arg.Days, arg.Offset, arg.Limit)
+	rows, err := q.db.Query(ctx, chartsArtists, arg.Offset, arg.Limit, arg.Days)
 	if err != nil {
 		return nil, err
 	}
@@ -106,16 +115,20 @@ func (q *Queries) ChartsArtists(ctx context.Context, arg ChartsArtistsParams) ([
 }
 
 const chartsTracks = `-- name: ChartsTracks :many
-select t.id, t.title as name, a.name::varchar as artist, count(*) as plays, count(distinct s.user_id) as listeners
-from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
-where s.listened_at >= now() - make_interval(days => $1::int)
-group by t.id, a.id order by 5 desc, 4 desc, t.title_key, t.id limit $3::bigint offset $2::bigint
+with counted as (
+  select s.track_id as id, count(*) as plays, count(distinct s.user_id) as listeners
+  from scrobbles s join users u on u.id = s.user_id and not u.is_private
+  where s.listened_at >= now() - make_interval(days => $3::int)
+  group by s.track_id)
+select t.id, t.title as name, a.name::varchar as artist, c.plays, c.listeners
+from counted c join tracks t on t.id = c.id join artists a on a.id = t.artist_id
+order by c.listeners desc, c.plays desc, t.title_key, t.id limit $2::bigint offset $1::bigint
 `
 
 type ChartsTracksParams struct {
-	Days   int32
 	Offset int64
 	Limit  int64
+	Days   int32
 }
 
 type ChartsTracksRow struct {
@@ -127,7 +140,7 @@ type ChartsTracksRow struct {
 }
 
 func (q *Queries) ChartsTracks(ctx context.Context, arg ChartsTracksParams) ([]ChartsTracksRow, error) {
-	rows, err := q.db.Query(ctx, chartsTracks, arg.Days, arg.Offset, arg.Limit)
+	rows, err := q.db.Query(ctx, chartsTracks, arg.Offset, arg.Limit, arg.Days)
 	if err != nil {
 		return nil, err
 	}
