@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"math"
 	"net"
@@ -84,6 +85,12 @@ type profileYou struct {
 	FollowedBy bool `json:"followed_by"`
 }
 
+type profileTheme struct {
+	profiles.Theme
+	// By is who made it, when that is someone else.
+	By *string `json:"by"`
+}
+
 type profileJSON struct {
 	Username    string  `json:"username"`
 	DisplayName *string `json:"display_name"`
@@ -97,6 +104,7 @@ type profileJSON struct {
 	Widget     profileWidget `json:"widget"`
 	// Layout is null for the standard one.
 	Layout               *[]profiles.Placed  `json:"layout"`
+	Theme                profileTheme        `json:"theme"`
 	Connections          []profileConnection `json:"connections"`
 	CreatedAt            int64               `json:"created_at"`
 	Plays                int64               `json:"plays"`
@@ -142,6 +150,12 @@ func showProfile(r *Request) error {
 	if err != nil {
 		return err
 	}
+	theme := profileTheme{Theme: profiles.StandardTheme, By: look.ThemeBy}
+	if look.Theme != nil {
+		if err := json.Unmarshal(look.Theme, &theme.Theme); err != nil {
+			return err
+		}
+	}
 	viewerID, owner := viewer(caller), isOwner(*user, caller)
 	circle, err := q.APIStatsCircle(r.Ctx, db.APIStatsCircleParams{UserID: user.ID, Viewer: viewerID})
 	if err != nil {
@@ -178,6 +192,7 @@ func showProfile(r *Request) error {
 			Cover: look.WidgetCover, Client: look.WidgetClient,
 		},
 		Layout: layout,
+		Theme:  theme,
 		Connections: each(shown, func(row db.APIStatsConnectionsRow) profileConnection {
 			return profileConnection{row.Service, row.AccountName, row.AccountUrl}
 		}),

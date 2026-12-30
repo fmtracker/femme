@@ -27,6 +27,26 @@ func (q *Queries) AccountsChangePassword(ctx context.Context, arg AccountsChange
 	return result.RowsAffected(), nil
 }
 
+const accountsCopyTheme = `-- name: AccountsCopyTheme :execrows
+update users u set theme = o.theme, theme_by = nullif(coalesce(o.theme_by, o.id), u.id),
+  accent = case o.accent when 'banner' then (select i.color from profile_images i where i.user_id = o.id and i.kind = 'banner') else o.accent end
+from users o where o.id = $1 and u.id = $2 and o.id <> u.id and o.theme is not null
+`
+
+type AccountsCopyThemeParams struct {
+	OtherID int64
+	ID      int64
+}
+
+// The accent comes along. One from a banner comes as its colour now, as the banner stays behind.
+func (q *Queries) AccountsCopyTheme(ctx context.Context, arg AccountsCopyThemeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, accountsCopyTheme, arg.OtherID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const accountsDelete = `-- name: AccountsDelete :exec
 delete from users where id = $1
 `
@@ -388,6 +408,20 @@ func (q *Queries) AccountsSetPrivacyBefore(ctx context.Context, arg AccountsSetP
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const accountsSetTheme = `-- name: AccountsSetTheme :exec
+update users set theme = $1::jsonb, theme_by = case when theme is not distinct from $1::jsonb then theme_by end where id = $2
+`
+
+type AccountsSetThemeParams struct {
+	Theme []byte
+	ID    int64
+}
+
+func (q *Queries) AccountsSetTheme(ctx context.Context, arg AccountsSetThemeParams) error {
+	_, err := q.db.Exec(ctx, accountsSetTheme, arg.Theme, arg.ID)
+	return err
 }
 
 const accountsSetWidget = `-- name: AccountsSetWidget :exec

@@ -148,6 +148,8 @@ paths:
                   type: string
                   pattern: "^([A-Z]{2})?$"
                   description: "A code of ISO 3166-1 such as SE, or XK. Empty for none"
+                theme:
+                  "$ref": "#/components/schemas/Theme"
                 layout:
                   type: array
                   description: "The blocks of the profile in their order, each once. Empty for the standard ones"
@@ -1440,6 +1442,35 @@ paths:
       responses:
         "204":
           description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/me/theme":
+    put:
+      operationId: copyTheme
+      summary: Take over the theme of someone else's profile
+      description: "Needs a session token. The color of that profile comes along. The one who made the theme is named on yours until you change it."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["from"]
+              properties:
+                from:
+                  type: string
+                  description: "The username of who has the theme"
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -5501,7 +5532,7 @@ components:
           type: boolean
     Profile:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "accent_from", "country", "widget", "layout", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
+      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "accent_from", "country", "widget", "layout", "theme", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
       properties:
         username:
           type: string
@@ -5516,6 +5547,16 @@ components:
         about:
           type: ["string", "null"]
           description: "Markdown and HTML exactly as the user typed it. Sanitize it before showing it as HTML."
+        theme:
+          description: "How the profile looks but for its color"
+          allOf:
+            - "$ref": "#/components/schemas/Theme"
+            - type: object
+              required: ["by"]
+              properties:
+                by:
+                  type: ["string", "null"]
+                  description: "The username of who made it, when that is someone else whose profile is public"
         layout:
           description: "The blocks of the profile in their order, without those only the user sees unless it is them who asks. Null for the standard ones"
           oneOf:
@@ -5915,6 +5956,23 @@ components:
         color:
           type: ["string", "null"]
           description: "A color such as #ffb454, but not #000000 or #ffffff. Null for that of its picture"
+    Theme:
+      type: object
+      required: ["font", "corners", "texture", "cards"]
+      properties:
+        font:
+          type: string
+          enum: ["standard", "serif", "mono"]
+        corners:
+          type: string
+          enum: ["standard", "square", "round"]
+        texture:
+          type: string
+          enum: ["none", "dots", "lines", "grain"]
+          description: "What lies behind the profile"
+        cards:
+          type: string
+          enum: ["standard", "glass", "outline"]
     BadgeKind:
       type: string
       enum: ["early", "streak", "devoted", "plays", "artists", "countries"]

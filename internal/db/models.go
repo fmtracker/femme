@@ -396,6 +396,8 @@ type User struct {
 	PrivateBefore      *bool
 	Layout             []byte
 	Badges             []string
+	Theme              []byte
+	ThemeBy            *int64
 }
 
 type UserArtistTaste struct {

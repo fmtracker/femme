@@ -96,5 +96,14 @@ select id, kind, name, extract(epoch from created_at)::bigint as created_at from
 -- name: AccountsDeleteToken :execrows
 delete from tokens where id = @id and user_id = @user_id and kind in ('api', 'lastfm');
 
+-- name: AccountsSetTheme :exec
+update users set theme = sqlc.narg('theme')::jsonb, theme_by = case when theme is not distinct from sqlc.narg('theme')::jsonb then theme_by end where id = @id;
+
+-- name: AccountsCopyTheme :execrows
+-- The accent comes along. One from a banner comes as its colour now, as the banner stays behind.
+update users u set theme = o.theme, theme_by = nullif(coalesce(o.theme_by, o.id), u.id),
+  accent = case o.accent when 'banner' then (select i.color from profile_images i where i.user_id = o.id and i.kind = 'banner') else o.accent end
+from users o where o.id = @other_id and u.id = @id and o.id <> u.id and o.theme is not null;
+
 -- name: AccountsSetLayout :exec
 update users set layout = sqlc.narg('layout')::jsonb where id = @id;
