@@ -21,6 +21,7 @@ type foundItems struct {
 	Artists *[]foundItem `json:"artists"`
 	Albums  *[]foundItem `json:"albums"`
 	Tracks  *[]foundItem `json:"tracks"`
+	Similar *bool        `json:"similar"`
 }
 
 func expectNames(t *testing.T, found *[]foundItem, expected ...string) {
@@ -71,8 +72,6 @@ func TestSearchPutsTheExactNameFirstThenBeginningsThenTheMostPlayed(t *testing.T
 	}
 	expectNames(t, search("kate+bush+all+roads").Tracks, "All Roads")
 	expectNames(t, search("portishead+dummy").Albums, "Dummy")
-	expectNames(t, search("portishead+crossroads").Tracks)
-	expectNames(t, search("a+b+c+d+e+portishead+roads").Tracks)
 
 	all := search("dum")
 	expectNames(t, all.Albums, "Dummy")
@@ -85,12 +84,71 @@ func TestSearchPutsTheExactNameFirstThenBeginningsThenTheMostPlayed(t *testing.T
 	expectNames(t, search("l_l").Artists, "100% Real_ly")
 	expectNames(t, search("%5C").Artists)
 
+	// Accents may be missing, also where another name has the word as it was typed.
+	s.want(200, s.json(http.MethodPost, "/v1/scrobbles", user.token, object{"scrobbles": []object{
+		{"artist": "Brant Bjork", "title": "Low Desert Punk", "listened_at": 1_700_002_700},
+	}}))
+	accents := search("bjork")
+	expectNames(t, accents.Artists, "Björk", "Brant Bjork")
+	expectNames(t, search("bjork&limit=1").Artists, "Björk")
+	equal(t, nil, accents.Similar)
+
 	// A Japanese space alone is nothing to look for.
 	expectNames(t, search("%E3%80%80").Tracks)
 
 	for _, query := range []string{"", "?q=", "?q=a&kind=genres", "?q=a&limit=51", "?q=a&artist=", "?q=%00"} {
 		s.want(400, s.request(http.MethodGet, "/v1/search"+query, ""))
 	}
+}
+
+func TestSearchFindsTheClosestNamesWhenNothingMatches(t *testing.T) {
+	s := start(t, nil)
+	user := s.user("ida")
+	s.want(200, s.json(http.MethodPost, "/v1/scrobbles", user.token, object{"scrobbles": []object{
+		{"artist": "Portishead", "title": "Glory Box", "album": "Dummy", "listened_at": 1_700_000_000},
+		{"artist": "Radiohead", "title": "Paranoid Android", "album": "OK Computer", "listened_at": 1_700_000_300},
+		{"artist": "Burial", "title": "Archangel", "album": "Untrue", "listened_at": 1_700_000_600},
+		{"artist": "John Denver", "title": "Take Me Home, Country Roads", "listened_at": 1_700_000_900},
+	}}))
+	search := func(query string) foundItems {
+		return read[foundItems](s, "/v1/search?q="+query, "")
+	}
+	for _, c := range []struct{ query, artists, albums, tracks string }{
+		{"radiohed", "Radiohead", "", ""},
+		{"Portishaed", "Portishead", "", ""},
+		// Swapped letters leave a short name hardly any group of three.
+		{"burail", "Burial", "", ""},
+		{"dumy", "", "Dummy", ""},
+		{"paranoid+andriod", "", "", "Paranoid Android"},
+		{"contry+roads", "", "", "Take Me Home, Country Roads"},
+		// The artist may be there too, also with a typo.
+		{"portishaed+dumy", "", "Dummy", ""},
+		{"glroy+box+by+portished", "", "", "Glory Box"},
+		{"burail+archangle", "", "", "Archangel"},
+		{"zzzqqq", "", "", ""},
+		{"%25%25", "", "", ""},
+		{"q", "", "", ""},
+	} {
+		t.Run(c.query, func(t *testing.T) {
+			found := search(c.query)
+			for _, kind := range []struct {
+				items *[]foundItem
+				name  string
+			}{{found.Artists, c.artists}, {found.Albums, c.albums}, {found.Tracks, c.tracks}} {
+				if kind.name == "" {
+					expectNames(t, kind.items)
+				} else {
+					expectNames(t, kind.items, kind.name)
+				}
+			}
+			equal(t, c.artists+c.albums+c.tracks != "", found.Similar != nil)
+		})
+	}
+
+	equal(t, nil, search("radiohead").Similar)
+	// One that names the artist apart wants that artist, and a long text is compared with nothing.
+	expectNames(t, search("dumy&artist=portishead").Albums)
+	expectNames(t, search("radiohed"+strings.Repeat("+x", 50)).Artists)
 }
 
 func TestItemsAreFoundByNameOrMusicBrainzIDAndShowTheCallersOwnHistory(t *testing.T) {

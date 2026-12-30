@@ -334,18 +334,23 @@ func searchCatalog(r *Request) error {
 		Artists []searchHit `json:"artists,omitzero"`
 		Albums  []searchHit `json:"albums,omitzero"`
 		Tracks  []searchHit `json:"tracks,omitzero"`
+		Similar bool        `json:"similar,omitzero"`
 	}
-	for _, kind := range kinds {
-		var hits []search.Hit
-		if by == nil {
-			hits, err = search.SearchBoth(r.Ctx, r.App.Queries(), kind, wanted, limit)
-		} else {
-			hits, err = search.Search(r.Ctx, r.App.Queries(), kind, wanted, by, limit, 0)
+	hits := make([][]search.Hit, len(kinds))
+	if by == nil {
+		hits, out.Similar, err = search.Everywhere(r.Ctx, r.App, kinds, wanted, limit)
+	} else {
+		for i, kind := range kinds {
+			if hits[i], err = search.Search(r.Ctx, r.App.Queries(), kind, wanted, by, limit, 0); err != nil {
+				break
+			}
 		}
-		if err != nil {
-			return err
-		}
-		found := each(hits, func(hit search.Hit) searchHit {
+	}
+	if err != nil {
+		return err
+	}
+	for i, kind := range kinds {
+		found := each(hits[i], func(hit search.Hit) searchHit {
 			one := searchHit{ID: hit.ID, Name: hit.Name, Mbid: hit.Mbid}
 			if kind != catalog.Artists {
 				one.Artist = &namedItem{hit.ArtistID, hit.Artist}

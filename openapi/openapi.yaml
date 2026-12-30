@@ -4135,7 +4135,7 @@ paths:
     get:
       operationId: search
       summary: Find artists, albums and tracks by part of their name
-      description: "The exact name comes first, then names that start with q, then names that contain it, each group by plays. For albums and tracks, a q of up to 6 words that no name contains may name the artist too, before or after the title, such as burial archangel."
+      description: "The exact name comes first, then names that start with q, then names that contain it, each group by plays. For albums and tracks, a q of up to 6 words that no name contains may name the artist too, before or after the title, such as burial archangel. Accents may be missing from a whole name. When nothing matches a q of up to 100 bytes, without artist, the closest names are returned instead, with similar set to true."
       parameters:
         - name: q
           in: query
@@ -4169,7 +4169,7 @@ paths:
           description: "Success. An unknown mbid is left out, as are the kinds not asked for."
           content:
             application/json:
-              schema: {"type":"object","properties":{"artists":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"albums":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"tracks":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}}}}
+              schema: {"type":"object","properties":{"artists":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"albums":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"tracks":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"similar":{"type":"boolean","description":"True when nothing matches and these are the closest names"}}}
         "304":
           "$ref": "#/components/responses/NotModified"
         "400":
