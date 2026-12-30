@@ -16,7 +16,7 @@ import (
 	"github.com/fmtracker/femme/internal/text"
 )
 
-// Picture is one of the two pictures of a profile.
+// Picture is the avatar or the banner of a profile, or the banner of an era, which is era- and its id.
 type Picture string
 
 // The pictures.
@@ -61,7 +61,7 @@ type Block string
 func (Block) Names() []string {
 	return []string{
 		"song", "shelf", "about", "shouts", "plays", "stats", "artists", "albums", "tracks", "clock",
-		"genres", "countries", "year", "weekdays", "loved", "playlists",
+		"genres", "countries", "year", "weekdays", "loved", "playlists", "eras",
 	}
 }
 

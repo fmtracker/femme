@@ -35,27 +35,31 @@ func setPicture(picture profiles.Picture) handler {
 		if err != nil || caller == nil {
 			return err
 		}
-		values := r.App.Values()
-		if !values.Pictures {
-			return r.TurnedOff("new pictures")
-		}
-		outcome, err := profiles.Set(r.Ctx, r.App, caller.UserID, picture, r.Body())
-		if err != nil {
-			return err
-		}
-		switch outcome {
-		case profiles.NotImage:
-			return r.Fail(CodeInvalidRequest, "send a JPEG, PNG, WebP or GIF image")
-		case profiles.TooLarge:
-			return r.Fail(CodeInvalidRequest, "a picture is at most %d KB", values.PictureBytes/1024)
-		case profiles.Unavailable:
-			return r.Fail(CodeInternal, "images cannot be stored right now, try again later")
-		case profiles.TooMany:
-			return r.Fail(CodeRateLimited, "at most %d new pictures an hour, try again later", values.PicturesPerHour)
-		}
-		r.Status(http.StatusNoContent)
-		return nil
+		return r.storeOwnPicture(caller.UserID, picture)
 	}
+}
+
+func (r *Request) storeOwnPicture(userID int64, picture profiles.Picture) error {
+	values := r.App.Values()
+	if !values.Pictures {
+		return r.TurnedOff("new pictures")
+	}
+	outcome, err := profiles.Set(r.Ctx, r.App, userID, picture, r.Body())
+	if err != nil {
+		return err
+	}
+	switch outcome {
+	case profiles.NotImage:
+		return r.Fail(CodeInvalidRequest, "send a JPEG, PNG, WebP or GIF image")
+	case profiles.TooLarge:
+		return r.Fail(CodeInvalidRequest, "a picture is at most %d KB", values.PictureBytes/1024)
+	case profiles.Unavailable:
+		return r.Fail(CodeInternal, "images cannot be stored right now, try again later")
+	case profiles.TooMany:
+		return r.Fail(CodeRateLimited, "at most %d new pictures an hour, try again later", values.PicturesPerHour)
+	}
+	r.Status(http.StatusNoContent)
+	return nil
 }
 
 func removePicture(picture profiles.Picture) handler {
