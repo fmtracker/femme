@@ -58,6 +58,13 @@ type ArtistGenre struct {
 	Votes    int32
 }
 
+type Badge struct {
+	UserID   int64
+	Kind     string
+	Value    int64
+	ArtistID *int64
+}
+
 type Connection struct {
 	ID              int64
 	UserID          int64
@@ -388,6 +395,7 @@ type User struct {
 	SuspendedReason    *string
 	PrivateBefore      *bool
 	Layout             []byte
+	Badges             []string
 }
 
 type UserArtistTaste struct {
