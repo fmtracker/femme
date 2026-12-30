@@ -1482,6 +1482,176 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/eras":
+    get:
+      operationId: listEras
+      summary: "The eras of someone's history, latest first"
+      description: "Named stretches of days, each with the albums played most in it. Empty for everyone else when the user keeps this block to themselves."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+        - name: tz
+          in: query
+          description: "The time zone the days are in, such as Europe/Stockholm"
+          schema:
+            type: string
+            default: UTC
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Era"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/me/eras:
+    post:
+      operationId: addEra
+      summary: Name an era of your history
+      description: "Needs a session token. A profile has at most 30."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/EraChange"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["id"]
+                properties:
+                  id:
+                    type: integer
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/me/eras/{id}":
+    put:
+      operationId: changeEra
+      summary: Change an era
+      description: "Needs a session token. What is left out is empty after it. The banner stays."
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/EraChange"
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: deleteEra
+      summary: Delete an era and its banner
+      description: Needs a session token. The plays stay.
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/me/eras/{id}/banner":
+    put:
+      operationId: setEraBanner
+      summary: Set the banner of an era
+      description: "Needs a session token. The body is an image as for your own banner, and counts with it."
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {}
+          image/png: {}
+          image/webp: {}
+          image/gif: {}
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+    delete:
+      operationId: removeEraBanner
+      summary: Remove the banner of an era
+      description: "Needs a session token. Fine when there was none."
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/users/{username}/pins":
     get:
       operationId: showPins
@@ -2232,6 +2402,24 @@ paths:
     delete:
       operationId: adminRemoveBanner
       summary: "Remove someone's banner"
+      description: "Needs a session token of an admin. Only owners can do it to an admin."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/admin/users/{username}/eras":
+    delete:
+      operationId: adminRemoveEras
+      summary: "Remove someone's eras and their banners"
       description: "Needs a session token of an admin. Only owners can do it to an admin."
       security:
         - bearer: []
@@ -5628,7 +5816,7 @@ components:
       properties:
         type:
           type: string
-          enum: ["song", "shelf", "about", "shouts", "plays", "stats", "artists", "albums", "tracks", "clock", "genres", "countries", "year", "weekdays", "loved", "playlists"]
+          enum: ["song", "shelf", "about", "shouts", "plays", "stats", "artists", "albums", "tracks", "clock", "genres", "countries", "year", "weekdays", "loved", "playlists", "eras"]
         width:
           type: string
           enum: ["full", "wide", "half", "narrow"]
@@ -5637,7 +5825,7 @@ components:
           type: string
           enum: ["everyone", "me"]
           default: "everyone"
-          description: "With me, nobody else gets the block, nor the pins, text, shouts, loves or list of playlists it shows. A public playlist still opens by its id. Blocks made of plays are only left out of the layout: the plays and the numbers stay readable"
+          description: "With me, nobody else gets the block, nor the pins, text, shouts, loves, eras or list of playlists it shows. A public playlist still opens by its id. Blocks made of plays are only left out of the layout: the plays and the numbers stay readable"
     Pin:
       type: object
       required: ["id"]
@@ -5647,6 +5835,65 @@ components:
         note:
           type: ["string", "null"]
           maxLength: 300
+    EraChange:
+      type: object
+      required: ["title", "from"]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 60
+        note:
+          type: ["string", "null"]
+          maxLength: 300
+        from:
+          type: string
+          format: date
+          description: "The first day, such as 2019-12-01"
+        to:
+          type: ["string", "null"]
+          format: date
+          description: "The last day, which belongs to it. Null when it goes on"
+        color:
+          type: ["string", "null"]
+          description: "A color such as #ffb454, but not #000000 or #ffffff. Null for that of its picture"
+    Era:
+      type: object
+      required: ["id", "title", "note", "from", "to", "color", "banner", "plays", "albums"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        note:
+          type: ["string", "null"]
+          description: Plain text
+        from:
+          type: string
+          format: date
+        to:
+          type: ["string", "null"]
+          format: date
+        color:
+          type: ["string", "null"]
+        banner:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
+        plays:
+          type: integer
+        albums:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            required: ["id", "title", "artist"]
+            properties:
+              id:
+                type: integer
+              title:
+                type: string
+              artist:
+                "$ref": "#/components/schemas/Named"
     PinnedAlbum:
       type: object
       required: ["id","title","artist","note"]

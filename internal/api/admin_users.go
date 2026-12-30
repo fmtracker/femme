@@ -25,6 +25,7 @@ func (s *Server) adminUserRoutes(router gin.IRoutes) {
 	router.DELETE("/v1/admin/users/:username/avatar", s.admins(adminModerator, adminRemoveProfileImage(profiles.Avatar)))
 	router.DELETE("/v1/admin/users/:username/banner", s.admins(adminModerator, adminRemoveProfileImage(profiles.Banner)))
 	router.DELETE("/v1/admin/users/:username/pins", s.admins(adminModerator, adminRemovePins))
+	router.DELETE("/v1/admin/users/:username/eras", s.admins(adminModerator, adminRemoveEras))
 	router.PUT("/v1/admin/users/:username/suspension", s.admins(adminModerator, suspendUser))
 	router.DELETE("/v1/admin/users/:username/suspension", s.admins(adminModerator, unsuspendUser))
 	router.POST("/v1/admin/users/:username/sign-out", s.admins(adminOwner, adminSignOut))
@@ -173,6 +174,10 @@ func adminRemoveProfileImage(picture profiles.Picture) func(*Request, admin) err
 
 var adminRemovePins = adminRemoveFromProfile("pins", func(r *Request, q *db.Queries, userID int64) (int64, error) {
 	return q.PinsClear(r.Ctx, userID)
+})
+
+var adminRemoveEras = adminRemoveFromProfile("eras", func(r *Request, q *db.Queries, userID int64) (int64, error) {
+	return q.ErasClear(r.Ctx, userID)
 })
 
 // adminRemoveFromProfile is for what an admin can take off a profile. remove returns how many there were.

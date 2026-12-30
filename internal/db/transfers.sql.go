@@ -195,6 +195,49 @@ func (q *Queries) TransfersExportCovers(ctx context.Context, arg TransfersExport
 	return items, nil
 }
 
+const transfersExportEras = `-- name: TransfersExportEras :many
+select json_build_object('type', 'era', 'title', e.title, 'note', e.note, 'from_day', e.from_day, 'to_day', e.to_day, 'color', e.color)::text as line, e.id as a, 0::bigint as b
+from eras e where e.user_id = $1::bigint and (e.id, 0::bigint) > (coalesce($2::bigint, 0), coalesce($3::bigint, 0)) order by e.id limit $4::bigint
+`
+
+type TransfersExportErasParams struct {
+	UserID int64
+	AfterA *int64
+	AfterB *int64
+	Page   int64
+}
+
+type TransfersExportErasRow struct {
+	Line string
+	A    int64
+	B    int64
+}
+
+func (q *Queries) TransfersExportEras(ctx context.Context, arg TransfersExportErasParams) ([]TransfersExportErasRow, error) {
+	rows, err := q.db.Query(ctx, transfersExportEras,
+		arg.UserID,
+		arg.AfterA,
+		arg.AfterB,
+		arg.Page,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TransfersExportErasRow
+	for rows.Next() {
+		var i TransfersExportErasRow
+		if err := rows.Scan(&i.Line, &i.A, &i.B); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const transfersExportFollows = `-- name: TransfersExportFollows :many
 select json_build_object('type', 'follow', 'username', u.username, 'created_at', extract(epoch from f.created_at)::bigint)::text as line, f.id as a, 0::bigint as b
 from (select id, follower_id, followed_id, created_at, follower_id as user_id from follows) f join users u on u.id = f.followed_id and not u.is_private
@@ -240,9 +283,11 @@ func (q *Queries) TransfersExportFollows(ctx context.Context, arg TransfersExpor
 }
 
 const transfersExportPictures = `-- name: TransfersExportPictures :many
-select json_build_object('type', 'picture', 'kind', p.kind)::text as line, (case p.kind when 'avatar' then 1 else 2 end)::bigint as a, 0::bigint as b, p.key, p.image
-from profile_images p
-where p.user_id = $1::bigint and ((case p.kind when 'avatar' then 1 else 2 end)::bigint, 0::bigint) > (coalesce($2::bigint, 0), coalesce($3::bigint, 0)) order by (case p.kind when 'avatar' then 1 else 2 end)::bigint limit $4::bigint
+select json_build_object('type', 'picture', 'kind', case when p.era_id is null then p.kind else 'era' end, 'era', (select e.title from eras e where e.id = p.era_id))::text as line,
+  p.place as a, 0::bigint as b, p.key, p.image
+from (select user_id, kind, key, image, digest, color, substring(kind from '^era-([0-9]+)$')::bigint as era_id,
+  (case kind when 'avatar' then 1 when 'banner' then 2 else 2 + substring(kind from '^era-([0-9]+)$')::bigint end)::bigint as place from profile_images) p
+where p.user_id = $1::bigint and (p.place, 0::bigint) > (coalesce($2::bigint, 0), coalesce($3::bigint, 0)) order by p.place limit $4::bigint
 `
 
 type TransfersExportPicturesParams struct {
@@ -260,6 +305,7 @@ type TransfersExportPicturesRow struct {
 	Image []byte
 }
 
+// The banners of eras come after the two of the profile.
 func (q *Queries) TransfersExportPictures(ctx context.Context, arg TransfersExportPicturesParams) ([]TransfersExportPicturesRow, error) {
 	rows, err := q.db.Query(ctx, transfersExportPictures,
 		arg.UserID,

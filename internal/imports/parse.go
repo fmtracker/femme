@@ -142,7 +142,7 @@ type raw struct {
 func (r *raw) entry() (entry, error) {
 	if r.Type != nil {
 		switch *r.Type {
-		case "user", "picture", "shout", "follow", "playlist", "pin":
+		case "user", "picture", "shout", "follow", "playlist", "pin", "era":
 			// Who someone is and knows stays with the account.
 			return entry{}, nil
 		case "scrobble":

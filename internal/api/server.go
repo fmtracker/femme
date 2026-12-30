@@ -76,6 +76,7 @@ func (s *Server) routes() http.Handler {
 	s.userRoutes(router)
 	s.profileRoutes(router)
 	s.pinRoutes(router)
+	s.eraRoutes(router)
 	s.followRoutes(router)
 	s.playlistRoutes(router)
 	s.scrobbleRoutes(router)

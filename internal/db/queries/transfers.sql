@@ -38,9 +38,12 @@ from covers c join tracks t on t.id = c.track_id join artists a on a.id = t.arti
 where c.user_id = @user_id::bigint and (c.track_id, 0::bigint) > (coalesce(sqlc.narg('after_a')::bigint, 0), coalesce(sqlc.narg('after_b')::bigint, 0)) order by c.track_id limit @page::bigint;
 
 -- name: TransfersExportPictures :many
-select json_build_object('type', 'picture', 'kind', p.kind)::text as line, (case p.kind when 'avatar' then 1 else 2 end)::bigint as a, 0::bigint as b, p.key, p.image
-from profile_images p
-where p.user_id = @user_id::bigint and ((case p.kind when 'avatar' then 1 else 2 end)::bigint, 0::bigint) > (coalesce(sqlc.narg('after_a')::bigint, 0), coalesce(sqlc.narg('after_b')::bigint, 0)) order by (case p.kind when 'avatar' then 1 else 2 end)::bigint limit @page::bigint;
+-- The banners of eras come after the two of the profile.
+select json_build_object('type', 'picture', 'kind', case when p.era_id is null then p.kind else 'era' end, 'era', (select e.title from eras e where e.id = p.era_id))::text as line,
+  p.place as a, 0::bigint as b, p.key, p.image
+from (select *, substring(kind from '^era-([0-9]+)$')::bigint as era_id,
+  (case kind when 'avatar' then 1 when 'banner' then 2 else 2 + substring(kind from '^era-([0-9]+)$')::bigint end)::bigint as place from profile_images) p
+where p.user_id = @user_id::bigint and (p.place, 0::bigint) > (coalesce(sqlc.narg('after_a')::bigint, 0), coalesce(sqlc.narg('after_b')::bigint, 0)) order by p.place limit @page::bigint;
 
 -- name: TransfersExportShouts :many
 -- A private profile looks like a missing one here too.
@@ -79,3 +82,7 @@ select json_build_object('type', 'pin', 'kind', case when p.track_id is null the
   p.position::bigint as a, 0::bigint as b
 from pins p left join tracks t on t.id = p.track_id left join albums al on al.id = p.album_id join artists a on a.id = coalesce(t.artist_id, al.artist_id)
 where p.user_id = @user_id::bigint and (p.position::bigint, 0::bigint) > (coalesce(sqlc.narg('after_a')::bigint, -1), coalesce(sqlc.narg('after_b')::bigint, 0)) order by p.position limit @page::bigint;
+
+-- name: TransfersExportEras :many
+select json_build_object('type', 'era', 'title', e.title, 'note', e.note, 'from_day', e.from_day, 'to_day', e.to_day, 'color', e.color)::text as line, e.id as a, 0::bigint as b
+from eras e where e.user_id = @user_id::bigint and (e.id, 0::bigint) > (coalesce(sqlc.narg('after_a')::bigint, 0), coalesce(sqlc.narg('after_b')::bigint, 0)) order by e.id limit @page::bigint;

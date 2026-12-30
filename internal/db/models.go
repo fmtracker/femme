@@ -6,6 +6,8 @@ package db
 
 import (
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type AdminLog struct {
@@ -103,6 +105,17 @@ type Cover struct {
 	Image   []byte
 	Size    int32
 	Digest  []byte
+}
+
+type Era struct {
+	ID        int64
+	UserID    int64
+	Title     string
+	Note      *string
+	FromDay   pgtype.Date
+	ToDay     pgtype.Date
+	Color     *string
+	CreatedAt time.Time
 }
 
 type Follow struct {
