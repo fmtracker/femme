@@ -1482,6 +1482,64 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/badges":
+    get:
+      operationId: listBadges
+      summary: "The badges someone shows"
+      description: "What their plays earned them, worked out at most once an hour. The user also gets those they do not show."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Badge"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/me/badges":
+    put:
+      operationId: showBadges
+      summary: Choose the badges on your profile
+      description: "Needs a session token. Until then the first three show, and an empty list shows none."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["shown"]
+              properties:
+                shown:
+                  type: array
+                  maxItems: 3
+                  uniqueItems: true
+                  description: "In this order. One that is not earned shows once it is."
+                  items:
+                    "$ref": "#/components/schemas/BadgeKind"
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
   "/v1/users/{username}/eras":
     get:
       operationId: listEras
@@ -5816,7 +5874,7 @@ components:
       properties:
         type:
           type: string
-          enum: ["song", "shelf", "about", "shouts", "plays", "stats", "artists", "albums", "tracks", "clock", "genres", "countries", "year", "weekdays", "loved", "playlists", "eras"]
+          enum: ["song", "shelf", "about", "shouts", "plays", "stats", "artists", "albums", "tracks", "clock", "genres", "countries", "year", "weekdays", "loved", "playlists", "eras", "emblem"]
         width:
           type: string
           enum: ["full", "wide", "half", "narrow"]
@@ -5857,6 +5915,26 @@ components:
         color:
           type: ["string", "null"]
           description: "A color such as #ffb454, but not #000000 or #ffffff. Null for that of its picture"
+    BadgeKind:
+      type: string
+      enum: ["early", "streak", "devoted", "plays", "artists", "countries"]
+      description: "early: artists played at least 10 times, and first when fewer than 100 others here had, of whom there are at least 100 now. streak: days in a row with a play, by UTC. devoted: plays of one artist. plays, artists and countries: how many."
+    Badge:
+      type: object
+      required: ["kind", "value", "artist", "shown"]
+      properties:
+        kind:
+          "$ref": "#/components/schemas/BadgeKind"
+        value:
+          type: integer
+          description: "The step reached, such as 365 days. For early, how many artists."
+        artist:
+          description: "Of devoted, and of early the one played most"
+          oneOf:
+            - "$ref": "#/components/schemas/Named"
+            - type: "null"
+        shown:
+          type: boolean
     Era:
       type: object
       required: ["id", "title", "note", "from", "to", "color", "banner", "plays", "albums"]

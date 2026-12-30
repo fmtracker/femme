@@ -207,3 +207,43 @@ func TestStoppingAWorkerDuringARefreshIsNotAFailedRefresh(t *testing.T) {
 	}
 	a.Expect(1, "select count(*) from users where taste_dirty and taste_refreshed_at is null")
 }
+
+func TestBadgesTellTheStepsReachedAndWhoWasEarly(t *testing.T) {
+	a := apptest.Start(t, nil)
+	xyz(t, a)
+	first, late := a.User("first"), a.User("late")
+	badge := "select coalesce(max(value), 0) from badges where user_id = $1 and kind = $2"
+	// plays gives a user that many plays of the artist's song, one each day backwards.
+	plays := func(user int64, artist string, times int) {
+		t.Helper()
+		a.Exec(`insert into scrobbles (user_id, track_id, listened_at, source)
+			select $1, t.id, timestamptz '2020-06-01 12:00Z' - n * interval '1 day', 'native' from tracks t, generate_series(1, $3::int) n where t.title = $2 || ' song'`, user, artist, times)
+	}
+	plays(first, "X", 99)
+	refresh(t, a, first)
+	a.Expect(30, badge, first, "streak")
+	plays(first, "Y", 100)
+	refresh(t, a, first)
+	a.Expect(100, badge, first, "streak")
+	a.Expect(0, badge, first, "devoted")
+
+	// 99 others are not enough, and a private one does not count.
+	a.Exec("insert into users (username, username_key, password_hash, is_private) select 'fan' || n, 'fan' || n, 'unused', n = 100 from generate_series(1, 100) n")
+	a.Exec(`insert into scrobbles (user_id, track_id, listened_at, source)
+		select u.id, t.id, '2001-01-01', 'native' from users u, tracks t where u.username like 'fan%' and t.title = 'X song'`)
+	refresh(t, a, first)
+	a.Expect(0, badge, first, "early")
+	a.Exec("update users set is_private = false")
+	plays(late, "X", 600)
+	refresh(t, a, first, late)
+	// The others claim to have played it in 2001, but their plays arrived later.
+	a.Expect(1, badge, first, "early")
+	a.Expect(0, badge, late, "early")
+	a.Expect(500, badge, late, "devoted")
+	a.Expect(365, badge, late, "streak")
+	a.Expect(1, "select count(*) from badges b join artists a on a.id = b.artist_id where b.kind = 'early' and a.name = 'X'")
+
+	a.Exec("delete from scrobbles where user_id = $1", first)
+	refresh(t, a, first)
+	a.Expect(0, "select count(*) from badges where user_id = $1", first)
+}

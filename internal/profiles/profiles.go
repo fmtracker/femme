@@ -61,7 +61,7 @@ type Block string
 func (Block) Names() []string {
 	return []string{
 		"song", "shelf", "about", "shouts", "plays", "stats", "artists", "albums", "tracks", "clock",
-		"genres", "countries", "year", "weekdays", "loved", "playlists", "eras",
+		"genres", "countries", "year", "weekdays", "loved", "playlists", "eras", "emblem",
 	}
 }
 

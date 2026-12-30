@@ -66,6 +66,8 @@ func TestTheServedOpenAPIDocumentCoversEveryRoute(t *testing.T) {
 		"/v1/me/loves/{kind}/{id}",
 		"/v1/users/{username}/loves",
 		"/v1/me/pins",
+		"/v1/me/badges",
+		"/v1/users/{username}/badges",
 		"/v1/users/{username}/pins",
 		"/v1/admin/users/{username}/pins",
 		"/v1/art/covers/{key}",

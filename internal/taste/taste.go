@@ -28,7 +28,7 @@ func Similarity(ctx context.Context, q *db.Queries, a, b int64) (*float64, error
 	return q.TasteSimilarity(ctx, db.TasteSimilarityParams{A: a, B: b, MinPlays: minPlays})
 }
 
-// Refresh recomputes the user's vectors, neighbours and recommendations in one transaction.
+// Refresh recomputes the user's vectors, neighbours, recommendations and badges in one transaction.
 func Refresh(ctx context.Context, a *app.App, userID int64) error {
 	conn, err := a.Acquire(ctx)
 	if err != nil {
@@ -61,6 +61,12 @@ func Refresh(ctx context.Context, a *app.App, userID int64) error {
 		return err
 	}
 	if err := storeRecommendations(ctx, q, userID); err != nil {
+		return err
+	}
+	if err := q.BadgesClear(ctx, userID); err != nil {
+		return err
+	}
+	if err := q.BadgesStore(ctx, userID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
