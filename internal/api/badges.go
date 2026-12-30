@@ -17,12 +17,12 @@ func (s *Server) badgeRoutes(router gin.IRoutes) {
 
 const maxShownBadges = 3
 
-// badgeKind is a feat. BadgesStore tells what earns each.
+// badgeKind is a feat. BadgesStore tells what earns each, and BadgesOf who is a developer or was in the beta.
 type badgeKind string
 
 // Names lists the kinds, the rarest first.
 func (badgeKind) Names() []string {
-	return []string{"early", "streak", "devoted", "plays", "artists", "countries"}
+	return []string{"developer", "beta", "early", "streak", "devoted", "plays", "artists", "countries"}
 }
 
 // listBadges answers those shown in their order. Only the user also sees the others.

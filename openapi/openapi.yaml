@@ -5975,8 +5975,8 @@ components:
           enum: ["standard", "glass", "outline"]
     BadgeKind:
       type: string
-      enum: ["early", "streak", "devoted", "plays", "artists", "countries"]
-      description: "early: artists played at least 10 times, and first when fewer than 100 others here had, of whom there are at least 100 now. streak: days in a row with a play, by UTC. devoted: plays of one artist. plays, artists and countries: how many."
+      enum: ["developer", "beta", "early", "streak", "devoted", "plays", "artists", "countries"]
+      description: "developer: owns the site. beta: joined on 25 or 26 December 2026, by UTC. early: artists played at least 10 times, and first when fewer than 100 others here had, of whom there are at least 100 now. streak: days in a row with a play, by UTC. devoted: plays of one artist. plays, artists and countries: how many."
     Badge:
       type: object
       required: ["kind", "value", "artist", "shown"]
@@ -5985,7 +5985,7 @@ components:
           "$ref": "#/components/schemas/BadgeKind"
         value:
           type: integer
-          description: "The step reached, such as 365 days. For early, how many artists."
+          description: "The step reached, such as 365 days. For early, how many artists. For developer and beta, 1."
         artist:
           description: "Of devoted, and of early the one played most"
           oneOf:
