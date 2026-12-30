@@ -70,17 +70,6 @@ func (q *Queries) APIStatsConnections(ctx context.Context, userID int64) ([]APIS
 	return items, nil
 }
 
-const aPIStatsKnowsZone = `-- name: APIStatsKnowsZone :one
-select exists(select 1 from pg_catalog.pg_timezone_names where name = $1::text)
-`
-
-func (q *Queries) APIStatsKnowsZone(ctx context.Context, tz string) (bool, error) {
-	row := q.db.QueryRow(ctx, aPIStatsKnowsZone, tz)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const aPIStatsLook = `-- name: APIStatsLook :one
 select display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'banner')::varchar as banner,
@@ -130,4 +119,28 @@ func (q *Queries) APIStatsLook(ctx context.Context, userID int64) (APIStatsLookR
 		&i.ThemeBy,
 	)
 	return i, err
+}
+
+const aPIStatsZones = `-- name: APIStatsZones :many
+select name::text from pg_catalog.pg_timezone_names
+`
+
+func (q *Queries) APIStatsZones(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, aPIStatsZones)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

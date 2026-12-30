@@ -14,16 +14,15 @@ const apiScrobblesHistory = `-- name: ApiScrobblesHistory :many
 select s.id, s.listened_at, a.id as artist_id, a.name as artist, t.id as track_id, t.title, al.id as album_id, al.title as album, s.client, s.source,
   exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id) as loved,
   (select '/v1/art/covers/' || c.key from covers c where c.user_id = s.user_id and c.track_id = s.track_id)::varchar as cover
-from scrobbles s
-join tracks t on t.id = s.track_id
-join artists a on a.id = t.artist_id
-left join albums al on al.id = s.album_id
-where s.user_id = $1
+from (select id, user_id, track_id, album_id, listened_at, duration_ms, played_ms, client, source, created_at from scrobbles s where s.user_id = $1
  and s.listened_at >= coalesce(to_timestamp($2::bigint), '-infinity')
  and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity')
  and ($4::timestamptz is null or (s.listened_at, s.id) < ($4::timestamptz, $5::bigint))
+ order by s.listened_at desc, s.id desc limit $6::bigint) s
+join tracks t on t.id = s.track_id
+join artists a on a.id = t.artist_id
+left join albums al on al.id = s.album_id
 order by s.listened_at desc, s.id desc
-limit $6::bigint
 `
 
 type ApiScrobblesHistoryParams struct {
@@ -50,6 +49,7 @@ type ApiScrobblesHistoryRow struct {
 	Cover      *string
 }
 
+// The page is cut before the joins, or the planner reads everyone's loves for it.
 func (q *Queries) ApiScrobblesHistory(ctx context.Context, arg ApiScrobblesHistoryParams) ([]ApiScrobblesHistoryRow, error) {
 	rows, err := q.db.Query(ctx, apiScrobblesHistory,
 		arg.UserID,

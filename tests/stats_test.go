@@ -180,6 +180,41 @@ func TestTopListsOrderByPlaysThenName(t *testing.T) {
 	equal(t, 1, years[0].Plays)
 }
 
+func TestAPlayWithoutADurationTakesThatOfItsTrack(t *testing.T) {
+	s := start(t, nil)
+	user := s.User("ibex")
+	seedStats(s, user)
+	s.submit(user, catalog.Submission{Artist: "Portishead", Title: "Roads", ListenedAt: newYear + 5*day})
+	s.Exec("update tracks set duration_ms = 100_000 where title in ('Roads', 'Glory Box')")
+	s.Exec("update tracks set release_year = 1994")
+	s.Exec("update artists set country = 'GB'")
+	s.Exec("insert into genres (name) values ('trip hop')")
+	s.Exec("insert into track_genres select t.id, g.id, 1 from tracks t, genres g")
+
+	// Roads was played once for 305 s and once for as long as the track, which Glory Box was too.
+	const all = 2*321_000 + 305_000 + 2*100_000
+	got := read[summary](s, "/v1/users/ibex/stats/summary", "")
+	equal(t, 5, got.Plays)
+	equal(t, all, got.ListeningMs)
+	equal(t, 0, got.UnknownDurationPlays)
+	equal(t, 2, got.Albums)
+	equal(t, 3, got.Tracks)
+	for list, want := range map[string]struct{ plays, ms int64 }{
+		"artists": {3, 505_000}, "albums": {2, 405_000}, "tracks": {2, 642_000}, "genres": {5, all}, "countries": {5, all}, "years": {5, all},
+	} {
+		first := read[struct {
+			Items []struct {
+				Plays                int64 `json:"plays"`
+				ListeningMs          int64 `json:"listening_ms"`
+				UnknownDurationPlays int64 `json:"unknown_duration_plays"`
+			} `json:"items"`
+		}](s, "/v1/users/ibex/top/"+list, "").Items[0]
+		equal(t, want.plays, first.Plays)
+		equal(t, want.ms, first.ListeningMs)
+		equal(t, 0, first.UnknownDurationPlays)
+	}
+}
+
 func TestActivityIsBucketedInTheRequestedTimeZone(t *testing.T) {
 	s := start(t, nil)
 	seedStats(s, s.User("jay"))

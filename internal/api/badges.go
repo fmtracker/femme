@@ -15,7 +15,8 @@ func (s *Server) badgeRoutes(router gin.IRoutes) {
 	router.PUT("/v1/me/badges", s.handle(showBadges))
 }
 
-const maxShownBadges = 3
+// usualBadges is how many show for whoever has not chosen.
+const usualBadges = 3
 
 // badgeKind is a feat. BadgesStore tells what earns each, and BadgesOf who is a developer or was in the beta.
 type badgeKind string
@@ -67,7 +68,7 @@ func listBadges(r *Request) error {
 	}
 	for _, kind := range (badgeKind("")).Names() {
 		if !slices.Contains(chosen, kind) {
-			add(kind, chosen == nil && len(items) < maxShownBadges)
+			add(kind, chosen == nil && len(items) < usualBadges)
 		}
 	}
 	if !isOwner(*user, caller) {
@@ -86,9 +87,6 @@ func showBadges(r *Request) error {
 	}
 	if !r.Parse(&body) || body.Shown == nil {
 		return r.Fail(CodeInvalidRequest, "expected shown, a list of kinds of badges")
-	}
-	if len(body.Shown) > maxShownBadges {
-		return r.Fail(CodeInvalidRequest, "at most %d badges show", maxShownBadges)
 	}
 	kinds := []string{}
 	for _, kind := range body.Shown {

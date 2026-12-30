@@ -1557,7 +1557,6 @@ paths:
               properties:
                 shown:
                   type: array
-                  maxItems: 3
                   uniqueItems: true
                   description: "In this order. One that is not earned shows once it is."
                   items:
@@ -1571,6 +1570,36 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "403":
           "$ref": "#/components/responses/Forbidden"
+  "/v1/users/{username}/milestones":
+    get:
+      operationId: listMilestones
+      summary: "The plays that were milestones, latest first"
+      description: "The 1st, 100th, 500th, 1,000th, 2,500th, 5,000th, 10,000th, 25,000th and every 50,000th play, in the order they were listened to. Plays that are added to or deleted from the past move them."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items", "next"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Milestone"
+                  next:
+                    type: integer
+                    description: How many plays the next one takes
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/users/{username}/eras":
     get:
       operationId: listEras
@@ -5993,6 +6022,23 @@ components:
             - type: "null"
         shown:
           type: boolean
+    Milestone:
+      type: object
+      required: ["plays", "listened_at", "artist", "track", "album"]
+      properties:
+        plays:
+          type: integer
+          description: "Which play it was, such as 1000"
+        listened_at:
+          type: integer
+        artist:
+          "$ref": "#/components/schemas/Named"
+        track:
+          "$ref": "#/components/schemas/Titled"
+        album:
+          oneOf:
+            - "$ref": "#/components/schemas/Titled"
+            - type: "null"
     Era:
       type: object
       required: ["id", "title", "note", "from", "to", "color", "banner", "plays", "albums"]

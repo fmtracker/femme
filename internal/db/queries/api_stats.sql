@@ -1,5 +1,5 @@
--- name: APIStatsKnowsZone :one
-select exists(select 1 from pg_catalog.pg_timezone_names where name = @tz::text);
+-- name: APIStatsZones :many
+select name::text from pg_catalog.pg_timezone_names;
 
 -- name: APIStatsLook :one
 select display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,

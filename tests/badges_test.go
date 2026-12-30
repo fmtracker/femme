@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestAProfileShowsUpToThreeBadgesAndKeepsTheOthersToItself(t *testing.T) {
+func TestAProfileShowsTheBadgesItsUserChoseAndKeepsTheOthersToItself(t *testing.T) {
 	s := start(t, nil)
 	ada, bob := s.user("ada"), s.user("bob")
 	kinds := func(token string) string {
@@ -48,9 +48,11 @@ func TestAProfileShowsUpToThreeBadgesAndKeepsTheOthersToItself(t *testing.T) {
 	s.want(204, show(ada.token, []string{"countries", "early", "streak"}))
 	equal(t, "countries streak", kinds(bob.token))
 	equal(t, "countries streak (devoted=Burial) (plays)", kinds(ada.token))
-	for _, bad := range []any{nil, []string{"nice"}, []string{"plays", "plays"}, []string{"early", "streak", "plays", "artists"}} {
+	for _, bad := range []any{nil, []string{"nice"}, []string{"plays", "plays"}} {
 		s.want(400, show(ada.token, bad))
 	}
+	s.want(204, show(ada.token, []string{"countries", "plays", "devoted", "streak"}))
+	equal(t, "countries plays devoted=Burial streak", kinds(bob.token))
 	s.want(401, show("", []string{}))
 	s.want(204, show(ada.token, []string{}))
 	equal(t, "", kinds(bob.token))

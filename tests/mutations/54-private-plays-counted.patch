@@ -1,30 +1,30 @@
 Expect-fail: TestPrivateListenersAreNeitherCountedNorNamed
 --- a/internal/db/charts.sql.go
 +++ b/internal/db/charts.sql.go
-@@ -11,7 +11,7 @@
- 
+@@ -12,7 +12,7 @@
  const chartsAlbums = `-- name: ChartsAlbums :many
- select al.id, al.title as name, a.name::varchar as artist, count(*) as plays, count(distinct s.user_id) as listeners
--from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id join albums al on al.id = s.album_id join artists a on a.id = al.artist_id
-+from scrobbles s join tracks t on t.id = s.track_id join albums al on al.id = s.album_id join artists a on a.id = al.artist_id
- where s.listened_at >= now() - make_interval(days => $1::int)
- group by al.id, a.id order by 5 desc, 4 desc, al.title_key, al.id limit $3::bigint offset $2::bigint
- `
-@@ -59,7 +59,7 @@
- const chartsArtists = `-- name: ChartsArtists :many
+ with counted as (
+   select s.album_id as id, count(*) as plays, count(distinct s.user_id) as listeners
+-  from scrobbles s join users u on u.id = s.user_id and not u.is_private
++  from scrobbles s
+   where s.listened_at >= now() - make_interval(days => $3::int) and s.album_id is not null
+   group by s.album_id)
+ select al.id, al.title as name, a.name::varchar as artist, c.plays, c.listeners
+@@ -64,7 +64,7 @@
  
- select a.id, a.name, null::varchar as artist, count(*) as plays, count(distinct s.user_id) as listeners
--from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
-+from scrobbles s join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
- where s.listened_at >= now() - make_interval(days => $1::int)
- group by a.id order by 5 desc, 4 desc, a.name_key, a.id limit $3::bigint offset $2::bigint
- `
-@@ -107,7 +107,7 @@
- 
+ with counted as (
+   select t.artist_id as id, count(*) as plays, count(distinct s.user_id) as listeners
+-  from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id
++  from scrobbles s join tracks t on t.id = s.track_id
+   where s.listened_at >= now() - make_interval(days => $3::int)
+   group by t.artist_id)
+ select a.id, a.name, null::varchar as artist, c.plays, c.listeners
+@@ -117,7 +117,7 @@
  const chartsTracks = `-- name: ChartsTracks :many
- select t.id, t.title as name, a.name::varchar as artist, count(*) as plays, count(distinct s.user_id) as listeners
--from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
-+from scrobbles s join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
- where s.listened_at >= now() - make_interval(days => $1::int)
- group by t.id, a.id order by 5 desc, 4 desc, t.title_key, t.id limit $3::bigint offset $2::bigint
- `
+ with counted as (
+   select s.track_id as id, count(*) as plays, count(distinct s.user_id) as listeners
+-  from scrobbles s join users u on u.id = s.user_id and not u.is_private
++  from scrobbles s
+   where s.listened_at >= now() - make_interval(days => $3::int)
+   group by s.track_id)
+ select t.id, t.title as name, a.name::varchar as artist, c.plays, c.listeners

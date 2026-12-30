@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -101,8 +102,18 @@ func CheckSchema(ctx context.Context, pool *pgxpool.Pool, files fs.FS) error {
 type advisoryLock struct{}
 
 func (advisoryLock) SessionLock(ctx context.Context, conn *sql.Conn) error {
-	_, err := conn.ExecContext(ctx, "select pg_advisory_lock(72177)")
-	return err
+	for {
+		// A query that waits for the lock has a snapshot, which an index that is built concurrently waits for in turn.
+		var locked bool
+		if err := conn.QueryRowContext(ctx, "select pg_try_advisory_lock(72177)").Scan(&locked); err != nil || locked {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func (advisoryLock) SessionUnlock(ctx context.Context, conn *sql.Conn) error {

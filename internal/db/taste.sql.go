@@ -205,11 +205,10 @@ ab as (
     ) counted group by artist_id order by sum(n) desc, artist_id limit 200) top),
 ga as (
   select genre_id, (w / sqrt(sum(w * w) over ()))::real as weight from (select genre_id, sum(part) as w from (
-      select tg.genre_id, p.n * tg.votes::float8 / tg.total as part from (
-        select s.track_id, count(*) as n from scrobbles s where s.user_id = $1::bigint and s.listened_at > now() - interval '365 days' group by s.track_id
-        union all select item_id, 10 from loves where kind = 'tracks' and user_id = $1::bigint) p
-      join (select track_id, genre_id, votes, sum(votes) over (partition by track_id) as total from track_genres) tg
-        on tg.track_id = p.track_id
+      select tg.genre_id, p.n * tg.votes::float8 / sum(tg.votes) over (partition by p.track_id, p.loved) as part from (
+        select s.track_id, false as loved, count(*) as n from scrobbles s where s.user_id = $1::bigint and s.listened_at > now() - interval '365 days' group by s.track_id
+        union all select item_id, true, 10 from loves where kind = 'tracks' and user_id = $1::bigint) p
+      join track_genres tg on tg.track_id = p.track_id
       -- Albums have no genres of their own, so a loved one counts for its artist's.
       union all select ag.genre_id, 10 * ag.votes::float8 / (select sum(votes) from artist_genres where artist_id = ag.artist_id) from (
         select l.kind, coalesce(al.artist_id, t.artist_id, l.item_id) as artist_id from loves l
@@ -219,11 +218,10 @@ ga as (
     ) parts group by genre_id) sums),
 gb as (
   select genre_id, (w / sqrt(sum(w * w) over ()))::real as weight from (select genre_id, sum(part) as w from (
-      select tg.genre_id, p.n * tg.votes::float8 / tg.total as part from (
-        select s.track_id, count(*) as n from scrobbles s where s.user_id = $3::bigint and s.listened_at > now() - interval '365 days' group by s.track_id
-        union all select item_id, 10 from loves where kind = 'tracks' and user_id = $3::bigint) p
-      join (select track_id, genre_id, votes, sum(votes) over (partition by track_id) as total from track_genres) tg
-        on tg.track_id = p.track_id
+      select tg.genre_id, p.n * tg.votes::float8 / sum(tg.votes) over (partition by p.track_id, p.loved) as part from (
+        select s.track_id, false as loved, count(*) as n from scrobbles s where s.user_id = $3::bigint and s.listened_at > now() - interval '365 days' group by s.track_id
+        union all select item_id, true, 10 from loves where kind = 'tracks' and user_id = $3::bigint) p
+      join track_genres tg on tg.track_id = p.track_id
       -- Albums have no genres of their own, so a loved one counts for its artist's.
       union all select ag.genre_id, 10 * ag.votes::float8 / (select sum(votes) from artist_genres where artist_id = ag.artist_id) from (
         select l.kind, coalesce(al.artist_id, t.artist_id, l.item_id) as artist_id from loves l

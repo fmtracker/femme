@@ -17,8 +17,8 @@ order by n.score desc, u.username_key;
 
 -- name: DiscoveryShared :many
 -- What both play a lot comes first, so the fewer plays of the two count.
-with mine as (select t.artist_id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id where s.user_id = @user_id group by 1),
-theirs as (select t.artist_id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id where s.user_id = @other_id group by 1)
+with mine as (select t.artist_id, sum(p.plays) as plays from (select s.track_id, count(*) as plays from scrobbles s where s.user_id = @user_id group by 1) p join tracks t on t.id = p.track_id group by 1),
+theirs as (select t.artist_id, sum(p.plays) as plays from (select s.track_id, count(*) as plays from scrobbles s where s.user_id = @other_id group by 1) p join tracks t on t.id = p.track_id group by 1)
 select a.id, a.name, count(*) over () as total
 from mine join theirs using (artist_id) join artists a on a.id = mine.artist_id
 order by least(mine.plays, theirs.plays) desc, mine.plays + theirs.plays desc, a.name_key limit 6;

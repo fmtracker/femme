@@ -28,6 +28,7 @@ type Server struct {
 	streams   streams
 	fetches   fetches
 	transfers transfers
+	zones     zones
 	// largeBodies limits the bodies over smallBody at once, from the read to the end of the request:
 	// anyone can send one, and a few hundred would take all the memory of a small server.
 	largeBodies app.Slots
@@ -78,6 +79,7 @@ func (s *Server) routes() http.Handler {
 	s.pinRoutes(router)
 	s.eraRoutes(router)
 	s.badgeRoutes(router)
+	s.milestoneRoutes(router)
 	s.followRoutes(router)
 	s.playlistRoutes(router)
 	s.scrobbleRoutes(router)

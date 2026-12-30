@@ -66,9 +66,10 @@ select al.id, al.title, a.id as artist_id, a.name as artist, al.mbid::varchar as
 from albums al join artists a on a.id = al.artist_id where al.id = @id;
 
 -- name: APICatalogAlbumGenres :many
--- Albums have no genres of their own: these are the votes of the tracks played from it.
-select g.id, g.name, sum(tg.votes)::bigint as votes from track_genres tg join genres g on g.id = tg.genre_id
-where tg.track_id in (select track_id from scrobbles where album_id = @id::bigint)
+-- Albums have no genres of their own: these are the votes of the tracks played from it. The offset keeps the
+-- planner from reading the genres of every track when an album has many plays.
+select g.id, g.name, sum(tg.votes)::bigint as votes from (select distinct track_id from scrobbles where album_id = @id::bigint) s
+cross join lateral (select genre_id, votes from track_genres where track_id = s.track_id offset 0) tg join genres g on g.id = tg.genre_id
 group by g.id order by 3 desc, g.name limit 10;
 
 -- name: APICatalogTrack :one
