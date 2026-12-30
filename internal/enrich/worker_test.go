@@ -15,6 +15,7 @@ import (
 )
 
 func TestTwoWorkersMakeOneSetOfCalls(t *testing.T) {
+	hold := make(chan struct{})
 	var routes []apptest.Route
 	for _, route := range [][2]string{
 		{"/ws/2/genre/all?limit=100&offset=0&", "genres"},
@@ -27,7 +28,7 @@ func TestTwoWorkersMakeOneSetOfCalls(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		routes = append(routes, apptest.Route{Match: route[0], Body: string(body)})
+		routes = append(routes, apptest.Route{Match: route[0], Body: string(body), Hold: hold})
 	}
 	routes = append(routes, apptest.Route{Match: "/ws/2/genre/all", Body: `{"genres":[],"genre-count":2232}`})
 	server := apptest.StartUpstream(t, routes...)
@@ -46,6 +47,20 @@ func TestTwoWorkersMakeOneSetOfCalls(t *testing.T) {
 			done <- worker.Run(ctx, a.App, worker.Options{Idle: 20 * time.Millisecond, LockRetry: 20 * time.Millisecond})
 		}()
 	}
+	// One worker waits for its first answer until the other was refused the lock twice, or has called too.
+	const genres = "/ws/2/genre/all?limit=100&offset=0&"
+	refused := map[int64]bool{}
+	for ctx.Err() == nil && len(refused) < 2 && server.Count(genres) < 2 {
+		if server.Count(genres) == 1 {
+			// Whoever has the lock went on to other queries. When this one ran last tells the tries apart.
+			if at := a.Count(`select coalesce(max(extract(epoch from query_start) * 1000000), 0)::bigint from pg_stat_activity
+				where datname = current_database() and query like '-- name: WorkerLock %'`); at > 0 {
+				refused[at] = true
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(hold)
 	for ctx.Err() == nil && a.Count("select count(*) from artists where enrich_state = 'done' and country = 'GB'") == 0 {
 		time.Sleep(20 * time.Millisecond)
 	}

@@ -22,6 +22,8 @@ type Route struct {
 	// Times is how many requests this route answers before later routes take over; 0 is no limit.
 	Times      int
 	RetryAfter string
+	// Hold keeps the answer back until it is closed.
+	Hold <-chan struct{}
 }
 
 // Seen is a request that arrived.
@@ -52,6 +54,9 @@ func StartUpstream(t testing.TB, routes ...Route) *Upstream {
 func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	route := u.take(Seen{Target: r.RequestURI, UserAgent: r.UserAgent(), Body: string(body), At: time.Now()})
+	if route.Hold != nil {
+		<-route.Hold
+	}
 	if route.ContentType == "" {
 		route.ContentType = "application/json"
 	}
