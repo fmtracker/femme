@@ -86,8 +86,9 @@ select display_name, (select '/v1/art/profiles/' || i.key from profile_images i 
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'banner')::varchar as banner,
   about, (case accent when 'banner' then (select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner') when 'cover' then null when 'week' then null else accent end)::varchar as accent_color,
   (case when accent in ('cover', 'week') then accent end)::varchar as accent_from,
-  country, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client, layout
-from users where id = $1
+  country, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client, layout,
+  theme, (select o.username from users o where o.id = users.theme_by and not o.is_private)::varchar as theme_by
+from users where users.id = $1
 `
 
 type APIStatsLookRow struct {
@@ -104,6 +105,8 @@ type APIStatsLookRow struct {
 	WidgetCover      bool
 	WidgetClient     bool
 	Layout           []byte
+	Theme            []byte
+	ThemeBy          *string
 }
 
 func (q *Queries) APIStatsLook(ctx context.Context, userID int64) (APIStatsLookRow, error) {
@@ -123,6 +126,8 @@ func (q *Queries) APIStatsLook(ctx context.Context, userID int64) (APIStatsLookR
 		&i.WidgetCover,
 		&i.WidgetClient,
 		&i.Layout,
+		&i.Theme,
+		&i.ThemeBy,
 	)
 	return i, err
 }

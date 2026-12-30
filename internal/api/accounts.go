@@ -27,6 +27,7 @@ func (s *Server) accountRoutes(router gin.IRoutes) {
 	router.POST("/v1/auth/reset", s.handle(resetPassword))
 	router.GET("/v1/me", s.handle(showMe))
 	router.PATCH("/v1/me", s.handle(updateMe))
+	router.PUT("/v1/me/theme", s.handle(copyTheme))
 	router.DELETE("/v1/me", s.handle(deleteMe))
 	router.POST("/v1/me/password", s.handle(changePassword))
 	router.GET("/v1/me/tokens", s.handle(listTokens))
@@ -264,10 +265,11 @@ func updateMe(r *Request) error {
 		Widget      *widgetChanges `json:"widget"`
 		// Empty for the standard one.
 		Layout *[]profiles.Placed `json:"layout"`
+		Theme  *profiles.Theme    `json:"theme"`
 	}
 	var body changes
 	if !r.Parse(&body) || body == (changes{}) {
-		return r.Fail(CodeInvalidRequest, "expected is_private, username, display_name, about, accent, banner_color, country, widget or layout")
+		return r.Fail(CodeInvalidRequest, "expected is_private, username, display_name, about, accent, banner_color, country, widget, layout or theme, which has font, corners, texture and cards")
 	}
 	checked, err := r.checkProfile(profileChanges{
 		Username: body.Username, DisplayName: body.DisplayName, About: body.About, Accent: body.Accent, Country: body.Country,
@@ -332,12 +334,54 @@ func updateMe(r *Request) error {
 			return err
 		}
 	}
+	if body.Theme != nil {
+		var theme []byte
+		if *body.Theme != profiles.StandardTheme {
+			if theme, err = json.Marshal(*body.Theme); err != nil {
+				return err
+			}
+		}
+		if err := q.AccountsSetTheme(r.Ctx, db.AccountsSetThemeParams{ID: caller.UserID, Theme: theme}); err != nil {
+			return err
+		}
+	}
 	if body.IsPrivate != nil {
 		if err := setPrivacy(r, caller.UserID, *body.IsPrivate); err != nil {
 			return err
 		}
 	}
 	return respondWithAccount(r, caller.UserID)
+}
+
+// copyTheme gives the caller the look of someone else's profile, and keeps whose it was.
+func copyTheme(r *Request) error {
+	caller, err := r.Require(auth.AccessSession)
+	if err != nil || caller == nil {
+		return err
+	}
+	var body struct {
+		From string `json:"from"`
+	}
+	if !r.Parse(&body) {
+		return r.Fail(CodeInvalidRequest, "expected from, the username of who has the theme")
+	}
+	q := r.App.Queries()
+	other, err := findVisible(r.Ctx, q, body.From, caller)
+	if err != nil {
+		return err
+	}
+	if other == nil {
+		return r.Fail(CodeNotFound, "no such user")
+	}
+	copied, err := q.AccountsCopyTheme(r.Ctx, db.AccountsCopyThemeParams{ID: caller.UserID, OtherID: other.ID})
+	if err != nil {
+		return err
+	}
+	if copied == 0 {
+		return r.Fail(CodeInvalidRequest, "there is no theme of someone else to copy")
+	}
+	r.Status(http.StatusNoContent)
+	return nil
 }
 
 const colorRule = "a color is like #58bfff, but not pure black or white"

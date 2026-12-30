@@ -90,6 +90,42 @@ type Placed struct {
 	Visibility Visibility `json:"visibility" femme:"optional"`
 }
 
+// Font is what a profile is written in.
+type Font string
+
+// Names lists the fonts there are.
+func (Font) Names() []string { return []string{"standard", "serif", "mono"} }
+
+// Corners is the shape of what has corners.
+type Corners string
+
+// Names lists the shapes there are.
+func (Corners) Names() []string { return []string{"standard", "square", "round"} }
+
+// Texture is what lies behind a profile.
+type Texture string
+
+// Names lists the textures there are.
+func (Texture) Names() []string { return []string{"none", "dots", "lines", "grain"} }
+
+// Cards is how the panels of a profile look.
+type Cards string
+
+// Names lists the styles there are.
+func (Cards) Names() []string { return []string{"standard", "glass", "outline"} }
+
+// Theme is how a profile looks but for its colour. There is nothing to choose but these, so that every
+// profile can be read.
+type Theme struct {
+	Font    Font    `json:"font"`
+	Corners Corners `json:"corners"`
+	Texture Texture `json:"texture"`
+	Cards   Cards   `json:"cards"`
+}
+
+// StandardTheme is that of whoever has not chosen one.
+var StandardTheme = Theme{Font: "standard", Corners: "standard", Texture: "none", Cards: "standard"}
+
 // LayoutFor returns a stored layout as its user or anyone else may see it. Nil is the standard one.
 func LayoutFor(stored []byte, owner bool) (*[]Placed, error) {
 	if stored == nil {

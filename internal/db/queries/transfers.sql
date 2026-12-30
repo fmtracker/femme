@@ -1,5 +1,5 @@
 -- name: TransfersExportUser :many
-select json_build_object('type', 'user', 'username', username, 'display_name', display_name, 'about', about, 'accent', accent, 'country', country, 'widget', json_build_object('color', coalesce(widget_color, 'cover'), 'visualizer', widget_visualizer, 'background', widget_background, 'cover', widget_cover, 'client', widget_client, 'visibility', case when widget_hidden then 'me' else 'everyone' end), 'layout', layout, 'is_private', is_private, 'created_at', extract(epoch from created_at)::bigint)::text as line, id as a, 0::bigint as b
+select json_build_object('type', 'user', 'username', username, 'display_name', display_name, 'about', about, 'accent', accent, 'country', country, 'widget', json_build_object('color', coalesce(widget_color, 'cover'), 'visualizer', widget_visualizer, 'background', widget_background, 'cover', widget_cover, 'client', widget_client, 'visibility', case when widget_hidden then 'me' else 'everyone' end), 'layout', layout, 'theme', theme, 'is_private', is_private, 'created_at', extract(epoch from created_at)::bigint)::text as line, id as a, 0::bigint as b
 from users where id = @user_id::bigint and (id, 0::bigint) > (coalesce(sqlc.narg('after_a')::bigint, 0), coalesce(sqlc.narg('after_b')::bigint, 0)) limit @page::bigint;
 
 -- name: TransfersExportScrobbles :many
