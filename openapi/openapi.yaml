@@ -4135,7 +4135,7 @@ paths:
     get:
       operationId: search
       summary: Find artists, albums and tracks by part of their name
-      description: "The exact name comes first, then names that start with q, then names that contain it, each group by plays."
+      description: "The exact name comes first, then names that start with q, then names that contain it, each group by plays. For albums and tracks, a q of up to 6 words that no name contains may name the artist too, before or after the title, such as burial archangel."
       parameters:
         - name: q
           in: query

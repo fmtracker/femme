@@ -3,6 +3,7 @@ package search
 
 import (
 	"context"
+	"strings"
 
 	"github.com/fmtracker/femme/internal/catalog"
 	"github.com/fmtracker/femme/internal/db"
@@ -34,6 +35,32 @@ func Search(ctx context.Context, q *db.Queries, kind catalog.Kind, query string,
 	default:
 		return hits(q.SearchTracks(ctx, db.SearchTracksParams{Text: query, Artist: artist, Limit: limit, Offset: offset}))
 	}
+}
+
+// mostWords bounds how often SearchBoth asks.
+const mostWords = 6
+
+// SearchBoth is Search for a query that may name the artist too, before or after the title: what no name contains
+// as a whole is split in two at each space, until a split finds something.
+func SearchBoth(ctx context.Context, q *db.Queries, kind catalog.Kind, query string, limit int64) ([]Hit, error) {
+	found, err := Search(ctx, q, kind, query, nil, limit, 0)
+	words := strings.Fields(query)
+	if err != nil || len(found) > 0 || kind == catalog.Artists || len(words) > mostWords {
+		return found, err
+	}
+	for i := 1; i < len(words); i++ {
+		left := strings.Trim(strings.Join(words[:i], " "), " -–—")
+		right := strings.Trim(strings.TrimPrefix(strings.Join(words[i:], " "), "by "), " -–—")
+		if left == "" || right == "" {
+			continue
+		}
+		for _, split := range [][2]string{{left, right}, {right, left}} {
+			if found, err = Search(ctx, q, kind, split[1], &split[0], limit, 0); err != nil || len(found) > 0 {
+				return found, err
+			}
+		}
+	}
+	return found, nil
 }
 
 func hits[R db.SearchArtistsRow | db.SearchAlbumsRow | db.SearchTracksRow](rows []R, err error) ([]Hit, error) {

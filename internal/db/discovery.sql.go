@@ -115,7 +115,7 @@ func (q *Queries) DiscoveryGenreArtists(ctx context.Context, id int64) ([]Discov
 
 const discoveryGenres = `-- name: DiscoveryGenres :many
 select id, name from genres where position(lower($1::text) in lower(name)) > 0 or $1::text = ''
-order by name limit $3::bigint offset $2::bigint
+order by lower(name) = lower($1::text) desc, starts_with(lower(name), lower($1::text)) desc, name limit $3::bigint offset $2::bigint
 `
 
 type DiscoveryGenresParams struct {

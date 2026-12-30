@@ -62,6 +62,18 @@ func TestSearchPutsTheExactNameFirstThenBeginningsThenTheMostPlayed(t *testing.T
 	expectNames(t, search("roads&kind=tracks&artist=cover").Tracks, "Roads")
 	expectNames(t, search("roads&kind=tracks&limit=1").Tracks, "Roads")
 
+	// The artist may stand before or after the title.
+	for _, query := range []string{"portishead+roads", "Roads+Portishead", "portishead+-+roads", "roads+by+portis"} {
+		both := search(query)
+		expectNames(t, both.Artists)
+		expectNames(t, both.Albums)
+		expectNames(t, both.Tracks, "Roads", "Roads (Live)")
+	}
+	expectNames(t, search("kate+bush+all+roads").Tracks, "All Roads")
+	expectNames(t, search("portishead+dummy").Albums, "Dummy")
+	expectNames(t, search("portishead+crossroads").Tracks)
+	expectNames(t, search("a+b+c+d+e+portishead+roads").Tracks)
+
 	all := search("dum")
 	expectNames(t, all.Albums, "Dummy")
 	expectNames(t, all.Artists)

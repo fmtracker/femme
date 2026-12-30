@@ -57,7 +57,7 @@ order by r.score desc, t.id limit sqlc.arg('limit')::bigint;
 
 -- name: DiscoveryGenres :many
 select id, name from genres where position(lower(@q::text) in lower(name)) > 0 or @q::text = ''
-order by name limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
+order by lower(name) = lower(@q::text) desc, starts_with(lower(name), lower(@q::text)) desc, name limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
 
 -- name: DiscoveryGenre :one
 select id, name from genres where id = @id;

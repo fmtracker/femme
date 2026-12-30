@@ -336,7 +336,12 @@ func searchCatalog(r *Request) error {
 		Tracks  []searchHit `json:"tracks,omitzero"`
 	}
 	for _, kind := range kinds {
-		hits, err := search.Search(r.Ctx, r.App.Queries(), kind, wanted, by, limit, 0)
+		var hits []search.Hit
+		if by == nil {
+			hits, err = search.SearchBoth(r.Ctx, r.App.Queries(), kind, wanted, limit)
+		} else {
+			hits, err = search.Search(r.Ctx, r.App.Queries(), kind, wanted, by, limit, 0)
+		}
 		if err != nil {
 			return err
 		}
