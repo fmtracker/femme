@@ -38,7 +38,12 @@ union all
 select @user_id::bigint, 'early', count(*), (array_agg(artist_id order by plays desc, artist_id))[1] from early having count(*) > 0;
 
 -- name: BadgesOf :many
-select b.kind, b.value, b.artist_id, a.name::varchar as artist from badges b left join artists a on a.id = b.artist_id where b.user_id = @user_id;
+-- Developer and beta come from the account, so they need no plays and no refresh. Days are those of UTC.
+select b.kind, b.value, b.artist_id, a.name::varchar as artist from badges b left join artists a on a.id = b.artist_id where b.user_id = @user_id
+union all
+select 'developer', 1, null, null from users u where u.id = @user_id and u.role = 'owner'
+union all
+select 'beta', 1, null, null from users u where u.id = @user_id and u.created_at >= '2026-12-25 00:00Z' and u.created_at < '2026-12-27 00:00Z';
 
 -- name: BadgesShown :one
 select badges from users where id = @user_id;

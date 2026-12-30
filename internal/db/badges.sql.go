@@ -20,6 +20,10 @@ func (q *Queries) BadgesClear(ctx context.Context, userID int64) error {
 
 const badgesOf = `-- name: BadgesOf :many
 select b.kind, b.value, b.artist_id, a.name::varchar as artist from badges b left join artists a on a.id = b.artist_id where b.user_id = $1
+union all
+select 'developer', 1, null, null from users u where u.id = $1 and u.role = 'owner'
+union all
+select 'beta', 1, null, null from users u where u.id = $1 and u.created_at >= '2026-12-25 00:00Z' and u.created_at < '2026-12-27 00:00Z'
 `
 
 type BadgesOfRow struct {
@@ -29,6 +33,7 @@ type BadgesOfRow struct {
 	Artist   *string
 }
 
+// Developer and beta come from the account, so they need no plays and no refresh. Days are those of UTC.
 func (q *Queries) BadgesOf(ctx context.Context, userID int64) ([]BadgesOfRow, error) {
 	rows, err := q.db.Query(ctx, badgesOf, userID)
 	if err != nil {

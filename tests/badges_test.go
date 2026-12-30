@@ -56,6 +56,22 @@ func TestAProfileShowsUpToThreeBadgesAndKeepsTheOthersToItself(t *testing.T) {
 	equal(t, "", kinds(bob.token))
 	equal(t, "(streak) (devoted=Burial) (plays) (countries)", kinds(ada.token))
 
+	s.Exec("update users set badges = null, role = 'moderator' where username = 'ada'")
+	for created, want := range map[string]string{
+		"2026-12-24 23:59:59Z": "streak devoted=Burial plays",
+		"2026-12-25 00:00:00Z": "beta streak devoted=Burial",
+		"2026-12-26 23:59:59Z": "beta streak devoted=Burial",
+		"2026-12-27 00:00:00Z": "streak devoted=Burial plays",
+	} {
+		s.Exec("update users set created_at = $1::text::timestamptz where username = 'ada'", created)
+		equal(t, want, kinds(""))
+	}
+	s.Exec("update users set role = 'owner', created_at = '2026-12-25 12:00Z' where username = 'ada'")
+	equal(t, "developer beta streak", kinds(""))
+	s.want(204, show(ada.token, []string{"beta"}))
+	equal(t, "beta", kinds(bob.token))
+	s.Exec("update users set role = null where username = 'ada'")
+
 	s.want(200, s.json(http.MethodPatch, "/v1/me", ada.token, object{"is_private": true}))
 	s.want(404, s.json(http.MethodGet, "/v1/users/ada/badges", bob.token, nil))
 }
