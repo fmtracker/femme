@@ -23,6 +23,8 @@ func (s *Server) profileRoutes(router gin.IRoutes) {
 	router.DELETE("/v1/me/avatar", s.handle(removePicture(profiles.Avatar)))
 	router.PUT("/v1/me/banner", s.handle(setPicture(profiles.Banner)))
 	router.DELETE("/v1/me/banner", s.handle(removePicture(profiles.Banner)))
+	router.PUT("/v1/me/background", s.handle(setPicture(profiles.Behind)))
+	router.DELETE("/v1/me/background", s.handle(removePicture(profiles.Behind)))
 	router.GET("/v1/users/:username/shouts", s.handle(listShouts))
 	router.POST("/v1/users/:username/shouts", s.handle(shout))
 	router.DELETE("/v1/shouts/:id", s.handle(deleteShout))

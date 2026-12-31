@@ -286,7 +286,7 @@ const transfersExportPictures = `-- name: TransfersExportPictures :many
 select json_build_object('type', 'picture', 'kind', case when p.era_id is null then p.kind else 'era' end, 'era', (select e.title from eras e where e.id = p.era_id))::text as line,
   p.place as a, 0::bigint as b, p.key, p.image
 from (select user_id, kind, key, image, digest, color, substring(kind from '^era-([0-9]+)$')::bigint as era_id,
-  (case kind when 'avatar' then 1 when 'banner' then 2 else 2 + substring(kind from '^era-([0-9]+)$')::bigint end)::bigint as place from profile_images) p
+  (case kind when 'avatar' then 1 when 'banner' then 2 when 'background' then 3 else 3 + substring(kind from '^era-([0-9]+)$')::bigint end)::bigint as place from profile_images) p
 where p.user_id = $1::bigint and (p.place, 0::bigint) > (coalesce($2::bigint, 0), coalesce($3::bigint, 0)) order by p.place limit $4::bigint
 `
 
@@ -305,7 +305,7 @@ type TransfersExportPicturesRow struct {
 	Image []byte
 }
 
-// The banners of eras come after the two of the profile.
+// The banners of eras come after the three of the profile.
 func (q *Queries) TransfersExportPictures(ctx context.Context, arg TransfersExportPicturesParams) ([]TransfersExportPicturesRow, error) {
 	rows, err := q.db.Query(ctx, transfersExportPictures,
 		arg.UserID,

@@ -305,6 +305,44 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "403":
           "$ref": "#/components/responses/Forbidden"
+  /v1/me/background:
+    put:
+      operationId: setBackground
+      summary: Set the background of your profile
+      description: "Needs a session token. The body is a JPEG, PNG, WebP or GIF image of at most 2 MB, which can be animated. 60 pictures an hour can be new. The website shows it behind the whole profile, darkened under the text."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {}
+          image/png: {}
+          image/webp: {}
+          image/gif: {}
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+    delete:
+      operationId: removeBackground
+      summary: Remove the background of your profile
+      description: "Needs a session token. Fine when there was none."
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
   /v1/me/password:
     post:
       operationId: changePassword
@@ -2385,7 +2423,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: ["id", "username", "display_name", "avatar", "banner", "about", "accent", "country", "role", "is_private", "suspended_at", "suspended_reason", "created_at", "last_play_at", "plays", "shouts", "playlists", "followers", "following", "players", "sessions", "apps", "connections"]
+                required: ["id", "username", "display_name", "avatar", "banner", "background", "about", "accent", "country", "role", "is_private", "suspended_at", "suspended_reason", "created_at", "last_play_at", "plays", "shouts", "playlists", "followers", "following", "players", "sessions", "apps", "connections"]
                 properties:
                   id:
                     type: integer
@@ -2396,6 +2434,8 @@ paths:
                   avatar:
                     type: ["string", "null"]
                   banner:
+                    type: ["string", "null"]
+                  background:
                     type: ["string", "null"]
                   about:
                     type: ["string", "null"]
@@ -2520,6 +2560,24 @@ paths:
     delete:
       operationId: adminRemoveBanner
       summary: "Remove someone's banner"
+      description: "Needs a session token of an admin. Only owners can do it to an admin."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/admin/users/{username}/background":
+    delete:
+      operationId: adminRemoveBackground
+      summary: "Remove the background of someone's profile"
       description: "Needs a session token of an admin. Only owners can do it to an admin."
       security:
         - bearer: []
@@ -5245,7 +5303,7 @@ components:
           description: "8 to 128 bytes"
     User:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "accent", "banner_color", "country", "widget", "is_private", "is_admin", "role", "created_at"]
+      required: ["username", "display_name", "avatar", "banner", "background", "accent", "banner_color", "country", "widget", "is_private", "is_admin", "role", "created_at"]
       properties:
         username:
           type: string
@@ -5255,6 +5313,9 @@ components:
           type: ["string", "null"]
           description: "Path of the image on this server"
         banner:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
+        background:
           type: ["string", "null"]
           description: "Path of the image on this server"
         accent:
@@ -5570,7 +5631,7 @@ components:
           type: boolean
     Profile:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "about", "accent_color", "accent_from", "country", "widget", "layout", "theme", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
+      required: ["username", "display_name", "avatar", "banner", "background", "about", "accent_color", "accent_from", "country", "widget", "layout", "theme", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
       properties:
         username:
           type: string
@@ -5580,6 +5641,9 @@ components:
           type: ["string", "null"]
           description: "Path of the image on this server"
         banner:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
+        background:
           type: ["string", "null"]
           description: "Path of the image on this server"
         about:

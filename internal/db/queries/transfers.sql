@@ -38,11 +38,11 @@ from covers c join tracks t on t.id = c.track_id join artists a on a.id = t.arti
 where c.user_id = @user_id::bigint and (c.track_id, 0::bigint) > (coalesce(sqlc.narg('after_a')::bigint, 0), coalesce(sqlc.narg('after_b')::bigint, 0)) order by c.track_id limit @page::bigint;
 
 -- name: TransfersExportPictures :many
--- The banners of eras come after the two of the profile.
+-- The banners of eras come after the three of the profile.
 select json_build_object('type', 'picture', 'kind', case when p.era_id is null then p.kind else 'era' end, 'era', (select e.title from eras e where e.id = p.era_id))::text as line,
   p.place as a, 0::bigint as b, p.key, p.image
 from (select *, substring(kind from '^era-([0-9]+)$')::bigint as era_id,
-  (case kind when 'avatar' then 1 when 'banner' then 2 else 2 + substring(kind from '^era-([0-9]+)$')::bigint end)::bigint as place from profile_images) p
+  (case kind when 'avatar' then 1 when 'banner' then 2 when 'background' then 3 else 3 + substring(kind from '^era-([0-9]+)$')::bigint end)::bigint as place from profile_images) p
 where p.user_id = @user_id::bigint and (p.place, 0::bigint) > (coalesce(sqlc.narg('after_a')::bigint, 0), coalesce(sqlc.narg('after_b')::bigint, 0)) order by p.place limit @page::bigint;
 
 -- name: TransfersExportShouts :many

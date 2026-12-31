@@ -1,4 +1,4 @@
-// Package profiles is how users present themselves: display names, avatars and banners.
+// Package profiles is how users present themselves: display names, avatars, banners and backgrounds.
 package profiles
 
 import (
@@ -16,13 +16,15 @@ import (
 	"github.com/fmtracker/femme/internal/text"
 )
 
-// Picture is the avatar or the banner of a profile, or the banner of an era, which is era- and its id.
+// Picture is the avatar, the banner or the background of a profile, or the banner of an era, which is era- and its id.
 type Picture string
 
 // The pictures.
 const (
 	Avatar Picture = "avatar"
 	Banner Picture = "banner"
+	// Behind is what the whole profile stands on.
+	Behind Picture = "background"
 )
 
 const maxName = 50

@@ -182,7 +182,8 @@ func (q *Queries) AdminUsersRemovePicture(ctx context.Context, arg AdminUsersRem
 
 const adminUsersShow = `-- name: AdminUsersShow :one
 select u.id, u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar,
-  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'banner')::varchar as banner, u.about, u.accent, u.country, u.role,
+  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'banner')::varchar as banner,
+  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'background')::varchar as background, u.about, u.accent, u.country, u.role,
   coalesce(u.private_before, u.is_private)::boolean as is_private,
   (select null::bigint where false union all select extract(epoch from u.suspended_at)::bigint) as suspended_at, u.suspended_reason,
   extract(epoch from u.created_at)::bigint as created_at,
@@ -203,6 +204,7 @@ type AdminUsersShowRow struct {
 	DisplayName     *string
 	Avatar          *string
 	Banner          *string
+	Background      *string
 	About           *string
 	Accent          *string
 	Country         *string
@@ -232,6 +234,7 @@ func (q *Queries) AdminUsersShow(ctx context.Context, username string) (AdminUse
 		&i.DisplayName,
 		&i.Avatar,
 		&i.Banner,
+		&i.Background,
 		&i.About,
 		&i.Accent,
 		&i.Country,
