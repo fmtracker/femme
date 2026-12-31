@@ -127,7 +127,7 @@ const accountsGet = `-- name: AccountsGet :one
 select id, username, is_private, extract(epoch from created_at)::bigint as created_at, display_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'banner')::varchar as banner,
-  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'background')::varchar as background,
+  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'background')::varchar as background, background_blur,
   accent, (select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner') as banner_color,
   country, role, widget_hidden, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client,
   password_hash, (case when suspended_at is not null then coalesce(suspended_reason, '') end)::varchar as suspended
@@ -143,6 +143,7 @@ type AccountsGetRow struct {
 	Avatar           *string
 	Banner           *string
 	Background       *string
+	BackgroundBlur   bool
 	Accent           *string
 	BannerColor      *string
 	Country          *string
@@ -169,6 +170,7 @@ func (q *Queries) AccountsGet(ctx context.Context, id int64) (AccountsGetRow, er
 		&i.Avatar,
 		&i.Banner,
 		&i.Background,
+		&i.BackgroundBlur,
 		&i.Accent,
 		&i.BannerColor,
 		&i.Country,
@@ -248,7 +250,7 @@ on conflict (username_key) do nothing
 returning id, username, is_private, extract(epoch from created_at)::bigint as created_at, display_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'banner')::varchar as banner,
-  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'background')::varchar as background,
+  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'background')::varchar as background, background_blur,
   accent, (select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner') as banner_color,
   country, role, widget_hidden, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client,
   password_hash, (case when suspended_at is not null then coalesce(suspended_reason, '') end)::varchar as suspended
@@ -269,6 +271,7 @@ type AccountsRegisterRow struct {
 	Avatar           *string
 	Banner           *string
 	Background       *string
+	BackgroundBlur   bool
 	Accent           *string
 	BannerColor      *string
 	Country          *string
@@ -295,6 +298,7 @@ func (q *Queries) AccountsRegister(ctx context.Context, arg AccountsRegisterPara
 		&i.Avatar,
 		&i.Banner,
 		&i.Background,
+		&i.BackgroundBlur,
 		&i.Accent,
 		&i.BannerColor,
 		&i.Country,
@@ -355,6 +359,20 @@ func (q *Queries) AccountsResetWorks(ctx context.Context, tokenHash []byte) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const accountsSetBackgroundBlur = `-- name: AccountsSetBackgroundBlur :exec
+update users set background_blur = $1 where id = $2
+`
+
+type AccountsSetBackgroundBlurParams struct {
+	Blur bool
+	ID   int64
+}
+
+func (q *Queries) AccountsSetBackgroundBlur(ctx context.Context, arg AccountsSetBackgroundBlurParams) error {
+	_, err := q.db.Exec(ctx, accountsSetBackgroundBlur, arg.Blur, arg.ID)
+	return err
 }
 
 const accountsSetBannerColor = `-- name: AccountsSetBannerColor :exec

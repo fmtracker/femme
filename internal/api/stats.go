@@ -113,6 +113,7 @@ type profileJSON struct {
 	Avatar      *string `json:"avatar"`
 	Banner      *string `json:"banner"`
 	Background  *string `json:"background"`
+	Blur        bool    `json:"background_blur"`
 	About       *string `json:"about"`
 	AccentColor *string `json:"accent_color"`
 	// AccentFrom is where an accent that changes by itself comes from. Whoever shows the profile reads it off the covers.
@@ -202,6 +203,7 @@ func showProfile(r *Request) error {
 		Avatar:      look.Avatar,
 		Banner:      look.Banner,
 		Background:  look.Background,
+		Blur:        look.BackgroundBlur,
 		About:       look.About,
 		AccentColor: look.AccentColor,
 		AccentFrom:  look.AccentFrom,

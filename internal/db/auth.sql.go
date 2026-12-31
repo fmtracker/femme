@@ -179,7 +179,7 @@ const authLogin = `-- name: AuthLogin :one
 select id, username, is_private, extract(epoch from created_at)::bigint as created_at, display_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'banner')::varchar as banner,
-  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'background')::varchar as background,
+  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'background')::varchar as background, background_blur,
   accent, (select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner') as banner_color,
   country, role, widget_hidden, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client,
   password_hash, (case when suspended_at is not null then coalesce(suspended_reason, '') end)::varchar as suspended
@@ -195,6 +195,7 @@ type AuthLoginRow struct {
 	Avatar           *string
 	Banner           *string
 	Background       *string
+	BackgroundBlur   bool
 	Accent           *string
 	BannerColor      *string
 	Country          *string
@@ -221,6 +222,7 @@ func (q *Queries) AuthLogin(ctx context.Context, usernameKey string) (AuthLoginR
 		&i.Avatar,
 		&i.Banner,
 		&i.Background,
+		&i.BackgroundBlur,
 		&i.Accent,
 		&i.BannerColor,
 		&i.Country,

@@ -55,6 +55,7 @@ type accountJSON struct {
 	Avatar      *string    `json:"avatar"`
 	Banner      *string    `json:"banner"`
 	Background  *string    `json:"background"`
+	Blur        bool       `json:"background_blur"`
 	Accent      *string    `json:"accent"`
 	BannerColor *string    `json:"banner_color"`
 	Country     *string    `json:"country"`
@@ -81,6 +82,7 @@ func newAccountJSON(account db.AuthLoginRow) accountJSON {
 		Avatar:      account.Avatar,
 		Banner:      account.Banner,
 		Background:  account.Background,
+		Blur:        account.BackgroundBlur,
 		Accent:      account.Accent,
 		BannerColor: account.BannerColor,
 		Country:     account.Country,
@@ -271,6 +273,7 @@ func updateMe(r *Request) error {
 		About       *string        `json:"about"`
 		Accent      *string        `json:"accent"`
 		BannerColor *string        `json:"banner_color"`
+		Blur        *bool          `json:"background_blur"`
 		Country     *string        `json:"country"`
 		Widget      *widgetChanges `json:"widget"`
 		// Empty for the standard one.
@@ -279,7 +282,7 @@ func updateMe(r *Request) error {
 	}
 	var body changes
 	if !r.Parse(&body) || body == (changes{}) {
-		return r.Fail(CodeInvalidRequest, "expected is_private, username, display_name, about, accent, banner_color, country, widget, layout or theme, which has font, corners, texture and cards")
+		return r.Fail(CodeInvalidRequest, "expected is_private, username, display_name, about, accent, banner_color, background_blur, country, widget, layout or theme, which has font, corners, texture and cards")
 	}
 	checked, err := r.checkProfile(profileChanges{
 		Username: body.Username, DisplayName: body.DisplayName, About: body.About, Accent: body.Accent, Country: body.Country,
@@ -324,6 +327,11 @@ func updateMe(r *Request) error {
 	q := r.App.Queries()
 	if body.BannerColor != nil {
 		if err := q.AccountsSetBannerColor(r.Ctx, db.AccountsSetBannerColorParams{UserID: caller.UserID, Color: bannerColor}); err != nil {
+			return err
+		}
+	}
+	if body.Blur != nil {
+		if err := q.AccountsSetBackgroundBlur(r.Ctx, db.AccountsSetBackgroundBlurParams{ID: caller.UserID, Blur: *body.Blur}); err != nil {
 			return err
 		}
 	}
