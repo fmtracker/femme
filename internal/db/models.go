@@ -410,6 +410,7 @@ type User struct {
 	Badges             []string
 	Theme              []byte
 	ThemeBy            *int64
+	BackgroundBlur     bool
 }
 
 type UserArtistTaste struct {

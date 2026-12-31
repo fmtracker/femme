@@ -140,6 +140,9 @@ paths:
                   type: string
                   pattern: "^(default|banner|cover|week|#[0-9A-Fa-f]{6})$"
                   description: "The color of the profile: default for the site's own, banner for that of the banner, cover for that of what you play, week for that of your top albums of the last 7 days, or a color. Not #000000 or #ffffff"
+                background_blur:
+                  type: boolean
+                  description: "Whether your background is blurred behind what is written"
                 banner_color:
                   type: string
                   pattern: "^#[0-9A-Fa-f]{6}$"
@@ -5303,7 +5306,7 @@ components:
           description: "8 to 128 bytes"
     User:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "background", "accent", "banner_color", "country", "widget", "is_private", "is_admin", "role", "created_at"]
+      required: ["username", "display_name", "avatar", "banner", "background", "background_blur", "accent", "banner_color", "country", "widget", "is_private", "is_admin", "role", "created_at"]
       properties:
         username:
           type: string
@@ -5318,6 +5321,9 @@ components:
         background:
           type: ["string", "null"]
           description: "Path of the image on this server"
+        background_blur:
+          type: boolean
+          description: "Whether the background is blurred behind what is written"
         accent:
           type: ["string", "null"]
           description: "banner, cover, week, a color, or null for the site's own"
@@ -5631,7 +5637,7 @@ components:
           type: boolean
     Profile:
       type: object
-      required: ["username", "display_name", "avatar", "banner", "background", "about", "accent_color", "accent_from", "country", "widget", "layout", "theme", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
+      required: ["username", "display_name", "avatar", "banner", "background", "background_blur", "about", "accent_color", "accent_from", "country", "widget", "layout", "theme", "connections", "created_at", "plays", "listening_ms", "unknown_duration_plays", "followers", "following", "you", "now_playing", "last_played"]
       properties:
         username:
           type: string
@@ -5646,6 +5652,9 @@ components:
         background:
           type: ["string", "null"]
           description: "Path of the image on this server"
+        background_blur:
+          type: boolean
+          description: "Whether the background is blurred behind what is written"
         about:
           type: ["string", "null"]
           description: "Markdown and HTML exactly as the user typed it. Sanitize it before showing it as HTML."

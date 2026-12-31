@@ -29,6 +29,7 @@ type profile struct {
 	Avatar      *string `json:"avatar" femme:"required"`
 	Banner      *string `json:"banner" femme:"required"`
 	Background  *string `json:"background" femme:"required"`
+	Blur        bool    `json:"background_blur"`
 }
 
 type shout struct {
@@ -278,6 +279,14 @@ func TestABackgroundIsAPictureOfItsOwn(t *testing.T) {
 	equal(t, nil, shown.Banner)
 	equal(t, jpegImage, s.request(http.MethodGet, *shown.Background, "").body)
 	equalPtr(t, *shown.Background, read[profile](s, "/v1/me", ada.token).Background)
+	equal(t, false, shown.Blur)
+	s.want(200, changeMe(s, ada.token, object{"background_blur": true}))
+	equal(t, true, showProfile(s, "ada").Blur)
+	s.want(200, changeMe(s, ada.token, object{"country": "SE"}))
+	equal(t, true, read[profile](s, "/v1/me", ada.token).Blur)
+	s.want(200, changeMe(s, ada.token, object{"background_blur": false}))
+	equal(t, false, showProfile(s, "ada").Blur)
+	s.want(400, changeMe(s, ada.token, object{"background_blur": "much"}))
 
 	s.want(204, s.json(http.MethodDelete, "/v1/me/background", ada.token, nil))
 	equal(t, nil, showProfile(s, "ada").Background)
