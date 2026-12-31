@@ -176,42 +176,6 @@ func (q *Queries) LastfmReadsArtistPlays(ctx context.Context, arg LastfmReadsArt
 	return i, err
 }
 
-const lastfmReadsCountAlbums = `-- name: LastfmReadsCountAlbums :one
-with p as (select s.album_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = $1 and s.album_id is not null and s.listened_at >= coalesce(now() - $2::text::interval, '-infinity') group by 1)
-select count(*) from p
-`
-
-type LastfmReadsCountAlbumsParams struct {
-	UserID int64
-	Since  *string
-}
-
-func (q *Queries) LastfmReadsCountAlbums(ctx context.Context, arg LastfmReadsCountAlbumsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, lastfmReadsCountAlbums, arg.UserID, arg.Since)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const lastfmReadsCountArtists = `-- name: LastfmReadsCountArtists :one
-with p as (select t.artist_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = $1 and t.artist_id is not null and s.listened_at >= coalesce(now() - $2::text::interval, '-infinity') group by 1)
-select count(*) from p
-`
-
-type LastfmReadsCountArtistsParams struct {
-	UserID int64
-	Since  *string
-}
-
-func (q *Queries) LastfmReadsCountArtists(ctx context.Context, arg LastfmReadsCountArtistsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, lastfmReadsCountArtists, arg.UserID, arg.Since)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const lastfmReadsCountLoved = `-- name: LastfmReadsCountLoved :one
 select count(*) from loves where user_id = $1 and kind = 'tracks'
 `
@@ -237,24 +201,6 @@ type LastfmReadsCountPlayedParams struct {
 
 func (q *Queries) LastfmReadsCountPlayed(ctx context.Context, arg LastfmReadsCountPlayedParams) (int64, error) {
 	row := q.db.QueryRow(ctx, lastfmReadsCountPlayed, arg.UserID, arg.From, arg.To)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const lastfmReadsCountTracks = `-- name: LastfmReadsCountTracks :one
-with p as (select s.track_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = $1 and s.track_id is not null and s.listened_at >= coalesce(now() - $2::text::interval, '-infinity') group by 1)
-select count(*) from p
-`
-
-type LastfmReadsCountTracksParams struct {
-	UserID int64
-	Since  *string
-}
-
-func (q *Queries) LastfmReadsCountTracks(ctx context.Context, arg LastfmReadsCountTracksParams) (int64, error) {
-	row := q.db.QueryRow(ctx, lastfmReadsCountTracks, arg.UserID, arg.Since)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -472,10 +418,12 @@ func (q *Queries) LastfmReadsPlaying(ctx context.Context, arg LastfmReadsPlaying
 }
 
 const lastfmReadsTopAlbums = `-- name: LastfmReadsTopAlbums :many
-with p as (select s.album_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = $3 and s.album_id is not null and s.listened_at >= coalesce(now() - $4::text::interval, '-infinity') group by 1)
-select x.id, x.title as name, ''::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid
-from p join albums x on x.id = p.id join artists a on a.id = x.artist_id order by p.plays desc, x.title_key, x.id
+with p as (select s.album_id as id, count(*) as plays from scrobbles s
+  where s.user_id = $3 and s.album_id is not null and s.listened_at >= coalesce(now() - $4::text::interval, '-infinity') group by 1),
+top as (select id, plays from p order by plays desc fetch first ($2::bigint + $1::bigint) rows with ties)
+select x.id, x.title as name, ''::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid,
+  (select count(*) from p) as total
+from top p join albums x on x.id = p.id join artists a on a.id = x.artist_id order by p.plays desc, x.title_key, x.id
 limit $2::bigint offset $1::bigint
 `
 
@@ -494,6 +442,7 @@ type LastfmReadsTopAlbumsRow struct {
 	ArtistID   int64
 	Artist     string
 	ArtistMbid string
+	Total      int64
 }
 
 func (q *Queries) LastfmReadsTopAlbums(ctx context.Context, arg LastfmReadsTopAlbumsParams) ([]LastfmReadsTopAlbumsRow, error) {
@@ -518,6 +467,7 @@ func (q *Queries) LastfmReadsTopAlbums(ctx context.Context, arg LastfmReadsTopAl
 			&i.ArtistID,
 			&i.Artist,
 			&i.ArtistMbid,
+			&i.Total,
 		); err != nil {
 			return nil, err
 		}
@@ -530,9 +480,11 @@ func (q *Queries) LastfmReadsTopAlbums(ctx context.Context, arg LastfmReadsTopAl
 }
 
 const lastfmReadsTopArtists = `-- name: LastfmReadsTopArtists :many
-with p as (select t.artist_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = $3 and t.artist_id is not null and s.listened_at >= coalesce(now() - $4::text::interval, '-infinity') group by 1)
-select a.id, a.name, coalesce(a.mbid::text, '')::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid
+with counted as (select s.track_id, count(*) as plays from scrobbles s
+  where s.user_id = $3 and s.listened_at >= coalesce(now() - $4::text::interval, '-infinity') group by 1),
+p as (select t.artist_id as id, sum(c.plays)::bigint as plays from counted c join tracks t on t.id = c.track_id group by 1)
+select a.id, a.name, coalesce(a.mbid::text, '')::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid,
+  (select count(*) from p) as total
 from p join artists a on a.id = p.id order by p.plays desc, a.name_key
 limit $2::bigint offset $1::bigint
 `
@@ -552,6 +504,7 @@ type LastfmReadsTopArtistsRow struct {
 	ArtistID   int64
 	Artist     string
 	ArtistMbid string
+	Total      int64
 }
 
 func (q *Queries) LastfmReadsTopArtists(ctx context.Context, arg LastfmReadsTopArtistsParams) ([]LastfmReadsTopArtistsRow, error) {
@@ -576,6 +529,7 @@ func (q *Queries) LastfmReadsTopArtists(ctx context.Context, arg LastfmReadsTopA
 			&i.ArtistID,
 			&i.Artist,
 			&i.ArtistMbid,
+			&i.Total,
 		); err != nil {
 			return nil, err
 		}
@@ -588,10 +542,12 @@ func (q *Queries) LastfmReadsTopArtists(ctx context.Context, arg LastfmReadsTopA
 }
 
 const lastfmReadsTopTracks = `-- name: LastfmReadsTopTracks :many
-with p as (select s.track_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = $3 and s.track_id is not null and s.listened_at >= coalesce(now() - $4::text::interval, '-infinity') group by 1)
-select x.id, x.title as name, coalesce(x.mbid::text, '')::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid
-from p join tracks x on x.id = p.id join artists a on a.id = x.artist_id order by p.plays desc, x.title_key, x.id
+with p as (select s.track_id as id, count(*) as plays from scrobbles s
+  where s.user_id = $3 and s.listened_at >= coalesce(now() - $4::text::interval, '-infinity') group by 1),
+top as (select id, plays from p order by plays desc fetch first ($2::bigint + $1::bigint) rows with ties)
+select x.id, x.title as name, coalesce(x.mbid::text, '')::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid,
+  (select count(*) from p) as total
+from top p join tracks x on x.id = p.id join artists a on a.id = x.artist_id order by p.plays desc, x.title_key, x.id
 limit $2::bigint offset $1::bigint
 `
 
@@ -610,6 +566,7 @@ type LastfmReadsTopTracksRow struct {
 	ArtistID   int64
 	Artist     string
 	ArtistMbid string
+	Total      int64
 }
 
 func (q *Queries) LastfmReadsTopTracks(ctx context.Context, arg LastfmReadsTopTracksParams) ([]LastfmReadsTopTracksRow, error) {
@@ -634,6 +591,7 @@ func (q *Queries) LastfmReadsTopTracks(ctx context.Context, arg LastfmReadsTopTr
 			&i.ArtistID,
 			&i.Artist,
 			&i.ArtistMbid,
+			&i.Total,
 		); err != nil {
 			return nil, err
 		}
@@ -643,38 +601,6 @@ func (q *Queries) LastfmReadsTopTracks(ctx context.Context, arg LastfmReadsTopTr
 		return nil, err
 	}
 	return items, nil
-}
-
-const lastfmReadsTotals = `-- name: LastfmReadsTotals :one
-select count(*)::text as plays, count(distinct t.artist_id)::text as artists, count(distinct s.album_id)::text as albums, count(distinct s.track_id)::text as tracks,
-  to_char(to_timestamp($1::bigint) at time zone 'UTC', 'YYYY-MM-DD HH24:MI')::text as registered
-from scrobbles s join tracks t on t.id = s.track_id where s.user_id = $2
-`
-
-type LastfmReadsTotalsParams struct {
-	CreatedAt int64
-	UserID    int64
-}
-
-type LastfmReadsTotalsRow struct {
-	Plays      string
-	Artists    string
-	Albums     string
-	Tracks     string
-	Registered string
-}
-
-func (q *Queries) LastfmReadsTotals(ctx context.Context, arg LastfmReadsTotalsParams) (LastfmReadsTotalsRow, error) {
-	row := q.db.QueryRow(ctx, lastfmReadsTotals, arg.CreatedAt, arg.UserID)
-	var i LastfmReadsTotalsRow
-	err := row.Scan(
-		&i.Plays,
-		&i.Artists,
-		&i.Albums,
-		&i.Tracks,
-		&i.Registered,
-	)
-	return i, err
 }
 
 const lastfmReadsTrack = `-- name: LastfmReadsTrack :one

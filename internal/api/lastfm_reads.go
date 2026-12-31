@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -54,7 +55,7 @@ func (c *lastfmCall) read(method string) error {
 	}
 	var caller *auth.Identity
 	if key != nil {
-		if caller, err = auth.Authenticate(c.Ctx, c.App.Queries(), *key); err != nil {
+		if caller, err = auth.Authenticate(c.Ctx, c.App.Lookups(), *key); err != nil {
 			return err
 		}
 	}
@@ -225,7 +226,7 @@ func (p lastfmPage) attributes(user *PublicUser, total int64) lastfmPageAttribut
 }
 
 func (c *lastfmCall) userInfo(user *PublicUser) error {
-	counts, err := c.App.Queries().LastfmReadsTotals(c.Ctx, db.LastfmReadsTotalsParams{CreatedAt: user.CreatedAt, UserID: user.ID})
+	counts, err := c.App.Queries().StatsCounts(c.Ctx, db.StatsCountsParams{UserID: user.ID})
 	if err != nil {
 		return err
 	}
@@ -244,8 +245,8 @@ func (c *lastfmCall) userInfo(user *PublicUser) error {
 		Registered  registered `json:"registered"`
 	}{
 		Name: user.Username, URL: c.link("users", user.Username), Subscriber: "0",
-		Playcount: counts.Plays, ArtistCount: counts.Artists, AlbumCount: counts.Albums, TrackCount: counts.Tracks,
-		Registered: registered{Unixtime: decimal(user.CreatedAt), Text: counts.Registered},
+		Playcount: decimal(counts.Plays), ArtistCount: decimal(counts.Artists), AlbumCount: decimal(counts.Albums), TrackCount: decimal(counts.Tracks),
+		Registered: registered{Unixtime: decimal(user.CreatedAt), Text: time.Unix(user.CreatedAt, 0).UTC().Format("2006-01-02 15:04")},
 	}})
 }
 
@@ -428,9 +429,20 @@ func (c *lastfmCall) topItems(user *PublicUser, kind lastfmKind) error {
 		}
 	}
 
-	total, rows, err := c.topRows(user.ID, kind, since, page)
+	rows, err := c.topRows(user.ID, kind, since, page.limit, page.offset())
 	if err != nil {
 		return err
+	}
+	// Each row says how many there are, so a page past the last one asks the first row.
+	counted := rows
+	if len(rows) == 0 && page.number > 1 {
+		if counted, err = c.topRows(user.ID, kind, since, 1, 0); err != nil {
+			return err
+		}
+	}
+	var total int64
+	if len(counted) > 0 {
+		total = counted[0].Total
 	}
 	type rank struct {
 		Rank string `json:"rank"`
@@ -477,37 +489,22 @@ func (c *lastfmCall) topItems(user *PublicUser, kind lastfmKind) error {
 	return c.ok(map[string]any{"top" + string(kind.table()): list})
 }
 
-func (c *lastfmCall) topRows(userID int64, kind lastfmKind, since *string, page lastfmPage) (int64, []db.LastfmReadsTopTracksRow, error) {
+func (c *lastfmCall) topRows(userID int64, kind lastfmKind, since *string, limit, offset int64) ([]db.LastfmReadsTopTracksRow, error) {
 	q := c.App.Queries()
-	var out []db.LastfmReadsTopTracksRow
+	p := db.LastfmReadsTopTracksParams{UserID: userID, Since: since, Limit: limit, Offset: offset}
 	switch kind {
 	case lastfmArtist:
-		total, err := q.LastfmReadsCountArtists(c.Ctx, db.LastfmReadsCountArtistsParams{UserID: userID, Since: since})
-		if err != nil {
-			return 0, nil, err
-		}
-		rows, err := q.LastfmReadsTopArtists(c.Ctx, db.LastfmReadsTopArtistsParams{UserID: userID, Since: since, Limit: page.limit, Offset: page.offset()})
-		for _, row := range rows {
-			out = append(out, db.LastfmReadsTopTracksRow(row))
-		}
-		return total, out, err
+		rows, err := q.LastfmReadsTopArtists(c.Ctx, db.LastfmReadsTopArtistsParams(p))
+		return each(rows, func(row db.LastfmReadsTopArtistsRow) db.LastfmReadsTopTracksRow {
+			return db.LastfmReadsTopTracksRow(row)
+		}), err
 	case lastfmAlbum:
-		total, err := q.LastfmReadsCountAlbums(c.Ctx, db.LastfmReadsCountAlbumsParams{UserID: userID, Since: since})
-		if err != nil {
-			return 0, nil, err
-		}
-		rows, err := q.LastfmReadsTopAlbums(c.Ctx, db.LastfmReadsTopAlbumsParams{UserID: userID, Since: since, Limit: page.limit, Offset: page.offset()})
-		for _, row := range rows {
-			out = append(out, db.LastfmReadsTopTracksRow(row))
-		}
-		return total, out, err
+		rows, err := q.LastfmReadsTopAlbums(c.Ctx, db.LastfmReadsTopAlbumsParams(p))
+		return each(rows, func(row db.LastfmReadsTopAlbumsRow) db.LastfmReadsTopTracksRow {
+			return db.LastfmReadsTopTracksRow(row)
+		}), err
 	}
-	total, err := q.LastfmReadsCountTracks(c.Ctx, db.LastfmReadsCountTracksParams{UserID: userID, Since: since})
-	if err != nil {
-		return 0, nil, err
-	}
-	out, err = q.LastfmReadsTopTracks(c.Ctx, db.LastfmReadsTopTracksParams{UserID: userID, Since: since, Limit: page.limit, Offset: page.offset()})
-	return total, out, err
+	return q.LastfmReadsTopTracks(c.Ctx, p)
 }
 
 // topTags is the genres of what the user plays: nobody tags anything here.

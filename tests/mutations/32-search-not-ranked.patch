@@ -1,27 +1,42 @@
 Expect-fail: TestSearchPutsTheExactNameFirstThenBeginningsThenTheMostPlayed
 --- a/internal/db/search.sql.go
 +++ b/internal/db/search.sql.go
-@@ -20,7 +20,6 @@
- select x.id, x.title as name, x.mbid::varchar as mbid, a.id as artist_id, a.name as artist, count(*) over () as total
- from found join albums x using (id) join artists a on a.id = x.artist_id and a.redirect_id is null
- order by (x.title_key = text_key($1::text)) desc,
--  starts_with(x.title_key, text_key($1::text)) desc,
-   (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.album_id = x.id limit 100) p) desc,
+@@ -528,10 +528,10 @@
+ named as (
+   select x.id, x.title, x.mbid, x.title_key, a.id as artist_id, a.name as artist, starts_with(x.title_key, text_key($3::text)) as begins, x.title_key = text_key($3::text) as same
+   from found x join artists a on a.id = x.artist_id and a.redirect_id is null),
+-placed as (select id, title, mbid, title_key, artist_id, artist, begins, same, count(*) over () as total, count(*) over (order by same desc, begins desc) as last, count(*) over (partition by same, begins) as size from named)
++placed as (select id, title, mbid, title_key, artist_id, artist, begins, same, count(*) over () as total, count(*) over (order by same desc) as last, count(*) over (partition by same) as size from named)
+ select x.id, x.title as name, x.mbid::varchar as mbid, x.artist_id, x.artist, x.total
+ from placed x
+-order by x.same desc, x.begins desc,
++order by x.same desc,
+   case when x.last > $1::bigint and x.last - x.size < $1::bigint + $2::bigint then
+     (select count(*) from (select 1 from scrobbles s where s.album_id = x.id and (s.user_id in (select id from users where is_private)) is not true limit 100) p) end desc,
    length(x.title_key), x.title_key, x.id
- limit $3::bigint offset $2::bigint
-@@ -83,7 +82,6 @@
- select x.id, x.name, x.mbid::varchar as mbid, x.id as artist_id, x.name as artist, count(*) over () as total
- from found join artists x using (id)
- order by (x.name_key = text_key($1::text) or exists(select 1 from artists where redirect_id = x.id and name_key = text_key($1::text))) desc,
--  starts_with(x.name_key, text_key($1::text)) desc,
-   (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id where t.artist_id = x.id limit 100) p) desc,
+@@ -597,10 +597,10 @@
+   select x.id, x.name, x.mbid, x.name_key, starts_with(x.name_key, text_key($3::text)) as begins,
+     (x.name_key = text_key($3::text) or exists(select 1 from artists where redirect_id = x.id and name_key = text_key($3::text))) as same
+   from found join artists x using (id)),
+-placed as (select id, name, mbid, name_key, begins, same, count(*) over () as total, count(*) over (order by same desc, begins desc) as last, count(*) over (partition by same, begins) as size from named)
++placed as (select id, name, mbid, name_key, begins, same, count(*) over () as total, count(*) over (order by same desc) as last, count(*) over (partition by same) as size from named)
+ select x.id, x.name, x.mbid::varchar as mbid, x.id as artist_id, x.name as artist, x.total
+ from placed x
+-order by x.same desc, x.begins desc,
++order by x.same desc,
+   case when x.last > $1::bigint and x.last - x.size < $1::bigint + $2::bigint then
+     (select count(*) from (select 1 from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = x.id and (s.user_id in (select id from users where is_private)) is not true limit 100) p) end desc,
    length(x.name_key), x.name_key, x.id
- limit $3::bigint offset $2::bigint
-@@ -143,7 +141,6 @@
- select x.id, x.title as name, x.mbid::varchar as mbid, a.id as artist_id, a.name as artist, count(*) over () as total
- from found join tracks x using (id) join artists a on a.id = x.artist_id and a.redirect_id is null
- order by (x.title_key = text_key($1::text)) desc,
--  starts_with(x.title_key, text_key($1::text)) desc,
-   (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.track_id = x.id limit 100) p) desc,
+@@ -683,10 +683,10 @@
+ named as (
+   select x.id, x.title, x.mbid, x.title_key, a.id as artist_id, a.name as artist, starts_with(x.title_key, text_key($3::text)) as begins, x.title_key = text_key($3::text) as same
+   from found x join artists a on a.id = x.artist_id and a.redirect_id is null),
+-placed as (select id, title, mbid, title_key, artist_id, artist, begins, same, count(*) over () as total, count(*) over (order by same desc, begins desc) as last, count(*) over (partition by same, begins) as size from named)
++placed as (select id, title, mbid, title_key, artist_id, artist, begins, same, count(*) over () as total, count(*) over (order by same desc) as last, count(*) over (partition by same) as size from named)
+ select x.id, x.title as name, x.mbid::varchar as mbid, x.artist_id, x.artist, x.total
+ from placed x
+-order by x.same desc, x.begins desc,
++order by x.same desc,
+   case when x.last > $1::bigint and x.last - x.size < $1::bigint + $2::bigint then
+     (select count(*) from (select 1 from scrobbles s where s.track_id = x.id and (s.user_id in (select id from users where is_private)) is not true limit 100) p) end desc,
    length(x.title_key), x.title_key, x.id
- limit $3::bigint offset $2::bigint

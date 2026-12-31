@@ -1,48 +1,48 @@
 Expect-fail: TestActivityIsBucketedInTheRequestedTimeZone
 --- a/internal/db/stats.sql.go
 +++ b/internal/db/stats.sql.go
-@@ -17,7 +17,7 @@
-     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
-     and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
- select to_char(local, 'YYYY-MM-DD') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
--from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
-+from (select p.ms, p.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC') as local from p) p group by 1 order by 1
- `
+@@ -11,7 +11,7 @@
  
- type StatsActivityDayParams struct {
-@@ -73,7 +73,7 @@
-     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
-     and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
- select to_char(local, 'HH24') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
--from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
-+from (select p.ms, p.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC') as local from p) p group by 1 order by 1
- `
+ const statsActivityDay = `-- name: StatsActivityDay :many
+ with p as (
+-  select (s.listened_at at time zone $1::text)::date as day, count(*) as plays, sum(coalesce(s.played_ms, s.duration_ms, t.duration_ms)) as ms,
++  select (s.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC'))::date as day, count(*) as plays, sum(coalesce(s.played_ms, s.duration_ms, t.duration_ms)) as ms,
+     count(*) filter (where coalesce(s.played_ms, s.duration_ms, t.duration_ms) is null) as unknown
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $2
+@@ -70,7 +70,7 @@
  
- type StatsActivityHourOfDayParams struct {
-@@ -128,7 +128,7 @@
-     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
-     and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
- select to_char(local, 'YYYY-MM') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
--from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
-+from (select p.ms, p.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC') as local from p) p group by 1 order by 1
- `
+ const statsActivityHourOfDay = `-- name: StatsActivityHourOfDay :many
+ with p as (
+-  select date_part('hour', s.listened_at at time zone $1::text) as hour, count(*) as plays, sum(coalesce(s.played_ms, s.duration_ms, t.duration_ms)) as ms,
++  select date_part('hour', s.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC')) as hour, count(*) as plays, sum(coalesce(s.played_ms, s.duration_ms, t.duration_ms)) as ms,
+     count(*) filter (where coalesce(s.played_ms, s.duration_ms, t.duration_ms) is null) as unknown
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $2
+@@ -127,7 +127,7 @@
  
- type StatsActivityMonthParams struct {
-@@ -183,7 +183,7 @@
-     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
-     and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
- select to_char(date_trunc('week', local), 'YYYY-MM-DD') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
--from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
-+from (select p.ms, p.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC') as local from p) p group by 1 order by 1
- `
+ const statsActivityMonth = `-- name: StatsActivityMonth :many
+ with p as (
+-  select (s.listened_at at time zone $1::text)::date as day, count(*) as plays, sum(coalesce(s.played_ms, s.duration_ms, t.duration_ms)) as ms,
++  select (s.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC'))::date as day, count(*) as plays, sum(coalesce(s.played_ms, s.duration_ms, t.duration_ms)) as ms,
+     count(*) filter (where coalesce(s.played_ms, s.duration_ms, t.duration_ms) is null) as unknown
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $2
+@@ -184,7 +184,7 @@
  
- type StatsActivityWeekParams struct {
-@@ -238,7 +238,7 @@
-     and s.listened_at >= coalesce(to_timestamp($3::bigint), '-infinity')
-     and s.listened_at < coalesce(to_timestamp($4::bigint), 'infinity'))
- select to_char(local, 'ID') as bucket, count(*) as plays, coalesce(sum(p.ms), 0)::bigint as listening_ms, count(*) filter (where p.ms is null) as unknown_duration_plays
--from (select p.ms, p.listened_at at time zone $1::text as local from p) p group by 1 order by 1
-+from (select p.ms, p.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC') as local from p) p group by 1 order by 1
- `
+ const statsActivityWeek = `-- name: StatsActivityWeek :many
+ with p as (
+-  select (s.listened_at at time zone $1::text)::date as day, count(*) as plays, sum(coalesce(s.played_ms, s.duration_ms, t.duration_ms)) as ms,
++  select (s.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC'))::date as day, count(*) as plays, sum(coalesce(s.played_ms, s.duration_ms, t.duration_ms)) as ms,
+     count(*) filter (where coalesce(s.played_ms, s.duration_ms, t.duration_ms) is null) as unknown
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $2
+@@ -241,7 +241,7 @@
  
- type StatsActivityWeekdayParams struct {
+ const statsActivityWeekday = `-- name: StatsActivityWeekday :many
+ with p as (
+-  select (s.listened_at at time zone $1::text)::date as day, count(*) as plays, sum(coalesce(s.played_ms, s.duration_ms, t.duration_ms)) as ms,
++  select (s.listened_at at time zone coalesce(nullif($1::text, $1::text), 'UTC'))::date as day, count(*) as plays, sum(coalesce(s.played_ms, s.duration_ms, t.duration_ms)) as ms,
+     count(*) filter (where coalesce(s.played_ms, s.duration_ms, t.duration_ms) is null) as unknown
+   from scrobbles s join tracks t on t.id = s.track_id
+   where s.user_id = $2

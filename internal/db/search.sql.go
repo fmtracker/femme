@@ -9,24 +9,505 @@ import (
 	"context"
 )
 
-const artistsNearly = `-- name: ArtistsNearly :many
-select coalesce(redirect_id, id)::bigint as id from artists where name_key % text_key($1::text)
-order by similarity(name_key, text_key($1::text)) desc limit 5
+const artistParts = `-- name: ArtistParts :many
+select part::text from unnest($1::text[]) part where exists(select 1 from artists where name_key like contains_key(part))
 `
 
-func (q *Queries) ArtistsNearly(ctx context.Context, text string) ([]int64, error) {
-	rows, err := q.db.Query(ctx, artistsNearly, text)
+// Which of these an artist has in the name.
+func (q *Queries) ArtistParts(ctx context.Context, parts []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, artistParts, parts)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []int64
+	var items []string
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var part string
+		if err := rows.Scan(&part); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, part)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const artistsNearly = `-- name: ArtistsNearly :many
+select part::text, coalesce(n.redirect_id, n.id)::bigint as id from unnest($1::text[]) part cross join lateral (
+  select id, redirect_id from artists where name_key % text_key(part) order by similarity(name_key, text_key(part)) desc, id limit 5) n
+`
+
+type ArtistsNearlyRow struct {
+	Part string
+	ID   int64
+}
+
+// The five closest artists of each part, at most.
+func (q *Queries) ArtistsNearly(ctx context.Context, parts []string) ([]ArtistsNearlyRow, error) {
+	rows, err := q.db.Query(ctx, artistsNearly, parts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArtistsNearlyRow
+	for rows.Next() {
+		var i ArtistsNearlyRow
+		if err := rows.Scan(&i.Part, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nearAlbums = `-- name: NearAlbums :many
+select n.id, n.score from (
+  select id, artist_id, similarity(title_key, text_key($1::text)) as score from albums
+  where title_key % text_key($1::text) order by score desc, id limit 100) n join artists a on a.id = n.artist_id and a.redirect_id is null
+`
+
+type NearAlbumsRow struct {
+	ID    int64
+	Score float32
+}
+
+func (q *Queries) NearAlbums(ctx context.Context, text string) ([]NearAlbumsRow, error) {
+	rows, err := q.db.Query(ctx, nearAlbums, text)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NearAlbumsRow
+	for rows.Next() {
+		var i NearAlbumsRow
+		if err := rows.Scan(&i.ID, &i.Score); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nearArtists = `-- name: NearArtists :many
+select coalesce(redirect_id, id)::bigint as id, similarity(name_key, text_key($1::text)) as score from artists
+where name_key % text_key($1::text) order by score desc, id limit 100
+`
+
+type NearArtistsRow struct {
+	ID    int64
+	Score float32
+}
+
+// Names that are nearly the text, by the groups of three letters both have.
+func (q *Queries) NearArtists(ctx context.Context, text string) ([]NearArtistsRow, error) {
+	rows, err := q.db.Query(ctx, nearArtists, text)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NearArtistsRow
+	for rows.Next() {
+		var i NearArtistsRow
+		if err := rows.Scan(&i.ID, &i.Score); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nearTracks = `-- name: NearTracks :many
+select n.id, n.score from (
+  select id, artist_id, similarity(title_key, text_key($1::text)) as score from tracks
+  where title_key % text_key($1::text) order by score desc, id limit 100) n join artists a on a.id = n.artist_id and a.redirect_id is null
+`
+
+type NearTracksRow struct {
+	ID    int64
+	Score float32
+}
+
+func (q *Queries) NearTracks(ctx context.Context, text string) ([]NearTracksRow, error) {
+	rows, err := q.db.Query(ctx, nearTracks, text)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NearTracksRow
+	for rows.Next() {
+		var i NearTracksRow
+		if err := rows.Scan(&i.ID, &i.Score); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const partAlbums = `-- name: PartAlbums :many
+select n.id, n.score::real as score from (
+  (select id, artist_id, strict_word_similarity(text_key($1::text), title_key) as score from albums where title_key %>> text_key($1::text) order by score desc, id limit 100) union all
+  (select id, artist_id, 1 from albums where plain_key(title_key) = any(array(select plain_key(substr(text_key($1::text), 1, i - 1) || substr(text_key($1::text), i + 1, 1) || substr(text_key($1::text), i, 1) || substr(text_key($1::text), i + 2)) from generate_series(1, length(text_key($1::text)) - 1) i where length(text_key($1::text)) <= 12))
+    and title_key = any(array(select substr(text_key($1::text), 1, i - 1) || substr(text_key($1::text), i + 1, 1) || substr(text_key($1::text), i, 1) || substr(text_key($1::text), i + 2) from generate_series(1, length(text_key($1::text)) - 1) i where length(text_key($1::text)) <= 12))) union all
+  (select x.id, a.id, similarity(a.name_key || ' ' || x.title_key, text_key($1::text)) from artists a join albums x on x.artist_id = a.id where a.id = any($2::bigint[]))) n
+join artists a on a.id = n.artist_id and a.redirect_id is null where n.score >= 0.3
+`
+
+type PartAlbumsParams struct {
+	Text    string
+	Artists []int64
+}
+
+type PartAlbumsRow struct {
+	ID    int64
+	Score float32
+}
+
+// The text may also name the artist, before or after the title, when it is one of these artists.
+func (q *Queries) PartAlbums(ctx context.Context, arg PartAlbumsParams) ([]PartAlbumsRow, error) {
+	rows, err := q.db.Query(ctx, partAlbums, arg.Text, arg.Artists)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PartAlbumsRow
+	for rows.Next() {
+		var i PartAlbumsRow
+		if err := rows.Scan(&i.ID, &i.Score); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const partArtists = `-- name: PartArtists :many
+(select coalesce(redirect_id, id)::bigint as id, strict_word_similarity(text_key($1::text), name_key) as score from artists where name_key %>> text_key($1::text) order by score desc, id limit 100) union all
+(select coalesce(redirect_id, id), 1 from artists where name_key = any(array(select substr(text_key($1::text), 1, i - 1) || substr(text_key($1::text), i + 1, 1) || substr(text_key($1::text), i, 1) || substr(text_key($1::text), i + 2) from generate_series(1, length(text_key($1::text)) - 1) i where length(text_key($1::text)) <= 12)))
+`
+
+type PartArtistsRow struct {
+	ID    int64
+	Score float32
+}
+
+// A part of a longer name that is nearly the text, and names with two neighboring letters swapped, which leaves a short
+// name few groups of three letters that both have.
+func (q *Queries) PartArtists(ctx context.Context, text string) ([]PartArtistsRow, error) {
+	rows, err := q.db.Query(ctx, partArtists, text)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PartArtistsRow
+	for rows.Next() {
+		var i PartArtistsRow
+		if err := rows.Scan(&i.ID, &i.Score); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const partTracks = `-- name: PartTracks :many
+select n.id, n.score::real as score from (
+  (select id, artist_id, strict_word_similarity(text_key($1::text), title_key) as score from tracks where title_key %>> text_key($1::text) order by score desc, id limit 100) union all
+  (select id, artist_id, 1 from tracks where plain_key(title_key) = any(array(select plain_key(substr(text_key($1::text), 1, i - 1) || substr(text_key($1::text), i + 1, 1) || substr(text_key($1::text), i, 1) || substr(text_key($1::text), i + 2)) from generate_series(1, length(text_key($1::text)) - 1) i where length(text_key($1::text)) <= 12))
+    and title_key = any(array(select substr(text_key($1::text), 1, i - 1) || substr(text_key($1::text), i + 1, 1) || substr(text_key($1::text), i, 1) || substr(text_key($1::text), i + 2) from generate_series(1, length(text_key($1::text)) - 1) i where length(text_key($1::text)) <= 12))) union all
+  (select x.id, a.id, similarity(a.name_key || ' ' || x.title_key, text_key($1::text)) from artists a join tracks x on x.artist_id = a.id where a.id = any($2::bigint[]))) n
+join artists a on a.id = n.artist_id and a.redirect_id is null where n.score >= 0.3
+`
+
+type PartTracksParams struct {
+	Text    string
+	Artists []int64
+}
+
+type PartTracksRow struct {
+	ID    int64
+	Score float32
+}
+
+// The text may also name the artist, before or after the title, when it is one of these artists.
+func (q *Queries) PartTracks(ctx context.Context, arg PartTracksParams) ([]PartTracksRow, error) {
+	rows, err := q.db.Query(ctx, partTracks, arg.Text, arg.Artists)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PartTracksRow
+	for rows.Next() {
+		var i PartTracksRow
+		if err := rows.Scan(&i.ID, &i.Score); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const plainAlbums = `-- name: PlainAlbums :many
+select x.id, similarity(x.title_key, text_key($1::text)) as score from albums x join artists a on a.id = x.artist_id and a.redirect_id is null
+where plain_key(x.title_key) = plain_key(text_key($1::text)) order by score desc, x.id limit 100
+`
+
+type PlainAlbumsRow struct {
+	ID    int64
+	Score float32
+}
+
+func (q *Queries) PlainAlbums(ctx context.Context, text string) ([]PlainAlbumsRow, error) {
+	rows, err := q.db.Query(ctx, plainAlbums, text)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlainAlbumsRow
+	for rows.Next() {
+		var i PlainAlbumsRow
+		if err := rows.Scan(&i.ID, &i.Score); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const plainArtists = `-- name: PlainArtists :many
+select coalesce(redirect_id, id)::bigint as id, similarity(name_key, text_key($1::text)) as score from artists where plain_key(name_key) = plain_key(text_key($1::text))
+order by score desc, id limit 100
+`
+
+type PlainArtistsRow struct {
+	ID    int64
+	Score float32
+}
+
+// Names that differ from the text only in accents.
+func (q *Queries) PlainArtists(ctx context.Context, text string) ([]PlainArtistsRow, error) {
+	rows, err := q.db.Query(ctx, plainArtists, text)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlainArtistsRow
+	for rows.Next() {
+		var i PlainArtistsRow
+		if err := rows.Scan(&i.ID, &i.Score); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const plainTracks = `-- name: PlainTracks :many
+select x.id, similarity(x.title_key, text_key($1::text)) as score from tracks x join artists a on a.id = x.artist_id and a.redirect_id is null
+where plain_key(x.title_key) = plain_key(text_key($1::text)) order by score desc, x.id limit 100
+`
+
+type PlainTracksRow struct {
+	ID    int64
+	Score float32
+}
+
+func (q *Queries) PlainTracks(ctx context.Context, text string) ([]PlainTracksRow, error) {
+	rows, err := q.db.Query(ctx, plainTracks, text)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlainTracksRow
+	for rows.Next() {
+		var i PlainTracksRow
+		if err := rows.Scan(&i.ID, &i.Score); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const rankAlbums = `-- name: RankAlbums :many
+select x.id, x.title as name, x.mbid::varchar as mbid, a.id as artist_id, a.name as artist, count(*) over () as total
+from (select unnest($1::bigint[]) as id, unnest($2::real[]) as score) f join albums x using (id) join artists a on a.id = x.artist_id
+order by f.score desc,
+  (select count(*) from (select 1 from scrobbles s where s.album_id = x.id and (s.user_id in (select id from users where is_private)) is not true limit 100) p) desc,
+  length(x.title_key), x.id
+limit $3::bigint
+`
+
+type RankAlbumsParams struct {
+	Ids    []int64
+	Scores []float32
+	Limit  int64
+}
+
+type RankAlbumsRow struct {
+	ID       int64
+	Name     string
+	Mbid     *string
+	ArtistID int64
+	Artist   string
+	Total    int64
+}
+
+func (q *Queries) RankAlbums(ctx context.Context, arg RankAlbumsParams) ([]RankAlbumsRow, error) {
+	rows, err := q.db.Query(ctx, rankAlbums, arg.Ids, arg.Scores, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RankAlbumsRow
+	for rows.Next() {
+		var i RankAlbumsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Mbid,
+			&i.ArtistID,
+			&i.Artist,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const rankArtists = `-- name: RankArtists :many
+select x.id, x.name, x.mbid::varchar as mbid, x.id as artist_id, x.name as artist, count(*) over () as total
+from (select unnest($1::bigint[]) as id, unnest($2::real[]) as score) f join artists x using (id)
+order by f.score desc,
+  (select count(*) from (select 1 from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = x.id and (s.user_id in (select id from users where is_private)) is not true limit 100) p) desc,
+  length(x.name_key), x.id
+limit $3::bigint
+`
+
+type RankArtistsParams struct {
+	Ids    []int64
+	Scores []float32
+	Limit  int64
+}
+
+type RankArtistsRow struct {
+	ID       int64
+	Name     string
+	Mbid     *string
+	ArtistID int64
+	Artist   string
+	Total    int64
+}
+
+// The closest first, and of those as close the most played.
+func (q *Queries) RankArtists(ctx context.Context, arg RankArtistsParams) ([]RankArtistsRow, error) {
+	rows, err := q.db.Query(ctx, rankArtists, arg.Ids, arg.Scores, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RankArtistsRow
+	for rows.Next() {
+		var i RankArtistsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Mbid,
+			&i.ArtistID,
+			&i.Artist,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const rankTracks = `-- name: RankTracks :many
+select x.id, x.title as name, x.mbid::varchar as mbid, a.id as artist_id, a.name as artist, count(*) over () as total
+from (select unnest($1::bigint[]) as id, unnest($2::real[]) as score) f join tracks x using (id) join artists a on a.id = x.artist_id
+order by f.score desc,
+  (select count(*) from (select 1 from scrobbles s where s.track_id = x.id and (s.user_id in (select id from users where is_private)) is not true limit 100) p) desc,
+  length(x.title_key), x.id
+limit $3::bigint
+`
+
+type RankTracksParams struct {
+	Ids    []int64
+	Scores []float32
+	Limit  int64
+}
+
+type RankTracksRow struct {
+	ID       int64
+	Name     string
+	Mbid     *string
+	ArtistID int64
+	Artist   string
+	Total    int64
+}
+
+func (q *Queries) RankTracks(ctx context.Context, arg RankTracksParams) ([]RankTracksRow, error) {
+	rows, err := q.db.Query(ctx, rankTracks, arg.Ids, arg.Scores, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RankTracksRow
+	for rows.Next() {
+		var i RankTracksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Mbid,
+			&i.ArtistID,
+			&i.Artist,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -35,26 +516,32 @@ func (q *Queries) ArtistsNearly(ctx context.Context, text string) ([]int64, erro
 }
 
 const searchAlbums = `-- name: SearchAlbums :many
-with found as (
-  (select id from albums where text_key($1::text) <> '' and title_key = text_key($1::text)
+with part as materialized (
+  select id, artist_id, title, title_key, mbid from albums where text_key($3::text) <> '' and title_key like contains_key($3::text)
+    and ($4::text is null or artist_id in (select coalesce(redirect_id, id) from artists where name_key like contains_key($4::text))) limit 500),
+found as (
+  select id, artist_id, title, title_key, mbid from part union
+  (select id, artist_id, title, title_key, mbid from albums where (select count(*) from part) = 500 and plain_key(title_key) = plain_key(text_key($3::text)) and title_key = text_key($3::text)
     and ($4::text is null or artist_id in (select coalesce(redirect_id, id) from artists where name_key like contains_key($4::text))) limit 500) union
-  (select id from albums where text_key($1::text) <> '' and title_key like substr(contains_key($1::text), 2)
-    and ($4::text is null or artist_id in (select coalesce(redirect_id, id) from artists where name_key like contains_key($4::text))) limit 500) union
-  (select id from albums where text_key($1::text) <> '' and title_key like contains_key($1::text)
-    and ($4::text is null or artist_id in (select coalesce(redirect_id, id) from artists where name_key like contains_key($4::text))) limit 500))
-select x.id, x.title as name, x.mbid::varchar as mbid, a.id as artist_id, a.name as artist, count(*) over () as total
-from found join albums x using (id) join artists a on a.id = x.artist_id and a.redirect_id is null
-order by (x.title_key = text_key($1::text)) desc,
-  starts_with(x.title_key, text_key($1::text)) desc,
-  (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.album_id = x.id limit 100) p) desc,
+  (select id, artist_id, title, title_key, mbid from albums where (select count(*) from part) = 500 and title_key like substr(contains_key($3::text), 2)
+    and ($4::text is null or artist_id in (select coalesce(redirect_id, id) from artists where name_key like contains_key($4::text))) limit 500)),
+named as (
+  select x.id, x.title, x.mbid, x.title_key, a.id as artist_id, a.name as artist, starts_with(x.title_key, text_key($3::text)) as begins, x.title_key = text_key($3::text) as same
+  from found x join artists a on a.id = x.artist_id and a.redirect_id is null),
+placed as (select id, title, mbid, title_key, artist_id, artist, begins, same, count(*) over () as total, count(*) over (order by same desc, begins desc) as last, count(*) over (partition by same, begins) as size from named)
+select x.id, x.title as name, x.mbid::varchar as mbid, x.artist_id, x.artist, x.total
+from placed x
+order by x.same desc, x.begins desc,
+  case when x.last > $1::bigint and x.last - x.size < $1::bigint + $2::bigint then
+    (select count(*) from (select 1 from scrobbles s where s.album_id = x.id and (s.user_id in (select id from users where is_private)) is not true limit 100) p) end desc,
   length(x.title_key), x.title_key, x.id
-limit $3::bigint offset $2::bigint
+limit $2::bigint offset $1::bigint
 `
 
 type SearchAlbumsParams struct {
-	Text   string
 	Offset int64
 	Limit  int64
+	Text   string
 	Artist *string
 }
 
@@ -69,9 +556,9 @@ type SearchAlbumsRow struct {
 
 func (q *Queries) SearchAlbums(ctx context.Context, arg SearchAlbumsParams) ([]SearchAlbumsRow, error) {
 	rows, err := q.db.Query(ctx, searchAlbums,
-		arg.Text,
 		arg.Offset,
 		arg.Limit,
+		arg.Text,
 		arg.Artist,
 	)
 	if err != nil {
@@ -101,23 +588,29 @@ func (q *Queries) SearchAlbums(ctx context.Context, arg SearchAlbumsParams) ([]S
 
 const searchArtists = `-- name: SearchArtists :many
 
-with found as (
-  (select coalesce(redirect_id, id) as id from artists where text_key($1::text) <> '' and name_key = text_key($1::text) limit 500) union
-  (select coalesce(redirect_id, id) as id from artists where text_key($1::text) <> '' and name_key like substr(contains_key($1::text), 2) limit 500) union
-  (select coalesce(redirect_id, id) as id from artists where text_key($1::text) <> '' and name_key like contains_key($1::text) limit 500))
-select x.id, x.name, x.mbid::varchar as mbid, x.id as artist_id, x.name as artist, count(*) over () as total
-from found join artists x using (id)
-order by (x.name_key = text_key($1::text) or exists(select 1 from artists where redirect_id = x.id and name_key = text_key($1::text))) desc,
-  starts_with(x.name_key, text_key($1::text)) desc,
-  (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id where t.artist_id = x.id limit 100) p) desc,
+with part as materialized (select coalesce(redirect_id, id) as id from artists where text_key($3::text) <> '' and name_key like contains_key($3::text) limit 500),
+found as (
+  select id from part union
+  (select coalesce(redirect_id, id) as id from artists where (select count(*) from part) = 500 and name_key = text_key($3::text) limit 500) union
+  (select coalesce(redirect_id, id) as id from artists where (select count(*) from part) = 500 and name_key like substr(contains_key($3::text), 2) limit 500)),
+named as (
+  select x.id, x.name, x.mbid, x.name_key, starts_with(x.name_key, text_key($3::text)) as begins,
+    (x.name_key = text_key($3::text) or exists(select 1 from artists where redirect_id = x.id and name_key = text_key($3::text))) as same
+  from found join artists x using (id)),
+placed as (select id, name, mbid, name_key, begins, same, count(*) over () as total, count(*) over (order by same desc, begins desc) as last, count(*) over (partition by same, begins) as size from named)
+select x.id, x.name, x.mbid::varchar as mbid, x.id as artist_id, x.name as artist, x.total
+from placed x
+order by x.same desc, x.begins desc,
+  case when x.last > $1::bigint and x.last - x.size < $1::bigint + $2::bigint then
+    (select count(*) from (select 1 from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = x.id and (s.user_id in (select id from users where is_private)) is not true limit 100) p) end desc,
   length(x.name_key), x.name_key, x.id
-limit $3::bigint offset $2::bigint
+limit $2::bigint offset $1::bigint
 `
 
 type SearchArtistsParams struct {
-	Text   string
 	Offset int64
 	Limit  int64
+	Text   string
 }
 
 type SearchArtistsRow struct {
@@ -130,8 +623,11 @@ type SearchArtistsRow struct {
 }
 
 // Text that is only spaces has an empty key, which every name contains.
+// The names that are the text or begin with it are looked for apart only when there are more than 500 others.
+// Plays are counted only for the groups of names that the page has some of. With `is not true` PostgreSQL reads the
+// private users once instead of looking up the user of every play.
 func (q *Queries) SearchArtists(ctx context.Context, arg SearchArtistsParams) ([]SearchArtistsRow, error) {
-	rows, err := q.db.Query(ctx, searchArtists, arg.Text, arg.Offset, arg.Limit)
+	rows, err := q.db.Query(ctx, searchArtists, arg.Offset, arg.Limit, arg.Text)
 	if err != nil {
 		return nil, err
 	}
@@ -157,27 +653,50 @@ func (q *Queries) SearchArtists(ctx context.Context, arg SearchArtistsParams) ([
 	return items, nil
 }
 
+const searchNearer = `-- name: SearchNearer :exec
+select set_config('enable_seqscan', 'off', true), set_config('pg_trgm.similarity_threshold', ($1::real)::text, true),
+  set_config('pg_trgm.strict_word_similarity_threshold', ($2::real)::text, true)
+`
+
+type SearchNearerParams struct {
+	Least     float32
+	LeastPart float32
+}
+
+// How near a name has to be for the operators % and %>>. PostgreSQL also takes comparing names for cheap and reads
+// whole tables, which is many times slower than the index.
+func (q *Queries) SearchNearer(ctx context.Context, arg SearchNearerParams) error {
+	_, err := q.db.Exec(ctx, searchNearer, arg.Least, arg.LeastPart)
+	return err
+}
+
 const searchTracks = `-- name: SearchTracks :many
-with found as (
-  (select id from tracks where text_key($1::text) <> '' and title_key = text_key($1::text)
+with part as materialized (
+  select id, artist_id, title, title_key, mbid from tracks where text_key($3::text) <> '' and title_key like contains_key($3::text)
+    and ($4::text is null or artist_id in (select coalesce(redirect_id, id) from artists where name_key like contains_key($4::text))) limit 500),
+found as (
+  select id, artist_id, title, title_key, mbid from part union
+  (select id, artist_id, title, title_key, mbid from tracks where (select count(*) from part) = 500 and plain_key(title_key) = plain_key(text_key($3::text)) and title_key = text_key($3::text)
     and ($4::text is null or artist_id in (select coalesce(redirect_id, id) from artists where name_key like contains_key($4::text))) limit 500) union
-  (select id from tracks where text_key($1::text) <> '' and title_key like substr(contains_key($1::text), 2)
-    and ($4::text is null or artist_id in (select coalesce(redirect_id, id) from artists where name_key like contains_key($4::text))) limit 500) union
-  (select id from tracks where text_key($1::text) <> '' and title_key like contains_key($1::text)
-    and ($4::text is null or artist_id in (select coalesce(redirect_id, id) from artists where name_key like contains_key($4::text))) limit 500))
-select x.id, x.title as name, x.mbid::varchar as mbid, a.id as artist_id, a.name as artist, count(*) over () as total
-from found join tracks x using (id) join artists a on a.id = x.artist_id and a.redirect_id is null
-order by (x.title_key = text_key($1::text)) desc,
-  starts_with(x.title_key, text_key($1::text)) desc,
-  (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.track_id = x.id limit 100) p) desc,
+  (select id, artist_id, title, title_key, mbid from tracks where (select count(*) from part) = 500 and title_key like substr(contains_key($3::text), 2)
+    and ($4::text is null or artist_id in (select coalesce(redirect_id, id) from artists where name_key like contains_key($4::text))) limit 500)),
+named as (
+  select x.id, x.title, x.mbid, x.title_key, a.id as artist_id, a.name as artist, starts_with(x.title_key, text_key($3::text)) as begins, x.title_key = text_key($3::text) as same
+  from found x join artists a on a.id = x.artist_id and a.redirect_id is null),
+placed as (select id, title, mbid, title_key, artist_id, artist, begins, same, count(*) over () as total, count(*) over (order by same desc, begins desc) as last, count(*) over (partition by same, begins) as size from named)
+select x.id, x.title as name, x.mbid::varchar as mbid, x.artist_id, x.artist, x.total
+from placed x
+order by x.same desc, x.begins desc,
+  case when x.last > $1::bigint and x.last - x.size < $1::bigint + $2::bigint then
+    (select count(*) from (select 1 from scrobbles s where s.track_id = x.id and (s.user_id in (select id from users where is_private)) is not true limit 100) p) end desc,
   length(x.title_key), x.title_key, x.id
-limit $3::bigint offset $2::bigint
+limit $2::bigint offset $1::bigint
 `
 
 type SearchTracksParams struct {
-	Text   string
 	Offset int64
 	Limit  int64
+	Text   string
 	Artist *string
 }
 
@@ -192,9 +711,9 @@ type SearchTracksRow struct {
 
 func (q *Queries) SearchTracks(ctx context.Context, arg SearchTracksParams) ([]SearchTracksRow, error) {
 	rows, err := q.db.Query(ctx, searchTracks,
-		arg.Text,
 		arg.Offset,
 		arg.Limit,
+		arg.Text,
 		arg.Artist,
 	)
 	if err != nil {
@@ -211,198 +730,6 @@ func (q *Queries) SearchTracks(ctx context.Context, arg SearchTracksParams) ([]S
 			&i.ArtistID,
 			&i.Artist,
 			&i.Total,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const similarAlbums = `-- name: SimilarAlbums :many
-with near as (
-  (select id as id, similarity(title_key, text_key($2::text)) as score from albums where title_key % text_key($2::text) order by score desc limit 100) union all
-  (select id, strict_word_similarity(text_key($2::text), title_key) as score from albums where $3::boolean and title_key %>> text_key($2::text) order by score desc limit 100) union all
-  (select id, 1 from albums where title_key = any(array(select substr(text_key($2::text), 1, i - 1) || substr(text_key($2::text), i + 1, 1) || substr(text_key($2::text), i, 1) || substr(text_key($2::text), i + 2) from generate_series(1, length(text_key($2::text)) - 1) i where length(text_key($2::text)) <= 12)))),
-found as (
-  select id, max(score)::real as score from (
-    select id, score from near union all
-    select x.id, similarity(a.name_key || ' ' || x.title_key, text_key($2::text)) from artists a join albums x on x.artist_id = a.id where a.id = any($4::bigint[])) every
-  group by id having max(score) >= 0.3)
-select x.id, x.title as name, x.mbid::varchar as mbid, a.id as artist_id, a.name as artist, found.score
-from found join albums x using (id) join artists a on a.id = x.artist_id and a.redirect_id is null
-order by found.score desc,
-  (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.album_id = x.id limit 100) p) desc,
-  length(x.title_key), x.id
-limit $1::bigint
-`
-
-type SimilarAlbumsParams struct {
-	Limit   int64
-	Text    string
-	Parts   bool
-	Artists []int64
-}
-
-type SimilarAlbumsRow struct {
-	ID       int64
-	Name     string
-	Mbid     *string
-	ArtistID int64
-	Artist   string
-	Score    float32
-}
-
-// The text may also name the artist, before or after the title, when it is one of these artists.
-func (q *Queries) SimilarAlbums(ctx context.Context, arg SimilarAlbumsParams) ([]SimilarAlbumsRow, error) {
-	rows, err := q.db.Query(ctx, similarAlbums,
-		arg.Limit,
-		arg.Text,
-		arg.Parts,
-		arg.Artists,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SimilarAlbumsRow
-	for rows.Next() {
-		var i SimilarAlbumsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Mbid,
-			&i.ArtistID,
-			&i.Artist,
-			&i.Score,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const similarArtists = `-- name: SimilarArtists :many
-with near as (
-  (select coalesce(redirect_id, id) as id, similarity(name_key, text_key($2::text)) as score from artists where name_key % text_key($2::text) order by score desc limit 100) union all
-  (select coalesce(redirect_id, id), strict_word_similarity(text_key($2::text), name_key) as score from artists where $3::boolean and name_key %>> text_key($2::text) order by score desc limit 100) union all
-  (select coalesce(redirect_id, id), 1 from artists where name_key = any(array(select substr(text_key($2::text), 1, i - 1) || substr(text_key($2::text), i + 1, 1) || substr(text_key($2::text), i, 1) || substr(text_key($2::text), i + 2) from generate_series(1, length(text_key($2::text)) - 1) i where length(text_key($2::text)) <= 12)))),
-found as (select id, max(score)::real as score from near group by id)
-select x.id, x.name, x.mbid::varchar as mbid, x.id as artist_id, x.name as artist, found.score
-from found join artists x using (id)
-order by found.score desc,
-  (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id where t.artist_id = x.id limit 100) p) desc,
-  length(x.name_key), x.id
-limit $1::bigint
-`
-
-type SimilarArtistsParams struct {
-	Limit int64
-	Text  string
-	Parts bool
-}
-
-type SimilarArtistsRow struct {
-	ID       int64
-	Name     string
-	Mbid     *string
-	ArtistID int64
-	Artist   string
-	Score    float32
-}
-
-// Names that are nearly the text: by the groups of three letters both have, or with two neighboring letters swapped,
-// which leaves a short name few such groups. With parts, a part of a longer name counts too.
-func (q *Queries) SimilarArtists(ctx context.Context, arg SimilarArtistsParams) ([]SimilarArtistsRow, error) {
-	rows, err := q.db.Query(ctx, similarArtists, arg.Limit, arg.Text, arg.Parts)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SimilarArtistsRow
-	for rows.Next() {
-		var i SimilarArtistsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Mbid,
-			&i.ArtistID,
-			&i.Artist,
-			&i.Score,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const similarTracks = `-- name: SimilarTracks :many
-with near as (
-  (select id as id, similarity(title_key, text_key($2::text)) as score from tracks where title_key % text_key($2::text) order by score desc limit 100) union all
-  (select id, strict_word_similarity(text_key($2::text), title_key) as score from tracks where $3::boolean and title_key %>> text_key($2::text) order by score desc limit 100) union all
-  (select id, 1 from tracks where title_key = any(array(select substr(text_key($2::text), 1, i - 1) || substr(text_key($2::text), i + 1, 1) || substr(text_key($2::text), i, 1) || substr(text_key($2::text), i + 2) from generate_series(1, length(text_key($2::text)) - 1) i where length(text_key($2::text)) <= 12)))),
-found as (
-  select id, max(score)::real as score from (
-    select id, score from near union all
-    select x.id, similarity(a.name_key || ' ' || x.title_key, text_key($2::text)) from artists a join tracks x on x.artist_id = a.id where a.id = any($4::bigint[])) every
-  group by id having max(score) >= 0.3)
-select x.id, x.title as name, x.mbid::varchar as mbid, a.id as artist_id, a.name as artist, found.score
-from found join tracks x using (id) join artists a on a.id = x.artist_id and a.redirect_id is null
-order by found.score desc,
-  (select count(*) from (select 1 from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.track_id = x.id limit 100) p) desc,
-  length(x.title_key), x.id
-limit $1::bigint
-`
-
-type SimilarTracksParams struct {
-	Limit   int64
-	Text    string
-	Parts   bool
-	Artists []int64
-}
-
-type SimilarTracksRow struct {
-	ID       int64
-	Name     string
-	Mbid     *string
-	ArtistID int64
-	Artist   string
-	Score    float32
-}
-
-// The text may also name the artist, before or after the title, when it is one of these artists.
-func (q *Queries) SimilarTracks(ctx context.Context, arg SimilarTracksParams) ([]SimilarTracksRow, error) {
-	rows, err := q.db.Query(ctx, similarTracks,
-		arg.Limit,
-		arg.Text,
-		arg.Parts,
-		arg.Artists,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SimilarTracksRow
-	for rows.Next() {
-		var i SimilarTracksRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Mbid,
-			&i.ArtistID,
-			&i.Artist,
-			&i.Score,
 		); err != nil {
 			return nil, err
 		}

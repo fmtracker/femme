@@ -462,3 +462,19 @@ func TestLimitsHoldForFollowsPlaylistsTracksAndMembers(t *testing.T) {
 	s.Exec("update rate_limits set count = 200 where bucket = 'follow:' || $1::bigint", ada.id)
 	s.want(429, follow(s, ada, "u7"))
 }
+
+func TestAListShowsTheFirstFourArtistsOfAPlaylist(t *testing.T) {
+	s := start(t, nil)
+	ada := s.user("ada")
+	s.Exec("insert into artists (name, name_key) select 'a' || n, 'a' || n from generate_series(1, 6) n")
+	s.Exec("insert into tracks (artist_id, title, title_key) select id, 't' || n, 't' || n from artists, generate_series(1, 2) n")
+	s.Exec("insert into playlists (owner_id, title) values ($1, 'many'), ($1, 'one'), ($1, 'none')", ada.id)
+	// Each artist twice, the last one first.
+	s.Exec("insert into playlist_tracks (playlist_id, track_id, position) select 1, id, 10 - artist_id from tracks")
+	s.Exec("insert into playlist_tracks (playlist_id, track_id, position) select 2, id, id from tracks where artist_id = 3")
+	found := map[string][]int64{}
+	for _, one := range listPlaylists(s, "/v1/users/ada/playlists", "") {
+		found[one.Title] = one.Artists
+	}
+	equal(t, "map[many:[6 5 4 3] none:[] one:[3]]", fmt.Sprint(found))
+}

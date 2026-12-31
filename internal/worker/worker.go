@@ -111,6 +111,9 @@ func Run(ctx context.Context, a *app.App, options Options) error {
 		if err := try("taste refresh failed", func() (bool, error) { return taste.RefreshDue(ctx, a) }); err != nil {
 			return err
 		}
+		if err := try("genre counts failed", func() (bool, error) { return taste.CountGenres(ctx, a) }); err != nil {
+			return err
+		}
 		if err := try("import failed", func() (bool, error) { return repeat(ctx, a, imports.StoreNext) }); err != nil {
 			return err
 		}

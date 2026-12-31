@@ -33,8 +33,10 @@ type Enricher struct {
 	client musicbrainz.Client
 	// genresAfter: genre work that failed is not retried before this.
 	genresAfter time.Time
-	// seedAfter: finding the next genre to seed reads every play, so it waits until this.
+	// seedAfter is when the next genre may be seeded, one a minute.
 	seedAfter time.Time
+	// dueGenres are the next genres to seed. Finding them reads every play, so this is an hour's worth.
+	dueGenres []db.EnrichDueGenresRow
 	// genreOffset is where an interrupted import of the genre list continues.
 	genreOffset uint64
 	// putOff counts lookups that failed because MusicBrainz was busy or unreachable, since the last report.
@@ -175,13 +177,13 @@ func inTransaction(ctx context.Context, conn *pgxpool.Conn, work func(q *db.Quer
 // seedGenre imports the artists MusicBrainz tags with the most played genre not seeded in 90 days, so
 // there is something to recommend while few people are here. Known artists are left alone.
 func (e *Enricher) seedGenre(ctx context.Context) (bool, error) {
-	due, err := e.app.Queries().EnrichDueGenre(ctx)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+	if len(e.dueGenres) == 0 {
+		var err error
+		if e.dueGenres, err = e.app.Queries().EnrichDueGenres(ctx); err != nil || len(e.dueGenres) == 0 {
+			return false, err
+		}
 	}
-	if err != nil {
-		return false, err
-	}
+	due := e.dueGenres[0]
 	var search artistSearch
 	if err := e.getJSON(ctx, searchPath("artist", phrase("tag", due.Name), "100"), &search); err != nil {
 		return false, err
@@ -213,7 +215,11 @@ func (e *Enricher) seedGenre(ctx context.Context) (bool, error) {
 		}
 		return true, q.EnrichGenreSeeded(ctx, due.ID)
 	})
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	e.dueGenres = e.dueGenres[1:]
+	return true, nil
 }
 
 type match struct {

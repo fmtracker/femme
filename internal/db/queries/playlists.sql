@@ -2,7 +2,7 @@
 select p.id, p.title, p.description, p.is_private, u.username, u.display_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar,
   (select count(*) from playlist_tracks x where x.playlist_id = p.id) as tracks,
-  array(select t.artist_id from playlist_tracks x join tracks t on t.id = x.track_id where x.playlist_id = p.id group by t.artist_id order by min(x.position) limit 4)::bigint[] as artists,
+  playlist_artists(p.id)::bigint[] as artists,
   extract(epoch from p.updated_at)::bigint as updated_at,
   exists(select 1 from playlist_tracks x where x.playlist_id = p.id and x.track_id = sqlc.narg('track')::bigint) as has
 from playlists p join users u on u.id = p.owner_id
@@ -14,7 +14,7 @@ order by p.updated_at desc, p.id desc;
 select p.id, p.title, p.description, p.is_private, u.username, u.display_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar,
   (select count(*) from playlist_tracks x where x.playlist_id = p.id) as tracks,
-  array(select t.artist_id from playlist_tracks x join tracks t on t.id = x.track_id where x.playlist_id = p.id group by t.artist_id order by min(x.position) limit 4)::bigint[] as artists,
+  playlist_artists(p.id)::bigint[] as artists,
   extract(epoch from p.updated_at)::bigint as updated_at,
   exists(select 1 from playlist_tracks x where x.playlist_id = p.id and x.track_id = sqlc.narg('track')::bigint) as has
 from playlists p join users u on u.id = p.owner_id

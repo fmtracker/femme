@@ -12,7 +12,7 @@ import (
 
 const apiLovesAlbums = `-- name: ApiLovesAlbums :many
 select x.id, x.title as name, a.name::varchar as artist, l.loved_at from loves l join albums x on l.kind = 'albums' and x.id = l.item_id join artists a on a.id = x.artist_id
-where l.user_id = $1 and ($2::timestamptz is null or (l.loved_at, l.item_id) < ($2::timestamptz, $3::bigint)) order by l.loved_at desc, l.item_id desc limit $4::bigint
+where l.user_id = $1 and (l.loved_at, l.item_id) < (coalesce($2::timestamptz, 'infinity'), coalesce($3::bigint, 0)) order by l.loved_at desc, l.item_id desc limit $4::bigint
 `
 
 type ApiLovesAlbumsParams struct {
@@ -61,7 +61,7 @@ func (q *Queries) ApiLovesAlbums(ctx context.Context, arg ApiLovesAlbumsParams) 
 
 const apiLovesArtists = `-- name: ApiLovesArtists :many
 select a.id, a.name, null::varchar as artist, l.loved_at from loves l join artists a on l.kind = 'artists' and a.id = l.item_id
-where l.user_id = $1 and ($2::timestamptz is null or (l.loved_at, l.item_id) < ($2::timestamptz, $3::bigint)) order by l.loved_at desc, l.item_id desc limit $4::bigint
+where l.user_id = $1 and (l.loved_at, l.item_id) < (coalesce($2::timestamptz, 'infinity'), coalesce($3::bigint, 0)) order by l.loved_at desc, l.item_id desc limit $4::bigint
 `
 
 type ApiLovesArtistsParams struct {
@@ -110,7 +110,7 @@ func (q *Queries) ApiLovesArtists(ctx context.Context, arg ApiLovesArtistsParams
 
 const apiLovesTracks = `-- name: ApiLovesTracks :many
 select x.id, x.title as name, a.name::varchar as artist, l.loved_at from loves l join tracks x on l.kind = 'tracks' and x.id = l.item_id join artists a on a.id = x.artist_id
-where l.user_id = $1 and ($2::timestamptz is null or (l.loved_at, l.item_id) < ($2::timestamptz, $3::bigint)) order by l.loved_at desc, l.item_id desc limit $4::bigint
+where l.user_id = $1 and (l.loved_at, l.item_id) < (coalesce($2::timestamptz, 'infinity'), coalesce($3::bigint, 0)) order by l.loved_at desc, l.item_id desc limit $4::bigint
 `
 
 type ApiLovesTracksParams struct {

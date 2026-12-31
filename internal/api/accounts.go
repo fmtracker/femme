@@ -223,14 +223,22 @@ func logout(r *Request) error {
 }
 
 func respondWithAccount(r *Request, userID int64) error {
-	account, err := r.App.Queries().AccountsGet(r.Ctx, userID)
+	q := r.App.Lookups()
+	account, err := q.AccountsGet(r.Ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r.Fail(CodeUnauthorized, "account no longer exists")
 	}
 	if err != nil {
 		return err
 	}
-	return r.JSON(http.StatusOK, newAccountJSON(db.AuthLoginRow(account)))
+	hasPlays, err := q.UsersHasPlays(r.Ctx, userID)
+	if err != nil {
+		return err
+	}
+	return r.JSON(http.StatusOK, struct {
+		accountJSON
+		HasPlays bool `json:"has_plays"`
+	}{newAccountJSON(db.AuthLoginRow(account)), hasPlays})
 }
 
 func showMe(r *Request) error {
@@ -686,6 +694,10 @@ func deleteMe(r *Request) error {
 	}
 	defer done()
 	q := db.New(tx)
+	// As in holdForPrivacy, before any row: this changes everyone who has the user's theme.
+	if err := q.AccountsLockPrivacy(r.Ctx); err != nil {
+		return err
+	}
 	// Every admin is locked, as when roles change.
 	admins, err := q.AccountsHoldAdmins(r.Ctx)
 	if err != nil {

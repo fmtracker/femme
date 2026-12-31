@@ -83,24 +83,37 @@ func (q *Queries) EnrichDueArtist(ctx context.Context) (EnrichDueArtistRow, erro
 	return i, err
 }
 
-const enrichDueGenre = `-- name: EnrichDueGenre :one
+const enrichDueGenres = `-- name: EnrichDueGenres :many
 select g.id, g.name from genres g
 join track_genres tg on tg.genre_id = g.id
 join scrobbles s on s.track_id = tg.track_id
 where g.seeded_at is null or g.seeded_at < now() - interval '90 days'
-group by g.id order by count(*) desc, g.id limit 1
+group by g.id order by count(*) desc, g.id limit 60
 `
 
-type EnrichDueGenreRow struct {
+type EnrichDueGenresRow struct {
 	ID   int64
 	Name string
 }
 
-func (q *Queries) EnrichDueGenre(ctx context.Context) (EnrichDueGenreRow, error) {
-	row := q.db.QueryRow(ctx, enrichDueGenre)
-	var i EnrichDueGenreRow
-	err := row.Scan(&i.ID, &i.Name)
-	return i, err
+func (q *Queries) EnrichDueGenres(ctx context.Context) ([]EnrichDueGenresRow, error) {
+	rows, err := q.db.Query(ctx, enrichDueGenres)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EnrichDueGenresRow
+	for rows.Next() {
+		var i EnrichDueGenresRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const enrichDueTrack = `-- name: EnrichDueTrack :one

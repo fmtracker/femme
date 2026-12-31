@@ -72,6 +72,7 @@ func TestSummaryAndProfileAddUpTheHandWorkedHistory(t *testing.T) {
 		LastPlayed *struct {
 			StartedAt int64 `json:"started_at"`
 		} `json:"last_played" femme:"required"`
+		FirstPlayAt *int64 `json:"first_play_at"`
 	}
 	fox := read[profile](s, "/v1/users/fox", "")
 	equal(t, "fox", fox.Username)
@@ -88,8 +89,55 @@ func TestSummaryAndProfileAddUpTheHandWorkedHistory(t *testing.T) {
 	equal(t, nil, read[profile](s, "/v1/users/fox", "").NowPlaying)
 
 	equal(t, *got.LastAt, fox.LastPlayed.StartedAt)
+	equal(t, *got.FirstAt, *fox.FirstPlayAt)
 	s.Exec("update users set widget_hidden = true")
 	equal(t, nil, read[profile](s, "/v1/users/fox", "").LastPlayed)
+}
+
+func TestWhetherAndSinceWhenSomeoneHasPlays(t *testing.T) {
+	s := start(t, nil)
+	owner, stranger := s.user("owl"), s.user("elk")
+	type me struct {
+		HasPlays bool `json:"has_plays" femme:"required"`
+	}
+	type profile struct {
+		FirstPlayAt *int64 `json:"first_play_at"`
+	}
+	hasPlays := func(who user, want bool) {
+		t.Helper()
+		equal(t, want, read[me](s, "/v1/me", who.token).HasPlays)
+	}
+	hasPlays(owner, false)
+	equal(t, nil, read[profile](s, "/v1/users/owl", owner.token).FirstPlayAt)
+
+	seedStats(s, owner.id)
+	hasPlays(owner, true)
+	hasPlays(stranger, false)
+	s.Exec("update users set is_private = true")
+	equal(t, newYear+23*3600+1800, *read[profile](s, "/v1/users/owl", owner.token).FirstPlayAt)
+	s.want(404, s.json(http.MethodGet, "/v1/users/owl", stranger.token, nil))
+}
+
+func TestAStreakCountsLocalDaysAlsoWhenTheClocksChange(t *testing.T) {
+	s := start(t, nil)
+	user := s.User("gnu")
+	stockholm, err := time.LoadLocation("Europe/Stockholm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// In Stockholm the clocks went forward on 31 March 2024 and back on 27 October 2024.
+	for _, at := range []string{
+		"2024-03-30 00:10", "2024-03-30 23:50", "2024-03-31 23:50", "2024-04-01 00:10", "2024-04-03 12:00",
+		"2024-10-25 23:59", "2024-10-26 00:00", "2024-10-26 23:59", "2024-10-27 23:59", "2024-10-28 00:00",
+	} {
+		local, err := time.ParseInLocation("2006-01-02 15:04", at, stockholm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.submit(user, catalog.Submission{Artist: "A", Title: "T", ListenedAt: local.Unix()})
+	}
+	equal(t, 4, read[summary](s, "/v1/users/gnu/stats/summary?tz=Europe/Stockholm", "").LongestStreakDays)
+	equal(t, 3, read[summary](s, "/v1/users/gnu/stats/summary?tz=Europe/Stockholm&to=1720000000", "").LongestStreakDays)
 }
 
 func TestTheRangeIncludesItsStartAndExcludesItsEnd(t *testing.T) {

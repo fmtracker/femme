@@ -92,6 +92,7 @@ func TestSearchPutsTheExactNameFirstThenBeginningsThenTheMostPlayed(t *testing.T
 	expectNames(t, accents.Artists, "Björk", "Brant Bjork")
 	expectNames(t, search("bjork&limit=1").Artists, "Björk")
 	equal(t, nil, accents.Similar)
+	expectNames(t, search("joga&kind=tracks").Tracks, "Jóga")
 
 	// A Japanese space alone is nothing to look for.
 	expectNames(t, search("%E3%80%80").Tracks)

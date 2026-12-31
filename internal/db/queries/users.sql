@@ -10,3 +10,7 @@ select id, username, is_private, extract(epoch from created_at)::bigint as creat
 
 -- name: UsersHides :one
 select coalesce(layout @> jsonb_build_array(jsonb_build_object('type', @block::text, 'visibility', 'me')), false)::bool as hides from users where id = @id;
+
+-- name: UsersHasPlays :one
+-- The order makes it use the index: for someone with many plays the planner would read the table until it meets one.
+select exists(select 1 from (select 1 from scrobbles where user_id = @user_id order by listened_at desc, id desc limit 1) last);

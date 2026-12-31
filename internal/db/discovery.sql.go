@@ -14,10 +14,9 @@ select a.id, a.name, null::varchar as artist, round(r.score::numeric, 4)::float8
   array(select g.name from unnest(r.genre_ids) with ordinality w(id, n) join genres g on g.id = w.id order by w.n)::text[] as because_genres
 from recommendations r join artists a on a.id = r.item_id where r.user_id = $1 and r.kind = 'artists'
   and not exists (select 1 from scrobbles s join tracks t on t.id = s.track_id where s.user_id = $1 and t.artist_id = a.id)
-  and a.id not in (select artist_id from (
-        select l.kind, coalesce(al.artist_id, t.artist_id, l.item_id) as artist_id from loves l
-        left join albums al on l.kind = 'albums' and al.id = l.item_id
-        left join tracks t on l.kind = 'tracks' and t.id = l.item_id where l.user_id = $1) loved)
+  and not exists (select 1 from loves l where l.user_id = $1 and l.kind = 'artists' and l.item_id = a.id)
+  and not exists (select 1 from albums al join loves l on l.item_id = al.id where al.artist_id = a.id and l.user_id = $1 and l.kind = 'albums')
+  and not exists (select 1 from tracks t join loves l on l.item_id = t.id where t.artist_id = a.id and l.user_id = $1 and l.kind = 'tracks')
 order by r.score desc, a.id limit $2::bigint
 `
 
@@ -78,13 +77,16 @@ func (q *Queries) DiscoveryGenre(ctx context.Context, id int64) (DiscoveryGenreR
 }
 
 const discoveryGenreArtists = `-- name: DiscoveryGenreArtists :many
-select a.id, a.name, count(s.id) as plays
-from artist_genres ag
-join artists a on a.id = ag.artist_id
-left join tracks t on t.artist_id = a.id
-left join (scrobbles s join users u on u.id = s.user_id and not u.is_private) on s.track_id = t.id
-where ag.genre_id = $1
-group by a.id, ag.votes order by 3 desc, ag.votes desc, a.name_key limit 20
+with recent as (
+  select (select t.artist_id from tracks t where t.id = p.track_id) as artist_id, sum(p.plays) as plays from (
+    select s.track_id, count(*) as plays from scrobbles s join users u on u.id = s.user_id and not u.is_private
+    where s.id > coalesce((select through from sync_state where key = 'artist_plays'), 0) group by s.track_id) p group by 1),
+top as (
+  select ag.artist_id, ag.votes, (coalesce(p.plays, 0) + coalesce(r.plays, 0))::bigint as plays from artist_genres ag
+  left join artist_plays p on p.artist_id = ag.artist_id left join recent r on r.artist_id = ag.artist_id
+  where ag.genre_id = $1 order by 3 desc, 2 desc fetch first 20 rows with ties)
+select a.id, a.name, top.plays from top join artists a on a.id = top.artist_id
+order by top.plays desc, top.votes desc, a.name_key limit 20
 `
 
 type DiscoveryGenreArtistsRow struct {
@@ -93,6 +95,7 @@ type DiscoveryGenreArtistsRow struct {
 	Plays int64
 }
 
+// The stored counts reach up to one scrobble and later plays are added here. Without stored counts that is all of them.
 func (q *Queries) DiscoveryGenreArtists(ctx context.Context, id int64) ([]DiscoveryGenreArtistsRow, error) {
 	rows, err := q.db.Query(ctx, discoveryGenreArtists, id)
 	if err != nil {
@@ -223,15 +226,14 @@ func (q *Queries) DiscoveryNeighbours(ctx context.Context, userID int64) ([]Disc
 }
 
 const discoveryRelatedGenres = `-- name: DiscoveryRelatedGenres :many
-with shared as (
-  select b.genre_id, sum(a.votes::float8 * b.votes) as dot from artist_genres a
-  join artist_genres b on b.artist_id = a.artist_id and b.genre_id <> a.genre_id
-  where a.genre_id = $1 group by b.genre_id having count(*) >= 3),
-norms as (
-  select genre_id, sqrt(sum(votes::float8 * votes)) as length from artist_genres
-  where genre_id = $1 or genre_id in (select genre_id from shared) group by genre_id)
-select g.id, g.name, round((s.dot / (n.length * (select length from norms where genre_id = $1::bigint)))::numeric, 4)::float8 as score
-from shared s join norms n on n.genre_id = s.genre_id join genres g on g.id = s.genre_id
+with mine as (select artist_id, votes from artist_genres where genre_id = $1::bigint),
+shared as (
+  select b.genre_id, sum(m.votes::float8 * b.votes) as dot from mine m
+  join artist_genres b on b.artist_id = m.artist_id and b.genre_id <> $1::bigint
+  group by b.genre_id having count(*) >= 3)
+select g.id, g.name, round((s.dot / (n.length * (select sqrt(sum(votes::float8 * votes)) from mine)))::numeric, 4)::float8 as score
+from shared s join genres g on g.id = s.genre_id
+cross join lateral (select sqrt(sum(votes::float8 * votes)) as length from artist_genres where genre_id = s.genre_id) n
 order by 3 desc, g.name limit 10
 `
 
@@ -292,6 +294,36 @@ func (q *Queries) DiscoveryShared(ctx context.Context, arg DiscoverySharedParams
 	for rows.Next() {
 		var i DiscoverySharedRow
 		if err := rows.Scan(&i.ID, &i.Name, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const discoveryStoredGenres = `-- name: DiscoveryStoredGenres :many
+select g.id, g.name, r.score from genre_related r join genres g on g.id = r.related_id where r.genre_id = $1 order by r.score desc, g.name
+`
+
+type DiscoveryStoredGenresRow struct {
+	ID    int64
+	Name  string
+	Score float64
+}
+
+func (q *Queries) DiscoveryStoredGenres(ctx context.Context, id int64) ([]DiscoveryStoredGenresRow, error) {
+	rows, err := q.db.Query(ctx, discoveryStoredGenres, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DiscoveryStoredGenresRow
+	for rows.Next() {
+		var i DiscoveryStoredGenresRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Score); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

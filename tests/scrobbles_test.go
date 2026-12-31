@@ -125,6 +125,13 @@ func TestPagingThroughPlaysWithEqualTimestampsLosesAndRepeatsNone(t *testing.T) 
 	}
 	equal(t, 7, len(seen))
 	equal(t, 3, pages)
+	// The earlier of the two ends a page.
+	last := read[listed](s, "/v1/users/lee/scrobbles?limit=1", "")
+	at := last.Scrobbles[0].ListenedAt
+	equal(t, 6, len(read[listed](s, fmt.Sprintf("/v1/users/lee/scrobbles?to=%d&before=%s", at+1, *last.Next), "").Scrobbles))
+	for _, play := range read[listed](s, fmt.Sprintf("/v1/users/lee/scrobbles?to=%d&before=%s", at, *last.Next), "").Scrobbles {
+		equal(t, true, play.ListenedAt < at)
+	}
 	for _, query := range []string{"limit=0", "limit=201", "limit=x", "before=junk", "from=x", "to=1.5"} {
 		s.want(400, s.request(http.MethodGet, "/v1/users/lee/scrobbles?"+query, ""))
 	}

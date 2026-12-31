@@ -105,7 +105,7 @@ paths:
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/User"
+                "$ref": "#/components/schemas/Me"
         "304":
           "$ref": "#/components/responses/NotModified"
         "401":
@@ -185,7 +185,7 @@ paths:
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/User"
+                "$ref": "#/components/schemas/Me"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "401":
@@ -5282,6 +5282,15 @@ components:
           type: boolean
         created_at:
           type: integer
+    Me:
+      allOf:
+        - "$ref": "#/components/schemas/User"
+        - type: object
+          required: ["has_plays"]
+          properties:
+            has_plays:
+              type: boolean
+              description: "Whether the history has any play"
     Session:
       type: object
       required: ["token", "user"]
@@ -5648,6 +5657,9 @@ components:
           oneOf:
             - "$ref": "#/components/schemas/NowPlaying"
             - type: "null"
+        first_play_at:
+          type: integer
+          description: "Unix time of the oldest play of the history. Absent without plays"
     Summary:
       type: object
       required: ["plays", "listening_ms", "unknown_duration_plays", "artists", "albums", "tracks", "first_at", "last_at", "longest_streak_days", "current_streak_days"]

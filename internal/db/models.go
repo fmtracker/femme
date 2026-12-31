@@ -58,6 +58,11 @@ type ArtistGenre struct {
 	Votes    int32
 }
 
+type ArtistPlay struct {
+	ArtistID int64
+	Plays    int64
+}
+
 type Badge struct {
 	UserID   int64
 	Kind     string
@@ -137,6 +142,12 @@ type Genre struct {
 	Name     string
 	Mbid     *string
 	SeededAt *time.Time
+}
+
+type GenreRelated struct {
+	GenreID   int64
+	RelatedID int64
+	Score     float64
 }
 
 type Import struct {
@@ -322,8 +333,9 @@ type Shout struct {
 }
 
 type SyncState struct {
-	Key    string
-	DoneAt time.Time
+	Key     string
+	DoneAt  time.Time
+	Through *int64
 }
 
 type TitleAlias struct {

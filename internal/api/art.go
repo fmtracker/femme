@@ -112,7 +112,7 @@ func albumArt(r *Request) error {
 	if size == "" {
 		return err
 	}
-	return r.sendAlbumArt(r.App.Queries(), id, size)
+	return r.sendAlbumArt(r.App.Lookups(), id, size)
 }
 
 func (r *Request) sendAlbumArt(q *db.Queries, id int64, size art.Size) error {
@@ -139,7 +139,7 @@ func artistArt(r *Request) error {
 	if size == "" {
 		return err
 	}
-	return r.sendArtistArt(r.App.Queries(), id, size)
+	return r.sendArtistArt(r.App.Lookups(), id, size)
 }
 
 func (r *Request) sendArtistArt(q *db.Queries, id int64, size art.Size) error {
@@ -171,14 +171,14 @@ func trackArt(r *Request) error {
 	if size == "" {
 		return err
 	}
-	q := r.App.Queries()
-	track, err := q.ArtTrack(r.Ctx, id)
+	track, err := r.App.Queries().ArtTrack(r.Ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r.Fail(CodeNotFound, "no such track")
 	}
 	if err != nil {
 		return err
 	}
+	q := r.App.Lookups()
 	if track.AlbumID != nil {
 		return r.sendAlbumArt(q, *track.AlbumID, size)
 	}
@@ -191,7 +191,7 @@ func userImage(r *Request, table objects.Table) error {
 	if _, ok := auth.ParseSecret(key); !ok {
 		return r.Fail(CodeNotFound, "no such image")
 	}
-	stored, err := storedImage(r.Ctx, r.App.Queries(), table, key)
+	stored, err := storedImage(r.Ctx, r.App.Lookups(), table, key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r.Fail(CodeNotFound, "no such image")
 	}

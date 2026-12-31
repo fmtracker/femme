@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -16,9 +17,19 @@ func Open(ctx context.Context, url string, size int32) (*pgxpool.Pool, error) {
 		return nil, err
 	}
 	c.MaxConns = size
-	// Nothing stays prepared, so that migrations can run meanwhile. A query still takes two round trips
-	// on one connection, so a pooler in between must pool sessions, not transactions.
-	c.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeDescribeExec
+	// A new connection answers its first queries many times slower, so those at hand are kept for a day.
+	c.MaxConnLifetime, c.MaxConnIdleTime = 24*time.Hour, 24*time.Hour
+	c.ConnConfig.DefaultQueryExecMode = planned
+	// A read whose client left is cancelled at the server. By default pgx closes the connection instead.
+	c.ConnConfig.BuildContextWatcherHandler = func(conn *pgconn.PgConn) ctxwatch.Handler {
+		return &pgconn.CancelRequestContextWatcherHandler{Conn: conn, DeadlineDelay: 5 * time.Second}
+	}
+	// Compiling a search takes PostgreSQL longer than running it. A pooler may refuse this as a parameter of
+	// the connection.
+	c.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "set jit = off")
+		return err
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, c)
 	if err != nil {
 		return nil, err
@@ -30,8 +41,22 @@ func Open(ctx context.Context, url string, size int32) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+const (
+	// planned has PostgreSQL plan a query for its values each time, since someone's 200,000 plays need
+	// another plan than someone's 20. Nothing stays prepared, so that migrations can run meanwhile. The
+	// first use of a query on a connection takes two round trips, so a pooler in between must pool
+	// sessions, not transactions.
+	planned = pgx.QueryExecModeCacheDescribe
+	// prepared keeps the statement and soon its plan. A migration that changes the type of a column it
+	// returns makes it fail once on each connection.
+	prepared = pgx.QueryExecModeCacheStatement
+)
+
 // patient is a pool that gives up on a free connection after 10 seconds, without limiting the query.
-type patient struct{ pool *pgxpool.Pool }
+type patient struct {
+	pool *pgxpool.Pool
+	mode pgx.QueryExecMode
+}
 
 func (p patient) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	conn, err := acquire(ctx, p.pool)
@@ -39,7 +64,7 @@ func (p patient) Exec(ctx context.Context, sql string, args ...any) (pgconn.Comm
 		return pgconn.CommandTag{}, err
 	}
 	defer conn.Release()
-	return conn.Exec(ctx, sql, args...)
+	return conn.Exec(ctx, sql, append([]any{p.mode}, args...)...)
 }
 
 func (p patient) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
@@ -47,7 +72,7 @@ func (p patient) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := conn.Query(ctx, sql, args...)
+	rows, err := conn.Query(ctx, sql, append([]any{p.mode}, args...)...)
 	if err != nil {
 		conn.Release()
 		return nil, err

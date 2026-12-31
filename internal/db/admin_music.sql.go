@@ -246,8 +246,10 @@ func (q *Queries) AdminMusicTrack(ctx context.Context, id int64) (AdminMusicTrac
 }
 
 const adminMusicTrackAlbums = `-- name: AdminMusicTrackAlbums :many
-select x.id, x.title from scrobbles s join users u on u.id = s.user_id and not u.is_private join albums x on x.id = s.album_id
-where s.track_id = $1 group by x.id order by count(*) desc, x.id limit 10
+select x.id, x.title from (
+  select s.album_id, count(*) as plays from scrobbles s join users u on u.id = s.user_id and not u.is_private
+  where s.track_id = $1 and s.album_id is not null group by s.album_id order by plays desc, s.album_id limit 10) p
+join albums x on x.id = p.album_id order by p.plays desc, x.id
 `
 
 type AdminMusicTrackAlbumsRow struct {

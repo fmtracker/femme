@@ -23,7 +23,7 @@ const jsonType = "application/json; charset=UTF-8"
 // Request is one request and the answer to it, which is sent when the handler returns.
 type Request struct {
 	*Server
-	// Ctx does not end when the client leaves: what it sent is stored all the same.
+	// Ctx does not end when the client leaves, except for a read: what it sent is stored all the same.
 	Ctx context.Context
 	gin *gin.Context
 
@@ -73,8 +73,13 @@ func (r *Request) dispatch(h handler) error {
 		if admitted, err := r.admitRead(); err != nil || !admitted {
 			return err
 		}
+		// A read stores nothing, so its queries end when the client leaves.
+		r.Ctx = r.gin.Request.Context()
 	}
 	if err := h(r); err != nil {
+		if r.Ctx.Err() != nil {
+			panic(http.ErrAbortHandler) // there is nobody to answer
+		}
 		return err
 	}
 	if r.isRead && r.Method() == http.MethodGet {
@@ -219,7 +224,7 @@ func (r *Request) Identify(scheme string) (*auth.Identity, error) {
 	header := r.Header("Authorization")
 	if header != nil && len(*header) > len(scheme) && compat.Lower((*header)[:len(scheme)]) == compat.Lower(scheme) && (*header)[len(scheme)] == ' ' {
 		var err error
-		if found, err = auth.Authenticate(r.Ctx, r.App.Queries(), (*header)[len(scheme)+1:]); err != nil {
+		if found, err = auth.Authenticate(r.Ctx, r.App.Lookups(), (*header)[len(scheme)+1:]); err != nil {
 			return nil, err
 		}
 	}
@@ -276,7 +281,7 @@ func (r *Request) admitRead() (bool, error) {
 // answer says how much is left.
 func (r *Request) CountRead(key *string) (allowed, known bool, err error) {
 	values := r.App.Values()
-	q := r.App.Queries()
+	q := r.App.Lookups()
 	if key != nil {
 		// Parsing first keeps bytes the database would reject out of the query.
 		if _, ok := auth.ParseSecret(*key); ok {

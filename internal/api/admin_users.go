@@ -389,6 +389,10 @@ func adminDeleteUser(r *Request, a admin) error {
 	}
 	defer func() { _ = tx.Rollback(r.Ctx) }()
 	q := db.New(tx)
+	// As in deleteMe.
+	if err := q.AccountsLockPrivacy(r.Ctx); err != nil {
+		return err
+	}
 	deleted, err := q.AdminUsersDelete(r.Ctx, user.ID)
 	if err != nil {
 		return err

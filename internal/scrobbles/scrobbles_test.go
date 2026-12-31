@@ -76,6 +76,20 @@ func TestInvalidOptionalValuesAreStoredAsNull(t *testing.T) {
 	a.Expect(1, "select count(*) from tracks where mbid is null")
 }
 
+func TestPlaysOfOneBatchAreComparedWithTheOnesBeforeThem(t *testing.T) {
+	a := apptest.Start(t, nil)
+	user := a.User("dee")
+	at := func(title string, seconds int64, slack int32) catalog.Submission {
+		return catalog.Submission{Artist: "A", Title: title, ListenedAt: 1_700_000_000 + seconds, SlackS: slack}
+	}
+	expect(t, submit(t, a, user, at("One", 0, 0), at("Two", 0, 0), at("One", 0, 0), at("One", 20, 0)),
+		"accepted", "accepted", "duplicate", "accepted")
+	// The one at 1020 is not stored, so the one at 1040 is close to nothing.
+	expect(t, submit(t, a, user, at("One", 1000, 29), at("One", 1020, 29), at("Two", 1020, 29), at("One", 1040, 29), at("One", 1011, 29)),
+		"accepted", "duplicate", "accepted", "accepted", "duplicate")
+	a.Expect(6, "select count(*) from scrobbles")
+}
+
 func TestSendingABatchAgainAddsNothing(t *testing.T) {
 	a := apptest.Start(t, nil)
 	user := a.User("dan")
