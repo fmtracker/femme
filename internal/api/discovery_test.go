@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -117,7 +118,7 @@ func (a *tasteApp) refresh(users ...tasteUser) {
 // takes. The answer releases it.
 func (a *tasteApp) gate(event string) func() {
 	a.t.Helper()
-	a.Exec("create function gate() returns trigger language plpgsql as $$ begin perform pg_advisory_xact_lock_shared(1); return new; end $$")
+	a.Exec("create function gate() returns trigger language plpgsql as $$ begin perform pg_advisory_xact_lock_shared(1); return coalesce(new, old); end $$")
 	a.Exec("create trigger gate " + event + " for each row execute function gate()")
 	holder, err := a.Pool.Acquire(a.t.Context())
 	if err != nil {
@@ -236,5 +237,133 @@ func TestTwoNeighboursTurningPrivateAtOnceBothSucceed(t *testing.T) {
 		if status := <-patched; status != 200 {
 			t.Errorf("status = %d", status)
 		}
+	}
+}
+
+func (a *tasteApp) countGenres() {
+	a.t.Helper()
+	if counted, err := taste.CountGenres(a.t.Context(), a.App.App); err != nil || !counted {
+		a.t.Fatalf("counted = %t, %v", counted, err)
+	}
+}
+
+func genrePage(plays, other int) string {
+	return fmt.Sprintf(`{"id":1,"name":"rock","top_artists":[{"id":1,"name":"One","plays":%d},{"id":2,"name":"Two","plays":%d}],"related":[]}`, plays, other)
+}
+
+func TestGenrePlaysAreRightBeforeAndAfterTheWorkerCounts(t *testing.T) {
+	a := startTaste(t)
+	a.catalogue("One", "rock")
+	a.catalogue("Two", "rock")
+	user, other := a.user("rosa"), a.user("sami")
+	a.listen(user, 5, "One")
+	a.listen(other, 4, "One", "Two")
+	page := "/v1/genres/1"
+	a.expect(user, page, 200, genrePage(9, 4))
+	a.countGenres()
+	a.expect(user, page, 200, genrePage(9, 4))
+	if counted, err := taste.CountGenres(t.Context(), a.App.App); err != nil || counted {
+		t.Errorf("counted = %t, %v", counted, err)
+	}
+
+	// What comes after the count shows at once.
+	a.listen(user, 7, "One")
+	a.expect(user, page, 200, genrePage(11, 4))
+	a.listen(other, 5, "One")
+	a.expect(user, page, 200, genrePage(12, 4))
+	if status := a.goPrivate(other); status != 200 {
+		t.Fatalf("status = %d", status)
+	}
+	a.expect(user, page, 200, genrePage(7, 0))
+	if status, _ := a.request(other, http.MethodPatch, "/v1/me", `{"is_private":false}`); status != 200 {
+		t.Fatalf("status = %d", status)
+	}
+	a.expect(user, page, 200, genrePage(12, 4))
+	a.Exec("delete from users where id = $1", other.id)
+	a.expect(user, page, 200, genrePage(7, 0))
+
+	// Deleted plays wait for the next count.
+	a.Exec("delete from scrobbles")
+	a.Exec("update sync_state set done_at = now() - interval '11 minutes' where key = 'artist_plays'")
+	a.countGenres()
+	a.expect(user, page, 200, genrePage(0, 0))
+}
+
+func TestTurningPrivateWhileTheWorkerCountsStillWithdrawsThePlays(t *testing.T) {
+	a := startTaste(t)
+	a.catalogue("One", "rock")
+	a.catalogue("Two", "rock")
+	user, other := a.user("tara"), a.user("ugo")
+	a.listen(user, 5, "One")
+	a.listen(other, 4, "One", "Two")
+	release := a.gate("before insert on artist_plays")
+
+	counted, patched := make(chan error, 1), make(chan int, 1)
+	go func() {
+		_, err := taste.CountGenres(t.Context(), a.App.App)
+		counted <- err
+	}()
+	a.awaitBlocked(1)
+	go func() { patched <- a.goPrivate(other) }()
+	a.awaitBlocked(2)
+	release()
+	if err := <-counted; err != nil {
+		t.Error(err)
+	}
+	if status := <-patched; status != 200 {
+		t.Errorf("status = %d", status)
+	}
+	a.expect(user, "/v1/genres/1", 200, genrePage(5, 0))
+}
+
+func TestStoredRelatedGenresEqualTheLiveOnes(t *testing.T) {
+	a := startTaste(t)
+	user := a.user("vera")
+	a.Exec("insert into artists (name, name_key) select 'a' || i, 'a' || i from generate_series(1, 6) i")
+	a.Exec("insert into genres (name) values ('rock'), ('jazz'), ('folk')")
+	a.Exec("insert into artist_genres select id, 1, id from artists")
+	a.Exec("insert into artist_genres select id, 2, 2 from artists where id > 2")
+	a.Exec("insert into artist_genres select id, 3, 1 from artists where id < 3")
+	_, live := a.request(user, http.MethodGet, "/v1/genres/1", "")
+	if !strings.Contains(live, `"related":[{"id":2,"name":"jazz","score":0.9435}]`) {
+		t.Fatal(live)
+	}
+	a.countGenres()
+	a.Expect(2, "select count(*) from genre_related")
+	a.expect(user, "/v1/genres/1", 200, live)
+}
+
+func TestDeletingAnAccountWhileSomeoneWithItsThemeTurnsPrivate(t *testing.T) {
+	for name, remove := range map[string]func(a *tasteApp, gone, owner tasteUser) int{
+		"by its user": func(a *tasteApp, gone, _ tasteUser) int {
+			status, _ := a.request(gone, http.MethodDelete, "/v1/me", `{"password":"correct horse"}`)
+			return status
+		},
+		"by an owner": func(a *tasteApp, _, owner tasteUser) int {
+			status, _ := a.request(owner, http.MethodDelete, "/v1/admin/users/wim", "")
+			return status
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := startTaste(t)
+			gone, fan, owner := a.user("wim"), a.user("xena"), a.user("yara")
+			a.Exec("update users set password_hash = $2 where id = $1", gone.id, auth.HashPassword(a.App.App, "correct horse"))
+			a.Exec("update users set theme_by = $2 where id = $1", fan.id, gone.id)
+			a.Exec("update users set role = 'owner' where id = $1", owner.id)
+			// The account's tokens go before the theme of others is changed.
+			release := a.gate("before delete on tokens")
+			removed, patched := make(chan int, 1), make(chan int, 1)
+			go func() { removed <- remove(a, gone, owner) }()
+			a.awaitBlocked(1)
+			go func() { patched <- a.goPrivate(fan) }()
+			a.awaitBlocked(2)
+			release()
+			if status := <-removed; status != 204 {
+				t.Errorf("deletion: status = %d", status)
+			}
+			if status := <-patched; status != 200 {
+				t.Errorf("privacy: status = %d", status)
+			}
+		})
 	}
 }

@@ -54,4 +54,15 @@ func TestMilestonesAreTheRoundPlaysInTheOrderTheyWereHeard(t *testing.T) {
 	s.want(200, s.json(http.MethodPatch, "/v1/me", ada.token, object{"is_private": true}))
 	s.want(404, s.json(http.MethodGet, "/v1/users/ada/milestones", bob.token, nil))
 	equal(t, 2, len(get(ada.token).Items))
+
+	s.Exec(`insert into scrobbles (user_id, track_id, source, listened_at)
+		select s.user_id, s.track_id, 'import', to_timestamp(1400000000 + n)
+		from (select s.* from scrobbles s join users u on u.id = s.user_id where u.username = 'ada' limit 1) s, generate_series(1, 49900) n`)
+	last := get(ada.token)
+	equal(t, 9, len(last.Items))
+	equal(t, int64(100_000), last.Next)
+	equal(t, int64(50_000), last.Items[0].Plays)
+	equal(t, int64(first+99*600), last.Items[0].ListenedAt)
+	equal(t, int64(25_000), last.Items[1].Plays)
+	equal(t, int64(1_400_025_000), last.Items[1].ListenedAt)
 }

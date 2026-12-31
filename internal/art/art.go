@@ -103,11 +103,20 @@ type Image struct {
 type Finder struct {
 	sources pipeline
 	cache   *cache
+
+	mu sync.Mutex
+	// searches are under way. Whoever wants the same image waits for it instead of asking the sources too.
+	searches map[string]*search
+}
+
+type search struct {
+	done  chan struct{}
+	image *Image // set before done is closed
 }
 
 // NewFinder returns a Finder that has read the state of its last run.
 func NewFinder(a *app.App) *Finder {
-	return &Finder{sources: sources(newClient(), a.Config), cache: newCache(24 * time.Hour)}
+	return &Finder{sources: sources(newClient(), a.Config), cache: newCache(24 * time.Hour), searches: map[string]*search{}}
 }
 
 // sources are in the order they are asked. First what a play named, then by how often the cover is the one
@@ -187,9 +196,30 @@ func (f *Finder) Forget() {
 // find asks the cache, then the sources.
 func (f *Finder) find(ctx context.Context, q query) *Image {
 	key := strings.ToLower(strings.Join([]string{string(q.Kind), q.Artist, q.Album, string(q.Size)}, "\x00"))
+	f.mu.Lock()
 	if image, err := f.cache.Get(key); !errors.Is(err, errNotCached) {
+		f.mu.Unlock()
 		return image
 	}
+	if other := f.searches[key]; other != nil {
+		f.mu.Unlock()
+		<-other.done
+		return other.image
+	}
+	own := &search{done: make(chan struct{})}
+	f.searches[key] = own
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		delete(f.searches, key)
+		f.mu.Unlock()
+		close(own.done)
+	}()
+	own.image = f.search(ctx, q, key)
+	return own.image
+}
+
+func (f *Finder) search(ctx context.Context, q query, key string) *Image {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	image, err := f.sources.Fetch(ctx, q)

@@ -116,8 +116,11 @@ func (q *Queries) ArtRemoveCover(ctx context.Context, arg ArtRemoveCoverParams) 
 }
 
 const artTrack = `-- name: ArtTrack :one
-select t.artist_id, (select s.album_id from scrobbles s join users u on u.id = s.user_id and not u.is_private
-  where s.track_id = t.id and s.album_id is not null group by s.album_id order by count(*) desc, s.album_id limit 1) as album_id
+select t.artist_id, (select p.album_id from (
+    select s.album_id, s.user_id, count(*) as plays from scrobbles s
+    where s.track_id = $1 and s.album_id is not null group by s.album_id, s.user_id
+  ) p join users u on u.id = p.user_id and not u.is_private
+  group by p.album_id order by sum(p.plays) desc, p.album_id limit 1) as album_id
 from tracks t where t.id = $1
 `
 
@@ -126,7 +129,8 @@ type ArtTrackRow struct {
 	AlbumID  *int64
 }
 
-// A track has no album of its own: this is the one it was played from most.
+// A track has no album of its own: this is the one it was played from most. The subquery compares with @id and
+// not t.id, which tells the planner how often this track was played.
 func (q *Queries) ArtTrack(ctx context.Context, id int64) (ArtTrackRow, error) {
 	row := q.db.QueryRow(ctx, artTrack, id)
 	var i ArtTrackRow

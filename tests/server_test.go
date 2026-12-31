@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -200,4 +201,41 @@ func TestAReadThatDidNotChangeIsAnsweredWithoutItsBody(t *testing.T) {
 		equal(t, true, other.status != 304)
 		equal(t, "", other.header("ETag"))
 	}
+}
+
+func TestAReadEndsWhenItsClientLeaves(t *testing.T) {
+	s := start(t, nil)
+	ada := s.user("ada")
+	tx, err := s.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), "lock table scrobbles"); err != nil {
+		t.Fatal(err)
+	}
+	waiting := func(want int64) {
+		t.Helper()
+		for range 100 {
+			if s.Count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'") == want {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("never had %d queries that wait", want)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+"/v1/users/ada/stats/summary", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+ada.token)
+	go func() {
+		if answer, err := client.Do(request); err == nil {
+			_ = answer.Body.Close()
+		}
+	}()
+	waiting(1)
+	leave()
+	waiting(0)
 }

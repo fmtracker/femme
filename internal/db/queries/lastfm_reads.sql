@@ -1,8 +1,3 @@
--- name: LastfmReadsTotals :one
-select count(*)::text as plays, count(distinct t.artist_id)::text as artists, count(distinct s.album_id)::text as albums, count(distinct s.track_id)::text as tracks,
-  to_char(to_timestamp(@created_at::bigint) at time zone 'UTC', 'YYYY-MM-DD HH24:MI')::text as registered
-from scrobbles s join tracks t on t.id = s.track_id where s.user_id = @user_id;
-
 -- name: LastfmReadsPlaying :many
 select a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid, t.id as track_id, t.title, coalesce(t.mbid::text, '')::text as track_mbid, al.id as album_id, coalesce(al.title, '')::text as album,
   exists(select 1 from loves l where l.user_id = s.user_id and l.kind = 'tracks' and l.item_id = s.track_id)::int::text as loved,
@@ -38,40 +33,31 @@ select t.id, t.title, coalesce(t.mbid::text, '')::text as mbid, a.id as artist_i
 from loves l join tracks t on t.id = l.item_id join artists a on a.id = t.artist_id
 where l.user_id = @user_id and l.kind = 'tracks' order by l.loved_at desc, l.item_id desc limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
 
--- name: LastfmReadsCountArtists :one
-with p as (select t.artist_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = @user_id and t.artist_id is not null and s.listened_at >= coalesce(now() - sqlc.narg('since')::text::interval, '-infinity') group by 1)
-select count(*) from p;
-
 -- name: LastfmReadsTopArtists :many
-with p as (select t.artist_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = @user_id and t.artist_id is not null and s.listened_at >= coalesce(now() - sqlc.narg('since')::text::interval, '-infinity') group by 1)
-select a.id, a.name, coalesce(a.mbid::text, '')::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid
+with counted as (select s.track_id, count(*) as plays from scrobbles s
+  where s.user_id = @user_id and s.listened_at >= coalesce(now() - sqlc.narg('since')::text::interval, '-infinity') group by 1),
+p as (select t.artist_id as id, sum(c.plays)::bigint as plays from counted c join tracks t on t.id = c.track_id group by 1)
+select a.id, a.name, coalesce(a.mbid::text, '')::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid,
+  (select count(*) from p) as total
 from p join artists a on a.id = p.id order by p.plays desc, a.name_key
 limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
 
--- name: LastfmReadsCountAlbums :one
-with p as (select s.album_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = @user_id and s.album_id is not null and s.listened_at >= coalesce(now() - sqlc.narg('since')::text::interval, '-infinity') group by 1)
-select count(*) from p;
-
 -- name: LastfmReadsTopAlbums :many
-with p as (select s.album_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = @user_id and s.album_id is not null and s.listened_at >= coalesce(now() - sqlc.narg('since')::text::interval, '-infinity') group by 1)
-select x.id, x.title as name, ''::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid
-from p join albums x on x.id = p.id join artists a on a.id = x.artist_id order by p.plays desc, x.title_key, x.id
+with p as (select s.album_id as id, count(*) as plays from scrobbles s
+  where s.user_id = @user_id and s.album_id is not null and s.listened_at >= coalesce(now() - sqlc.narg('since')::text::interval, '-infinity') group by 1),
+top as (select * from p order by plays desc fetch first (sqlc.arg('limit')::bigint + sqlc.arg('offset')::bigint) rows with ties)
+select x.id, x.title as name, ''::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid,
+  (select count(*) from p) as total
+from top p join albums x on x.id = p.id join artists a on a.id = x.artist_id order by p.plays desc, x.title_key, x.id
 limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
 
--- name: LastfmReadsCountTracks :one
-with p as (select s.track_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = @user_id and s.track_id is not null and s.listened_at >= coalesce(now() - sqlc.narg('since')::text::interval, '-infinity') group by 1)
-select count(*) from p;
-
 -- name: LastfmReadsTopTracks :many
-with p as (select s.track_id as id, count(*) as plays from scrobbles s join tracks t on t.id = s.track_id
-  where s.user_id = @user_id and s.track_id is not null and s.listened_at >= coalesce(now() - sqlc.narg('since')::text::interval, '-infinity') group by 1)
-select x.id, x.title as name, coalesce(x.mbid::text, '')::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid
-from p join tracks x on x.id = p.id join artists a on a.id = x.artist_id order by p.plays desc, x.title_key, x.id
+with p as (select s.track_id as id, count(*) as plays from scrobbles s
+  where s.user_id = @user_id and s.listened_at >= coalesce(now() - sqlc.narg('since')::text::interval, '-infinity') group by 1),
+top as (select * from p order by plays desc fetch first (sqlc.arg('limit')::bigint + sqlc.arg('offset')::bigint) rows with ties)
+select x.id, x.title as name, coalesce(x.mbid::text, '')::text as mbid, p.plays::text as plays, a.id as artist_id, a.name as artist, coalesce(a.mbid::text, '')::text as artist_mbid,
+  (select count(*) from p) as total
+from top p join tracks x on x.id = p.id join artists a on a.id = x.artist_id order by p.plays desc, x.title_key, x.id
 limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
 
 -- name: LastfmReadsArtistPlays :one

@@ -8,7 +8,7 @@ Expect-fail: TestPrivateListenersAreNeitherCountedNorNamed
 -  from scrobbles s join users u on u.id = s.user_id and not u.is_private
 +  from scrobbles s
    where s.listened_at >= now() - make_interval(days => $3::int) and s.album_id is not null
-   group by s.album_id)
+   group by s.album_id order by 3 desc, 2 desc fetch first ($2::bigint + $1::bigint) rows with ties)
  select al.id, al.title as name, a.name::varchar as artist, c.plays, c.listeners
 @@ -64,7 +64,7 @@
  
@@ -17,14 +17,14 @@ Expect-fail: TestPrivateListenersAreNeitherCountedNorNamed
 -  from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id
 +  from scrobbles s join tracks t on t.id = s.track_id
    where s.listened_at >= now() - make_interval(days => $3::int)
-   group by t.artist_id)
+   group by t.artist_id order by 3 desc, 2 desc fetch first ($2::bigint + $1::bigint) rows with ties)
  select a.id, a.name, null::varchar as artist, c.plays, c.listeners
-@@ -117,7 +117,7 @@
+@@ -118,7 +118,7 @@
  const chartsTracks = `-- name: ChartsTracks :many
  with counted as (
    select s.track_id as id, count(*) as plays, count(distinct s.user_id) as listeners
 -  from scrobbles s join users u on u.id = s.user_id and not u.is_private
 +  from scrobbles s
    where s.listened_at >= now() - make_interval(days => $3::int)
-   group by s.track_id)
+   group by s.track_id order by 3 desc, 2 desc fetch first ($2::bigint + $1::bigint) rows with ties)
  select t.id, t.title as name, a.name::varchar as artist, c.plays, c.listeners

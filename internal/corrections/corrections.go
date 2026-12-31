@@ -62,19 +62,11 @@ func Load(ctx context.Context, q *db.Queries, userID int64) (State, error) {
 // against other writes and the taste refresh. The artists are those of what is about to be stored.
 // False when the rules changed since Load, or one of the artists became another name of one.
 func Lock(ctx context.Context, q *db.Queries, userID int64, state State, artists []int64) (bool, error) {
-	if n, err := q.CorrectionsLock(ctx, db.CorrectionsLockParams{UserID: userID, Version: state.Version}); err != nil || n != 1 {
-		return false, err
-	}
-	return HoldArtists(ctx, q, artists)
+	return q.CorrectionsLock(ctx, db.CorrectionsLockParams{UserID: userID, Version: state.Version, Artists: artists})
 }
 
-// HoldArtists keeps artists from being joined to others until the transaction ends. Comes after the
-// user's row. False when one was joined already, so its tracks and albums may be gone.
-func HoldArtists(ctx context.Context, q *db.Queries, artists []int64) (bool, error) {
-	return isTrue(q.CorrectionsHoldArtists(ctx, artists))
-}
-
-// HoldItem is HoldArtists for the artist of one item. False also when the item is gone.
+// HoldItem keeps the artist of one item from being joined to others until the transaction ends. Comes after
+// the user's row. False when it was joined already, so its tracks and albums may be gone, or the item is gone.
 func HoldItem(ctx context.Context, q *db.Queries, kind catalog.Kind, id int64) (bool, error) {
 	hold, exists := q.CorrectionsHoldTrackArtist, q.CorrectionsTrackExists
 	switch kind {
@@ -200,21 +192,49 @@ func find(ctx context.Context, q *db.Queries, kind catalog.Kind, id int64) (db.C
 // Apply gives the play under the names its user wants. An album keeps its artist when only the
 // track changes.
 func Apply(ctx context.Context, q *db.Queries, userID int64, state State, item catalog.Submission) (catalog.Submission, error) {
-	if !state.Any {
-		return item, nil
+	items := []catalog.Submission{item}
+	err := ApplyAll(ctx, q, userID, state, items)
+	return items[0], err
+}
+
+// ApplyAll is Apply for each of the items, whose names passed text.Clean, in place.
+func ApplyAll(ctx context.Context, q *db.Queries, userID int64, state State, items []catalog.Submission) error {
+	if !state.Any || len(items) == 0 {
+		return nil
 	}
-	names, err := q.CorrectionsApply(ctx, db.CorrectionsApplyParams{
-		UserID: userID, Artist: item.Artist, Title: item.Title, Album: item.Album, AlbumArtist: item.AlbumArtist,
+	artists, titles, albums, albumArtists := Columns(items)
+	corrected, err := q.CorrectionsApply(ctx, db.CorrectionsApplyParams{
+		UserID: userID, Artists: artists, Titles: titles, Albums: albums, AlbumArtists: albumArtists,
 	})
 	if err != nil {
-		return item, err
+		return err
 	}
-	// It identified the track by its old name.
-	if item.Artist != names.Artist || item.Title != names.Title {
-		item.RecordingMbid = nil
+	for i, to := range corrected {
+		item := &items[i]
+		// It identified the track by its old name.
+		if item.Artist != to.Artist || item.Title != to.Title {
+			item.RecordingMbid = nil
+		}
+		item.Artist, item.Title, item.Album, item.AlbumArtist = to.Artist, to.Title, to.Album, to.AlbumArtist
 	}
-	item.Artist, item.Title, item.Album, item.AlbumArtist = names.Artist, names.Title, names.Album, names.AlbumArtist
-	return item, nil
+	return nil
+}
+
+// Columns are the names of the items as one query takes them, where an empty text is none.
+func Columns(items []catalog.Submission) (artists, titles, albums, albumArtists []string) {
+	columns := make([]string, 4*len(items))
+	column := func(i int) []string { return columns[i*len(items) : (i+1)*len(items)] }
+	artists, titles, albums, albumArtists = column(0), column(1), column(2), column(3)
+	for i, item := range items {
+		artists[i], titles[i] = item.Artist, item.Title
+		if item.Album != nil {
+			albums[i] = *item.Album
+		}
+		if item.AlbumArtist != nil {
+			albumArtists[i] = *item.AlbumArtist
+		}
+	}
+	return artists, titles, albums, albumArtists
 }
 
 // Outcome is what became of a new rule.

@@ -1,9 +1,12 @@
 package api
 
 import (
+	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/fmtracker/femme/internal/db"
 )
@@ -33,10 +36,6 @@ func listMilestones(r *Request) error {
 	if err != nil || user == nil {
 		return err
 	}
-	rows, err := r.App.Queries().MilestonesOf(r.Ctx, db.MilestonesOfParams{UserID: user.ID, Steps: milestoneSteps, Every: milestoneEvery})
-	if err != nil {
-		return err
-	}
 	type titled struct {
 		ID    int64  `json:"id"`
 		Title string `json:"title"`
@@ -51,19 +50,29 @@ func listMilestones(r *Request) error {
 	answer := struct {
 		Items []milestone `json:"items"`
 		Next  int64       `json:"next"`
-	}{Next: nextMilestone(0)}
-	answer.Items = each(rows, func(row db.MilestonesOfRow) milestone {
+	}{Items: []milestone{}, Next: nextMilestone(0)}
+	q := r.App.Queries()
+	// Each is counted from the one before it.
+	next := db.MilestonesNextParams{UserID: user.ID, More: answer.Next - 1}
+	for {
+		row, err := q.MilestonesNext(r.Ctx, next)
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return err
+		}
 		item := milestone{
-			Plays: row.Plays, ListenedAt: row.ListenedAt.Unix(),
+			Plays: answer.Next, ListenedAt: row.ListenedAt.Unix(),
 			Artist: namedItem{ID: row.ArtistID, Name: row.Artist}, Track: titled{row.TrackID, row.Title},
 		}
 		if row.AlbumID != nil && row.Album != nil {
 			item.Album = &titled{*row.AlbumID, *row.Album}
 		}
-		return item
-	})
-	if len(rows) > 0 {
-		answer.Next = nextMilestone(rows[0].Plays)
+		answer.Items = append(answer.Items, item)
+		answer.Next = nextMilestone(item.Plays)
+		next.After, next.AfterID, next.More = &row.ListenedAt, row.ID, answer.Next-item.Plays-1
 	}
+	slices.Reverse(answer.Items)
 	return r.JSON(http.StatusOK, answer)
 }

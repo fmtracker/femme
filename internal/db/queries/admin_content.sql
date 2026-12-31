@@ -10,7 +10,7 @@ select s.id, a.username as a_username, a.display_name as a_name,
 from shouts s join users a on a.id = s.author_id join users p on p.id = s.profile_id
   left join tracks t on t.id = s.track_id left join albums al on al.id = s.album_id left join artists ar on ar.id = coalesce(t.artist_id, al.artist_id)
 where s.id < @before and not coalesce(a.private_before, a.is_private) and not coalesce(p.private_before, p.is_private)
-  and (strpos(lower(s.body), lower(@q::text)) > 0 or a.username_key = lower(@q::text) or p.username_key = lower(@q::text))
+  and (strpos(lower(s.body), lower(@q::text)) > 0 or (select id from users where username_key = lower(@q::text)) in (s.author_id, s.profile_id))
 order by s.id desc limit sqlc.arg(most)::bigint;
 
 -- name: AdminContentDeleteShout :one

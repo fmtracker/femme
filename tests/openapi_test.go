@@ -1,6 +1,8 @@
 package tests
 
 import (
+	"compress/gzip"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -14,6 +16,17 @@ func TestTheServedOpenAPIDocumentCoversEveryRoute(t *testing.T) {
 	s := start(t, func(c *config.Config) { c.AnonRate = 0 })
 	r := s.want(200, s.request(http.MethodGet, "/openapi.yaml", ""))
 	equal(t, "application/yaml", r.header("Content-Type"))
+	compressed := s.want(200, s.request(http.MethodGet, "/openapi.yaml", "", "Accept-Encoding: br, gzip"))
+	equal(t, "gzip", compressed.header("Content-Encoding"))
+	reader, err := gzip.NewReader(strings.NewReader(compressed.body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, r.body, string(plain))
 	for _, path := range []string{
 		"/healthz",
 		"/openapi.yaml",

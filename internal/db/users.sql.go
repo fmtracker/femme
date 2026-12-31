@@ -32,6 +32,18 @@ func (q *Queries) UsersFindVisible(ctx context.Context, username string) (UsersF
 	return i, err
 }
 
+const usersHasPlays = `-- name: UsersHasPlays :one
+select exists(select 1 from (select 1 from scrobbles where user_id = $1 order by listened_at desc, id desc limit 1) last)
+`
+
+// The order makes it use the index: for someone with many plays the planner would read the table until it meets one.
+func (q *Queries) UsersHasPlays(ctx context.Context, userID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, usersHasPlays, userID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const usersHides = `-- name: UsersHides :one
 select coalesce(layout @> jsonb_build_array(jsonb_build_object('type', $1::text, 'visibility', 'me')), false)::bool as hides from users where id = $2
 `

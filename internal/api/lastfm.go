@@ -409,7 +409,7 @@ func (c *lastfmCall) session() (*auth.Identity, error) {
 	if key == nil {
 		return nil, c.fail(lastfmBadSession, "sk is required")
 	}
-	caller, err := auth.Authenticate(c.Ctx, c.App.Queries(), *key)
+	caller, err := auth.Authenticate(c.Ctx, c.App.Lookups(), *key)
 	if err != nil {
 		return nil, err
 	}

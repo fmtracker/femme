@@ -14,7 +14,7 @@ with counted as (
   select s.album_id as id, count(*) as plays, count(distinct s.user_id) as listeners
   from scrobbles s join users u on u.id = s.user_id and not u.is_private
   where s.listened_at >= now() - make_interval(days => $3::int) and s.album_id is not null
-  group by s.album_id)
+  group by s.album_id order by 3 desc, 2 desc fetch first ($2::bigint + $1::bigint) rows with ties)
 select al.id, al.title as name, a.name::varchar as artist, c.plays, c.listeners
 from counted c join albums al on al.id = c.id join artists a on a.id = al.artist_id
 order by c.listeners desc, c.plays desc, al.title_key, al.id limit $2::bigint offset $1::bigint
@@ -66,7 +66,7 @@ with counted as (
   select t.artist_id as id, count(*) as plays, count(distinct s.user_id) as listeners
   from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id
   where s.listened_at >= now() - make_interval(days => $3::int)
-  group by t.artist_id)
+  group by t.artist_id order by 3 desc, 2 desc fetch first ($2::bigint + $1::bigint) rows with ties)
 select a.id, a.name, null::varchar as artist, c.plays, c.listeners
 from counted c join artists a on a.id = c.id
 order by c.listeners desc, c.plays desc, a.name_key, a.id limit $2::bigint offset $1::bigint
@@ -87,7 +87,8 @@ type ChartsArtistsRow struct {
 }
 
 // Listeners come first, so that one heavy listener cannot own the chart.
-// Plays are counted before the names are joined, which would be sorted along otherwise.
+// Plays are counted before the names are joined, which would be sorted along otherwise. Only the ties at the end of the
+// page need their names, to order them.
 func (q *Queries) ChartsArtists(ctx context.Context, arg ChartsArtistsParams) ([]ChartsArtistsRow, error) {
 	rows, err := q.db.Query(ctx, chartsArtists, arg.Offset, arg.Limit, arg.Days)
 	if err != nil {
@@ -119,7 +120,7 @@ with counted as (
   select s.track_id as id, count(*) as plays, count(distinct s.user_id) as listeners
   from scrobbles s join users u on u.id = s.user_id and not u.is_private
   where s.listened_at >= now() - make_interval(days => $3::int)
-  group by s.track_id)
+  group by s.track_id order by 3 desc, 2 desc fetch first ($2::bigint + $1::bigint) rows with ties)
 select t.id, t.title as name, a.name::varchar as artist, c.plays, c.listeners
 from counted c join tracks t on t.id = c.id join artists a on a.id = t.artist_id
 order by c.listeners desc, c.plays desc, t.title_key, t.id limit $2::bigint offset $1::bigint

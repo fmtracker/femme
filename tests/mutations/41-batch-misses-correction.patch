@@ -1,12 +1,12 @@
 Expect-fail: TestPlaySentWhileACorrectionIsMadeDoesNotEscapeIt
 --- a/internal/db/corrections.sql.go
 +++ b/internal/db/corrections.sql.go
-@@ -611,7 +611,7 @@
+@@ -617,7 +617,7 @@
  }
  
- const correctionsLock = `-- name: CorrectionsLock :execrows
--update users set taste_dirty = true where id = $1 and corrections_version = $2
-+update users set taste_dirty = true where id = $1 and corrections_version >= $2
+ const correctionsLock = `-- name: CorrectionsLock :one
+-with u as materialized (update users set taste_dirty = true where users.id = $2 and corrections_version = $3 returning 1)
++with u as materialized (update users set taste_dirty = true where users.id = $2 and corrections_version >= $3 returning 1)
+ select (exists(select 1 from u) and coalesce(bool_and(redirect_id is null), true))::bool
+ from (select redirect_id from artists where artists.id = any((select $1::bigint[])::bigint[]) and exists(select 1 from u) order by artists.id for key share) held
  `
- 
- type CorrectionsLockParams struct {

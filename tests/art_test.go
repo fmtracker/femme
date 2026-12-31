@@ -122,7 +122,7 @@ func startHolding(t *testing.T, release <-chan struct{}) (url string, arrived <-
 		case <-r.Context().Done():
 		}
 		image := "http://" + r.Host + "/image"
-		_, _ = fmt.Fprintf(w, `{"data":[{"name":"Björk","picture":%q,"title":"Me & You","artist":{"name":"Björk"},"cover":%q}]}`, image, image)
+		_, _ = fmt.Fprintf(w, `{"data":[{"name":%q,"picture":%q,"title":"Me & You","artist":{"name":"Björk"},"cover":%q}]}`, r.URL.Query().Get("q"), image, image)
 	}))
 	t.Cleanup(source.Close)
 	return source.URL, asked
@@ -161,10 +161,12 @@ func TestAFullHouseAnswersAtOnceUnknownThingsAre404(t *testing.T) {
 	s, album, artist := startArt(t, deezer, func(c *config.Config) { c.TrustProxy = true })
 
 	const places = 16
+	s.Exec("insert into artists (name, name_key) select 'a' || i, 'a' || i from generate_series(1, $1::int) i", places)
+	first := s.Count("select id from artists where name = 'a1'")
 	sources := make(chan string, places)
 	for i := range places {
 		// One address may not have all places.
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.base+artist, nil)
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("%s/v1/art/artists/%d", s.base, first+int64(i)), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -288,4 +290,21 @@ func TestTheTracksSomeonePlayedOfAnArtist(t *testing.T) {
 	s.want(400, s.request(http.MethodGet, "/v1/users/ada/top/tracks?artist=burial", ""))
 	s.Exec("update users set is_private = true")
 	s.want(404, s.request(http.MethodGet, "/v1/users/ada/top/tracks?artist=1", ""))
+}
+
+func TestOneSearchServesEveryoneWhoWantsTheImage(t *testing.T) {
+	release := make(chan struct{})
+	deezer, arrived := startHolding(t, release)
+	s, _, artist := startArt(t, deezer, nil)
+	bodies := make(chan string, 5)
+	for range cap(bodies) {
+		go func() { bodies <- s.art(artist).body }()
+	}
+	<-arrived
+	time.Sleep(200 * time.Millisecond) // for the others to come
+	close(release)
+	for range cap(bodies) {
+		equal(t, pngPixels, <-bodies)
+	}
+	equal(t, 0, len(arrived))
 }

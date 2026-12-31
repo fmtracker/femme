@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fmtracker/femme/internal/app"
@@ -152,6 +153,23 @@ func Rejection(item catalog.Submission) Outcome {
 	return check(item, time.Now().Unix())
 }
 
+// prepared keeps its statements, and soon their plans, on the connection, as planning them takes longer than
+// storing one play. The types of what they answer must not change, or each connection fails once after the
+// migration.
+type prepared struct{ db.DBTX }
+
+func (p prepared) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return p.DBTX.Exec(ctx, sql, append([]any{pgx.QueryExecModeCacheStatement}, args...)...)
+}
+
+func (p prepared) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return p.DBTX.Query(ctx, sql, append([]any{pgx.QueryExecModeCacheStatement}, args...)...)
+}
+
+func (p prepared) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return p.DBTX.QueryRow(ctx, sql, append([]any{pgx.QueryExecModeCacheStatement}, args...)...)
+}
+
 // Submit stores the plays of one batch in a single transaction and says what became of each, in
 // order.
 func Submit(ctx context.Context, a *app.App, userID int64, source Source, items []catalog.Submission) ([]Outcome, error) {
@@ -165,16 +183,11 @@ func Submit(ctx context.Context, a *app.App, userID int64, source Source, items 
 
 // submitOnce returns nil when the user's corrections changed meanwhile and nothing was stored.
 func submitOnce(ctx context.Context, conn *pgxpool.Conn, userID int64, source Source, items []catalog.Submission) (*[]Outcome, error) {
-	type play struct {
-		index int
-		item  catalog.Submission
-		ids   catalog.Resolved
-	}
 	outcomes := make([]Outcome, len(items))
-	var pending []play
-	var artists []int64
+	var pending []catalog.Submission
+	var indexes []int // of the pending ones in items
 	now := time.Now().Unix()
-	q := db.New(conn)
+	q := db.New(prepared{conn})
 	rules, err := corrections.Load(ctx, q, userID)
 	if err != nil {
 		return nil, err
@@ -188,18 +201,22 @@ func submitOnce(ctx context.Context, conn *pgxpool.Conn, userID int64, source So
 			outcomes[i] = reason
 			continue
 		}
-		if item, err = corrections.Apply(ctx, q, userID, rules, item); err != nil {
-			return nil, err
-		}
-		ids, err := catalog.Resolve(ctx, q, item)
-		if err != nil {
-			return nil, err
-		}
-		pending = append(pending, play{i, item, ids})
-		artists = append(artists, ids.Artists[:]...)
+		pending = append(pending, item)
+		indexes = append(indexes, i)
 	}
 	if len(pending) == 0 {
 		return &outcomes, nil
+	}
+	if err := corrections.ApplyAll(ctx, q, userID, rules, pending); err != nil {
+		return nil, err
+	}
+	resolved, err := resolve(ctx, q, pending)
+	if err != nil {
+		return nil, err
+	}
+	var artists []int64
+	for _, ids := range resolved {
+		artists = append(artists, ids.Artists[:]...)
 	}
 
 	tx, err := conn.Begin(ctx)
@@ -207,29 +224,129 @@ func submitOnce(ctx context.Context, conn *pgxpool.Conn, userID int64, source So
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	q = db.New(tx)
+	q = db.New(prepared{tx})
 	if locked, err := corrections.Lock(ctx, q, userID, rules, artists); err != nil || !locked {
 		return nil, err
 	}
-	for _, play := range pending {
-		slackAfter := play.item.SlackS
-		if play.item.SlackAfterS != nil {
-			slackAfter = *play.item.SlackAfterS
-		}
-		inserted, err := q.ScrobblesInsert(ctx, db.ScrobblesInsertParams{
-			UserID: userID, TrackID: play.ids.TrackID, AlbumID: play.ids.AlbumID, ListenedAt: play.item.ListenedAt,
-			DurationMs: play.item.DurationMs, PlayedMs: play.item.PlayedMs, Client: play.item.Client, Source: string(source),
-			SlackS: play.item.SlackS, SlackAfterS: slackAfter,
-		})
+	for start := 0; start < len(pending); {
+		end := start + independent(pending[start:], resolved[start:])
+		accepted, err := insert(ctx, q, userID, source, pending[start:end], resolved[start:end])
 		if err != nil {
 			return nil, err
 		}
-		outcomes[play.index] = OutcomeDuplicate
-		if inserted == 1 {
-			outcomes[play.index] = OutcomeAccepted
+		for i, ok := range accepted {
+			outcomes[indexes[start+i]] = OutcomeDuplicate
+			if ok {
+				outcomes[indexes[start+i]] = OutcomeAccepted
+			}
 		}
+		start = end
 	}
 	return &outcomes, tx.Commit(ctx)
+}
+
+// resolve is catalog.Resolve for each of the items, with one query for all that the catalog has already.
+func resolve(ctx context.Context, q *db.Queries, items []catalog.Submission) ([]catalog.Resolved, error) {
+	artists, titles, albums, albumArtists := corrections.Columns(items)
+	found, err := q.ScrobblesFind(ctx, db.ScrobblesFindParams{Artists: artists, Titles: titles, Albums: albums, AlbumArtists: albumArtists})
+	if err != nil {
+		return nil, err
+	}
+	type names struct{ artist, title, album, albumArtist string }
+	created := map[names]catalog.Resolved{}
+	resolved := make([]catalog.Resolved, len(items))
+	for i, row := range found {
+		item := items[i]
+		ids := catalog.Resolved{TrackID: row.TrackID, Artists: [2]int64{row.ArtistID, row.OwnerID}}
+		if item.Album != nil {
+			ids.AlbumID = &found[i].AlbumID
+		}
+		if row.TrackID == 0 || item.Album != nil && row.AlbumID == 0 {
+			name := names{artists[i], titles[i], albums[i], albumArtists[i]}
+			known, ok := created[name]
+			if !ok {
+				if known, err = catalog.Resolve(ctx, q, catalog.Submission{Artist: item.Artist, Title: item.Title, Album: item.Album, AlbumArtist: item.AlbumArtist}); err != nil {
+					return nil, err
+				}
+				created[name] = known
+			}
+			ids = known
+		}
+		if item.RecordingMbid != nil && !row.HasMbid {
+			if err := q.CatalogSetTrackMbid(ctx, db.CatalogSetTrackMbidParams{ID: ids.TrackID, Mbid: *item.RecordingMbid}); err != nil {
+				return nil, err
+			}
+		}
+		resolved[i] = ids
+	}
+	return resolved, nil
+}
+
+// slackAfter is how many seconds later the same play may have begun.
+func slackAfter(item catalog.Submission) int32 {
+	if item.SlackAfterS != nil {
+		return *item.SlackAfterS
+	}
+	return item.SlackS
+}
+
+// independent is how many plays from the first on can be stored by one query, which does not see its own
+// plays: up to one that may be the same play as another before it.
+func independent(items []catalog.Submission, ids []catalog.Resolved) int {
+	starts := map[int64][]int64{}
+	for i, item := range items {
+		track := ids[i].TrackID
+		if item.SlackS != 0 {
+			for _, at := range starts[track] {
+				if at >= item.ListenedAt-int64(item.SlackS) && at <= item.ListenedAt+int64(slackAfter(item)) {
+					return i
+				}
+			}
+		}
+		starts[track] = append(starts[track], item.ListenedAt)
+	}
+	return len(items)
+}
+
+// insert says which of the plays were stored, as opposed to there already.
+func insert(ctx context.Context, q *db.Queries, userID int64, source Source, items []catalog.Submission, ids []catalog.Resolved) ([]bool, error) {
+	plays := db.ScrobblesInsertParams{
+		UserID: userID, Source: string(source), TrackIds: make([]int64, len(items)), AlbumIds: make([]int64, len(items)), ListenedAt: make([]int64, len(items)),
+		DurationMs: make([]int32, len(items)), PlayedMs: make([]int32, len(items)), Clients: make([]string, len(items)),
+		SlackS: make([]int32, len(items)), SlackAfterS: make([]int32, len(items)),
+	}
+	for i, item := range items {
+		plays.TrackIds[i], plays.ListenedAt[i] = ids[i].TrackID, item.ListenedAt
+		plays.SlackS[i], plays.SlackAfterS[i] = item.SlackS, slackAfter(item)
+		if ids[i].AlbumID != nil {
+			plays.AlbumIds[i] = *ids[i].AlbumID
+		}
+		if item.DurationMs != nil {
+			plays.DurationMs[i] = *item.DurationMs
+		}
+		if item.PlayedMs != nil {
+			plays.PlayedMs[i] = *item.PlayedMs
+		}
+		if item.Client != nil {
+			plays.Clients[i] = *item.Client
+		}
+	}
+	rows, err := q.ScrobblesInsert(ctx, plays)
+	if err != nil {
+		return nil, err
+	}
+	stored := make(map[db.ScrobblesInsertRow]bool, len(rows))
+	for _, row := range rows {
+		stored[row] = true
+	}
+	accepted := make([]bool, len(items))
+	for i := range items {
+		play := db.ScrobblesInsertRow{TrackID: plays.TrackIds[i], ListenedAt: plays.ListenedAt[i]}
+		accepted[i] = stored[play]
+		// The same play again is a duplicate.
+		delete(stored, play)
+	}
+	return accepted, nil
 }
 
 // Changes are new names for one play; nil keeps what it has. An empty album takes the play off its
@@ -420,7 +537,7 @@ func playOnce(ctx context.Context, conn *pgxpool.Conn, userID int64, item catalo
 	if item.DurationMs != nil {
 		lifetime = min(*item.DurationMs, 6*3_600_000)
 	}
-	q := db.New(conn)
+	q := db.New(prepared{conn})
 	rules, err := corrections.Load(ctx, q, userID)
 	if err != nil {
 		return nil, err
@@ -429,28 +546,19 @@ func playOnce(ctx context.Context, conn *pgxpool.Conn, userID int64, item catalo
 	if err != nil {
 		return nil, err
 	}
-	ids, err := catalog.Resolve(ctx, q, corrected)
+	resolved, err := resolve(ctx, q, []catalog.Submission{corrected})
 	if err != nil {
 		return nil, err
 	}
-	tx, err := conn.Begin(ctx)
-	if err != nil {
+	ids := resolved[0]
+	stored, err := q.ScrobblesSetNowPlaying(ctx, db.ScrobblesSetNowPlayingParams{
+		UserID: userID, Version: rules.Version, Artists: ids.Artists[:],
+		TrackID: ids.TrackID, AlbumID: ids.AlbumID, Client: item.Client, LifetimeMs: lifetime,
+	})
+	if err != nil || stored != 1 {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
-	q = db.New(tx)
-	if n, err := q.ScrobblesHoldUser(ctx, db.ScrobblesHoldUserParams{UserID: userID, Version: rules.Version}); err != nil || n != 1 {
-		return nil, err
-	}
-	if held, err := corrections.HoldArtists(ctx, q, ids.Artists[:]); err != nil || !held {
-		return nil, err
-	}
-	if err := q.ScrobblesSetNowPlaying(ctx, db.ScrobblesSetNowPlayingParams{
-		UserID: userID, TrackID: ids.TrackID, AlbumID: ids.AlbumID, Client: item.Client, LifetimeMs: lifetime,
-	}); err != nil {
-		return nil, err
-	}
-	return &struct{}{}, tx.Commit(ctx)
+	return &struct{}{}, nil
 }
 
 // ClearNowPlaying forgets it.

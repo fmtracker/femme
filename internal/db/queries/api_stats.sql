@@ -7,7 +7,8 @@ select display_name, (select '/v1/art/profiles/' || i.key from profile_images i 
   about, (case accent when 'banner' then (select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner') when 'cover' then null when 'week' then null else accent end)::varchar as accent_color,
   (case when accent in ('cover', 'week') then accent end)::varchar as accent_from,
   country, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client, layout,
-  theme, (select o.username from users o where o.id = users.theme_by and not o.is_private)::varchar as theme_by
+  theme, (select o.username from users o where o.id = users.theme_by and not o.is_private)::varchar as theme_by,
+  (select null::bigint where false union all (select floor(extract(epoch from s.listened_at))::bigint from scrobbles s where s.user_id = users.id order by s.listened_at limit 1)) as first_play_at
 from users where users.id = @user_id;
 
 -- name: APIStatsConnections :many

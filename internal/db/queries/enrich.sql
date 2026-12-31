@@ -10,12 +10,12 @@ insert into genres (name, mbid) select u.name, u.mbid::uuid from (select unnest(
 -- name: EnrichGenresDone :exec
 insert into sync_state (key, done_at) values ('genres', now()) on conflict (key) do update set done_at = now();
 
--- name: EnrichDueGenre :one
+-- name: EnrichDueGenres :many
 select g.id, g.name from genres g
 join track_genres tg on tg.genre_id = g.id
 join scrobbles s on s.track_id = tg.track_id
 where g.seeded_at is null or g.seeded_at < now() - interval '90 days'
-group by g.id order by count(*) desc, g.id limit 1;
+group by g.id order by count(*) desc, g.id limit 60;
 
 -- name: EnrichSeedArtist :one
 insert into artists (name, name_key, mbid, country, enrich_state) values (@name::text, text_key(@name::text), @mbid::uuid, sqlc.narg(country)::text,

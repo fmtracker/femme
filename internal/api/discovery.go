@@ -235,9 +235,18 @@ func showGenre(r *Request) error {
 	if err != nil {
 		return err
 	}
-	related, err := q.DiscoveryRelatedGenres(r.Ctx, id)
+	related, err := q.DiscoveryStoredGenres(r.Ctx, id)
 	if err != nil {
 		return err
+	}
+	if len(related) == 0 {
+		live, err := q.DiscoveryRelatedGenres(r.Ctx, id)
+		if err != nil {
+			return err
+		}
+		related = each(live, func(row db.DiscoveryRelatedGenresRow) db.DiscoveryStoredGenresRow {
+			return db.DiscoveryStoredGenresRow(row)
+		})
 	}
 	return r.JSON(http.StatusOK, struct {
 		ID         int64          `json:"id"`
@@ -247,6 +256,6 @@ func showGenre(r *Request) error {
 	}{
 		info.ID, info.Name,
 		each(top, func(row db.DiscoveryGenreArtistsRow) genreArtist { return genreArtist(row) }),
-		each(related, func(row db.DiscoveryRelatedGenresRow) relatedGenre { return relatedGenre(row) }),
+		each(related, func(row db.DiscoveryStoredGenresRow) relatedGenre { return relatedGenre(row) }),
 	})
 }

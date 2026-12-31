@@ -131,6 +131,7 @@ type profileJSON struct {
 	You                  *profileYou         `json:"you"`
 	NowPlaying           *live.NowPlaying    `json:"now_playing"`
 	LastPlayed           *live.NowPlaying    `json:"last_played"`
+	FirstPlayAt          *int64              `json:"first_play_at,omitzero"`
 }
 
 func showProfile(r *Request) error {
@@ -221,6 +222,7 @@ func showProfile(r *Request) error {
 		You:                  you,
 		NowPlaying:           seenBy(current, owner),
 		LastPlayed:           seenBy(last, owner),
+		FirstPlayAt:          look.FirstPlayAt,
 	})
 }
 

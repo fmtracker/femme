@@ -1,4 +1,5 @@
--- Totals and listeners are over every public user. Private users are never named.
+-- Totals and listeners are over every public user. Private users are never named. Plays are counted per user first:
+-- telling users apart among all plays means sorting them.
 
 -- name: APICatalogYouArtist :one
 select count(*) as plays,
@@ -11,12 +12,12 @@ from scrobbles s join tracks t on t.id = s.track_id where t.artist_id = @id::big
 select id from artists where id = @id;
 
 -- name: APICatalogListenedArtist :one
-select count(*) as plays, count(distinct s.user_id) as listeners from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id where t.artist_id = @id::bigint;
+select coalesce(sum(p.plays), 0)::bigint as plays, count(*) as listeners from (select s.user_id, count(*) as plays from tracks t join scrobbles s on s.track_id = t.id where t.artist_id = @id::bigint group by s.user_id) p
+join users u on u.id = p.user_id and not u.is_private;
 
 -- name: APICatalogListenersArtist :many
-select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, count(*) as plays
-from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id where t.artist_id = @id::bigint
-group by u.id order by 4 desc, u.username_key limit sqlc.arg('limit')::bigint;
+select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, p.plays from (select s.user_id, count(*) as plays from tracks t join scrobbles s on s.track_id = t.id where t.artist_id = @id::bigint group by s.user_id) p
+join users u on u.id = p.user_id and not u.is_private order by p.plays desc, u.username_key limit sqlc.arg('limit')::bigint;
 
 -- name: APICatalogYouAlbum :one
 select count(*) as plays,
@@ -29,12 +30,12 @@ from scrobbles s where s.album_id = @id::bigint and s.user_id = @user_id;
 select id from albums where id = @id;
 
 -- name: APICatalogListenedAlbum :one
-select count(*) as plays, count(distinct s.user_id) as listeners from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.album_id = @id::bigint;
+select coalesce(sum(p.plays), 0)::bigint as plays, count(*) as listeners from (select user_id, count(*) as plays from scrobbles where album_id = @id::bigint group by user_id) p
+join users u on u.id = p.user_id and not u.is_private;
 
 -- name: APICatalogListenersAlbum :many
-select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, count(*) as plays
-from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.album_id = @id::bigint
-group by u.id order by 4 desc, u.username_key limit sqlc.arg('limit')::bigint;
+select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, p.plays from (select user_id, count(*) as plays from scrobbles where album_id = @id::bigint group by user_id) p
+join users u on u.id = p.user_id and not u.is_private order by p.plays desc, u.username_key limit sqlc.arg('limit')::bigint;
 
 -- name: APICatalogYouTrack :one
 select count(*) as plays,
@@ -47,12 +48,12 @@ from scrobbles s where s.track_id = @id::bigint and s.user_id = @user_id;
 select id from tracks where id = @id;
 
 -- name: APICatalogListenedTrack :one
-select count(*) as plays, count(distinct s.user_id) as listeners from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.track_id = @id::bigint;
+select coalesce(sum(p.plays), 0)::bigint as plays, count(*) as listeners from (select user_id, count(*) as plays from scrobbles where track_id = @id::bigint group by user_id) p
+join users u on u.id = p.user_id and not u.is_private;
 
 -- name: APICatalogListenersTrack :many
-select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, count(*) as plays
-from scrobbles s join users u on u.id = s.user_id and not u.is_private where s.track_id = @id::bigint
-group by u.id order by 4 desc, u.username_key limit sqlc.arg('limit')::bigint;
+select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, p.plays from (select user_id, count(*) as plays from scrobbles where track_id = @id::bigint group by user_id) p
+join users u on u.id = p.user_id and not u.is_private order by p.plays desc, u.username_key limit sqlc.arg('limit')::bigint;
 
 -- name: APICatalogArtist :one
 select id, name, mbid::varchar as mbid, country::varchar as country from artists where id = @id;
@@ -81,14 +82,17 @@ select g.id, g.name, tg.votes::bigint as votes from track_genres tg join genres 
 where tg.track_id = @id order by tg.votes desc, g.name;
 
 -- name: APICatalogTopTracks :many
-select t.id, t.title as name, count(*) as plays, count(distinct s.user_id) as listeners from tracks t join scrobbles s on s.track_id = t.id join users u on u.id = s.user_id and not u.is_private
-where t.artist_id = @id group by t.id order by 3 desc, t.title_key, t.id limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
+with played as (select s.track_id, s.user_id, count(*) as plays from tracks t join scrobbles s on s.track_id = t.id where t.artist_id = @id group by s.track_id, s.user_id),
+counted as (select p.track_id, sum(p.plays)::bigint as plays, count(*) as listeners from played p join users u on u.id = p.user_id and not u.is_private group by p.track_id)
+select t.id, t.title as name, c.plays, c.listeners from counted c join tracks t on t.id = c.track_id order by 3 desc, t.title_key, t.id limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
 
 -- name: APICatalogTopAlbums :many
-select al.id, al.title as name, count(*) as plays, count(distinct s.user_id) as listeners from albums al join scrobbles s on s.album_id = al.id join users u on u.id = s.user_id and not u.is_private
-where al.artist_id = @id group by al.id order by 3 desc, al.title_key, al.id limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
+with played as (select s.album_id, s.user_id, count(*) as plays from albums al join scrobbles s on s.album_id = al.id where al.artist_id = @id group by s.album_id, s.user_id),
+counted as (select p.album_id, sum(p.plays)::bigint as plays, count(*) as listeners from played p join users u on u.id = p.user_id and not u.is_private group by p.album_id)
+select al.id, al.title as name, c.plays, c.listeners from counted c join albums al on al.id = c.album_id order by 3 desc, al.title_key, al.id limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
 
 -- name: APICatalogAlbumTracks :many
-select t.id, t.title, a.id as artist_id, a.name as artist, t.duration_ms, count(*) as plays, count(distinct s.user_id) as listeners
-from scrobbles s join users u on u.id = s.user_id and not u.is_private join tracks t on t.id = s.track_id join artists a on a.id = t.artist_id
-where s.album_id = @id::bigint group by t.id, a.id order by 6 desc, t.title_key, t.id limit 200;
+with played as (select track_id, user_id, count(*) as plays from scrobbles where album_id = @id::bigint group by track_id, user_id),
+counted as (select p.track_id, sum(p.plays)::bigint as plays, count(*) as listeners from played p join users u on u.id = p.user_id and not u.is_private group by p.track_id)
+select t.id, t.title, a.id as artist_id, a.name as artist, t.duration_ms, c.plays, c.listeners
+from counted c join tracks t on t.id = c.track_id join artists a on a.id = t.artist_id order by 6 desc, t.title_key, t.id limit 200;

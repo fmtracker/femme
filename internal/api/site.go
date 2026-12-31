@@ -52,7 +52,7 @@ type siteJSON struct {
 // showSite answers with what a website needs to know about this server before anyone signs in.
 func showSite(r *Request) error {
 	values := r.App.Values()
-	texts, err := settings.Texts(r.Ctx, r.App.Queries())
+	texts, err := settings.Texts(r.Ctx, r.App.Lookups())
 	if err != nil {
 		return err
 	}

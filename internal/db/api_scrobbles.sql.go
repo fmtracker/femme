@@ -16,8 +16,8 @@ select s.id, s.listened_at, a.id as artist_id, a.name as artist, t.id as track_i
   (select '/v1/art/covers/' || c.key from covers c where c.user_id = s.user_id and c.track_id = s.track_id)::varchar as cover
 from (select id, user_id, track_id, album_id, listened_at, duration_ms, played_ms, client, source, created_at from scrobbles s where s.user_id = $1
  and s.listened_at >= coalesce(to_timestamp($2::bigint), '-infinity')
- and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity')
- and ($4::timestamptz is null or (s.listened_at, s.id) < ($4::timestamptz, $5::bigint))
+ and (s.listened_at, s.id) < (least($3::timestamptz, to_timestamp($4::bigint), 'infinity'),
+  case when $3::timestamptz < coalesce(to_timestamp($4::bigint), 'infinity') then $5::bigint else 0 end)
  order by s.listened_at desc, s.id desc limit $6::bigint) s
 join tracks t on t.id = s.track_id
 join artists a on a.id = t.artist_id
@@ -28,8 +28,8 @@ order by s.listened_at desc, s.id desc
 type ApiScrobblesHistoryParams struct {
 	UserID   int64
 	Since    *int64
-	Until    *int64
 	Before   *time.Time
+	Until    *int64
 	BeforeID *int64
 	Most     int64
 }
@@ -49,13 +49,14 @@ type ApiScrobblesHistoryRow struct {
 	Cover      *string
 }
 
-// The page is cut before the joins, or the planner reads everyone's loves for it.
+// The page is cut before the joins, or the planner reads everyone's loves for it. It ends at one place, which is where
+// PostgreSQL begins to read: of two it reads from the first and skips to the other.
 func (q *Queries) ApiScrobblesHistory(ctx context.Context, arg ApiScrobblesHistoryParams) ([]ApiScrobblesHistoryRow, error) {
 	rows, err := q.db.Query(ctx, apiScrobblesHistory,
 		arg.UserID,
 		arg.Since,
-		arg.Until,
 		arg.Before,
+		arg.Until,
 		arg.BeforeID,
 		arg.Most,
 	)

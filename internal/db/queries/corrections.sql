@@ -1,12 +1,12 @@
 -- name: CorrectionsLoad :one
 select corrections_version as version, exists(select 1 from corrections where user_id = @user_id::bigint) as any from users where id = @user_id::bigint;
 
--- name: CorrectionsLock :execrows
-update users set taste_dirty = true where id = @user_id and corrections_version = @version;
-
--- name: CorrectionsHoldArtists :one
--- Only joining artists takes a lock that this one meets.
-select coalesce(bool_and(redirect_id is null), true)::bool from (select redirect_id from artists where id = any(@ids::bigint[]) order by id for key share) held;
+-- name: CorrectionsLock :one
+-- The user's row first, then the artists. Only joining artists takes a lock that theirs meets. `(select ...)` is
+-- as in ScrobblesFind.
+with u as materialized (update users set taste_dirty = true where users.id = @user_id and corrections_version = @version returning 1)
+select (exists(select 1 from u) and coalesce(bool_and(redirect_id is null), true))::bool
+from (select redirect_id from artists where artists.id = any((select @artists::bigint[])::bigint[]) and exists(select 1 from u) order by artists.id for key share) held;
 
 -- name: CorrectionsHoldArtist :one
 select (redirect_id is null)::bool from artists where id = @id for key share;
@@ -55,12 +55,17 @@ select x.id, a.name as artist, x.title from albums x join artists a on a.id = x.
 -- name: CorrectionsTrack :one
 select x.id, a.name as artist, x.title from tracks x join artists a on a.id = x.artist_id where x.id = @id;
 
--- name: CorrectionsApply :one
-with n as (select coalesce((select ru.to_artist from corrections ru where ru.user_id = @user_id and ru.kind = 'artists' and text_key(ru.from_artist) = text_key(artist_name(@artist::text)) and text_key(ru.from_title) = ''), artist_name(@artist::text)) as artist,
-  coalesce((select ru.to_artist from corrections ru where ru.user_id = @user_id and ru.kind = 'artists' and text_key(ru.from_artist) = text_key(artist_name(sqlc.narg('album_artist')::text)) and text_key(ru.from_title) = ''), artist_name(sqlc.narg('album_artist')::text)) as album_artist)
-select coalesce(t.to_artist, n.artist)::text as artist, coalesce(t.to_title, @title::text)::text as title, coalesce(al.to_title, sqlc.narg('album')::text)::varchar as album, coalesce(al.to_artist, n.album_artist, n.artist)::varchar as album_artist
-from n left join corrections t on t.user_id = @user_id and t.kind = 'tracks' and text_key(t.from_artist) = text_key(n.artist) and text_key(t.from_title) = text_key(@title::text)
-left join corrections al on al.user_id = @user_id and al.kind = 'albums' and text_key(al.from_artist) = text_key(coalesce(n.album_artist, n.artist)) and text_key(al.from_title) = text_key(sqlc.narg('album')::text);
+-- name: CorrectionsApply :many
+-- For each play, in order. An empty album or album artist is none.
+with i as materialized (select n, title, nullif(album, '') as album, artist_name(artist) as artist, artist_name(nullif(album_artist, '')) as album_artist
+  from rows from (unnest(@artists::text[]), unnest(@titles::text[]), unnest(@albums::text[]), unnest(@album_artists::text[])) with ordinality as x(artist, title, album, album_artist, n)),
+n as materialized (select i.n, i.title, i.album,
+  coalesce((select ru.to_artist from corrections ru where ru.user_id = @user_id and ru.kind = 'artists' and text_key(ru.from_artist) = text_key(i.artist) and text_key(ru.from_title) = ''), i.artist) as artist,
+  coalesce((select ru.to_artist from corrections ru where ru.user_id = @user_id and ru.kind = 'artists' and text_key(ru.from_artist) = text_key(i.album_artist) and text_key(ru.from_title) = ''), i.album_artist) as album_artist from i)
+select coalesce(t.to_artist, n.artist)::text as artist, coalesce(t.to_title, n.title)::text as title, coalesce(al.to_title, n.album)::varchar as album, coalesce(al.to_artist, n.album_artist, n.artist)::varchar as album_artist
+from n left join corrections t on t.user_id = @user_id and t.kind = 'tracks' and text_key(t.from_artist) = text_key(n.artist) and text_key(t.from_title) = text_key(n.title)
+left join corrections al on al.user_id = @user_id and al.kind = 'albums' and text_key(al.from_artist) = text_key(coalesce(n.album_artist, n.artist)) and text_key(al.from_title) = text_key(n.album)
+order by n.n;
 
 -- name: CorrectionsTouch :exec
 update users set corrections_version = corrections_version + 1 where id = @user_id;

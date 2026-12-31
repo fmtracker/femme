@@ -210,6 +210,9 @@ func TestTopListsRankByPlaysWithinThePeriod(t *testing.T) {
 	next := lastfmRead[artists](s, "method=user.getTopArtists&user=ida&limit=1&page=2").TopArtists
 	equal(t, "AC/DC & <Friends>", next.Artist[0].Name)
 	equal(t, "2", next.Artist[0].Attributes.Rank)
+	past := lastfmRead[artists](s, "method=user.getTopArtists&user=ida&limit=1&page=9").TopArtists
+	equal(t, 0, len(past.Artist))
+	equal(t, "3", past.Attributes.Total)
 
 	week := lastfmRead[artists](s, "method=user.getTopArtists&user=ida&period=7day").TopArtists
 	equal(t, 1, len(week.Artist))

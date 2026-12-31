@@ -96,6 +96,35 @@ func RefreshDue(ctx context.Context, a *app.App) (bool, error) {
 	return true, nil
 }
 
+// CountGenres stores what the genre pages would otherwise count from every play: the plays of each
+// artist and the genres related to each genre. It reports whether the last count was over ten minutes old.
+func CountGenres(ctx context.Context, a *app.App) (bool, error) {
+	if fresh, err := a.Queries().TasteCounted(ctx); err != nil || fresh {
+		return false, err
+	}
+	conn, err := a.Acquire(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Release()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := db.New(tx)
+	if err := q.TasteRelateGenres(ctx); err != nil {
+		return false, err
+	}
+	if err := q.TasteHoldCounts(ctx); err != nil {
+		return false, err
+	}
+	if err := q.TasteCountArtists(ctx); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
 func storeVectors(ctx context.Context, q *db.Queries, userID int64) error {
 	if err := q.TasteClearArtists(ctx, userID); err != nil {
 		return err

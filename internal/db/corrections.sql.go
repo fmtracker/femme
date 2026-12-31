@@ -220,20 +220,24 @@ func (q *Queries) CorrectionsAllMoveTrackPlays(ctx context.Context, arg Correcti
 	return err
 }
 
-const correctionsApply = `-- name: CorrectionsApply :one
-with n as (select coalesce((select ru.to_artist from corrections ru where ru.user_id = $3 and ru.kind = 'artists' and text_key(ru.from_artist) = text_key(artist_name($4::text)) and text_key(ru.from_title) = ''), artist_name($4::text)) as artist,
-  coalesce((select ru.to_artist from corrections ru where ru.user_id = $3 and ru.kind = 'artists' and text_key(ru.from_artist) = text_key(artist_name($5::text)) and text_key(ru.from_title) = ''), artist_name($5::text)) as album_artist)
-select coalesce(t.to_artist, n.artist)::text as artist, coalesce(t.to_title, $1::text)::text as title, coalesce(al.to_title, $2::text)::varchar as album, coalesce(al.to_artist, n.album_artist, n.artist)::varchar as album_artist
-from n left join corrections t on t.user_id = $3 and t.kind = 'tracks' and text_key(t.from_artist) = text_key(n.artist) and text_key(t.from_title) = text_key($1::text)
-left join corrections al on al.user_id = $3 and al.kind = 'albums' and text_key(al.from_artist) = text_key(coalesce(n.album_artist, n.artist)) and text_key(al.from_title) = text_key($2::text)
+const correctionsApply = `-- name: CorrectionsApply :many
+with i as materialized (select n, title, nullif(album, '') as album, artist_name(artist) as artist, artist_name(nullif(album_artist, '')) as album_artist
+  from rows from (unnest($2::text[]), unnest($3::text[]), unnest($4::text[]), unnest($5::text[])) with ordinality as x(artist, title, album, album_artist, n)),
+n as materialized (select i.n, i.title, i.album,
+  coalesce((select ru.to_artist from corrections ru where ru.user_id = $1 and ru.kind = 'artists' and text_key(ru.from_artist) = text_key(i.artist) and text_key(ru.from_title) = ''), i.artist) as artist,
+  coalesce((select ru.to_artist from corrections ru where ru.user_id = $1 and ru.kind = 'artists' and text_key(ru.from_artist) = text_key(i.album_artist) and text_key(ru.from_title) = ''), i.album_artist) as album_artist from i)
+select coalesce(t.to_artist, n.artist)::text as artist, coalesce(t.to_title, n.title)::text as title, coalesce(al.to_title, n.album)::varchar as album, coalesce(al.to_artist, n.album_artist, n.artist)::varchar as album_artist
+from n left join corrections t on t.user_id = $1 and t.kind = 'tracks' and text_key(t.from_artist) = text_key(n.artist) and text_key(t.from_title) = text_key(n.title)
+left join corrections al on al.user_id = $1 and al.kind = 'albums' and text_key(al.from_artist) = text_key(coalesce(n.album_artist, n.artist)) and text_key(al.from_title) = text_key(n.album)
+order by n.n
 `
 
 type CorrectionsApplyParams struct {
-	Title       string
-	Album       *string
-	UserID      int64
-	Artist      string
-	AlbumArtist *string
+	UserID       int64
+	Artists      []string
+	Titles       []string
+	Albums       []string
+	AlbumArtists []string
 }
 
 type CorrectionsApplyRow struct {
@@ -243,22 +247,36 @@ type CorrectionsApplyRow struct {
 	AlbumArtist *string
 }
 
-func (q *Queries) CorrectionsApply(ctx context.Context, arg CorrectionsApplyParams) (CorrectionsApplyRow, error) {
-	row := q.db.QueryRow(ctx, correctionsApply,
-		arg.Title,
-		arg.Album,
+// For each play, in order. An empty album or album artist is none.
+func (q *Queries) CorrectionsApply(ctx context.Context, arg CorrectionsApplyParams) ([]CorrectionsApplyRow, error) {
+	rows, err := q.db.Query(ctx, correctionsApply,
 		arg.UserID,
-		arg.Artist,
-		arg.AlbumArtist,
+		arg.Artists,
+		arg.Titles,
+		arg.Albums,
+		arg.AlbumArtists,
 	)
-	var i CorrectionsApplyRow
-	err := row.Scan(
-		&i.Artist,
-		&i.Title,
-		&i.Album,
-		&i.AlbumArtist,
-	)
-	return i, err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CorrectionsApplyRow
+	for rows.Next() {
+		var i CorrectionsApplyRow
+		if err := rows.Scan(
+			&i.Artist,
+			&i.Title,
+			&i.Album,
+			&i.AlbumArtist,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const correctionsArtist = `-- name: CorrectionsArtist :one
@@ -553,18 +571,6 @@ func (q *Queries) CorrectionsHoldArtist(ctx context.Context, id int64) (bool, er
 	return column_1, err
 }
 
-const correctionsHoldArtists = `-- name: CorrectionsHoldArtists :one
-select coalesce(bool_and(redirect_id is null), true)::bool from (select redirect_id from artists where id = any($1::bigint[]) order by id for key share) held
-`
-
-// Only joining artists takes a lock that this one meets.
-func (q *Queries) CorrectionsHoldArtists(ctx context.Context, ids []int64) (bool, error) {
-	row := q.db.QueryRow(ctx, correctionsHoldArtists, ids)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const correctionsHoldPlaylists = `-- name: CorrectionsHoldPlaylists :exec
 select 1 from playlists where id in (select playlist_id from playlist_tracks where track_id = any($1::bigint[])) order by id for update
 `
@@ -610,21 +616,25 @@ func (q *Queries) CorrectionsLoad(ctx context.Context, userID int64) (Correction
 	return i, err
 }
 
-const correctionsLock = `-- name: CorrectionsLock :execrows
-update users set taste_dirty = true where id = $1 and corrections_version = $2
+const correctionsLock = `-- name: CorrectionsLock :one
+with u as materialized (update users set taste_dirty = true where users.id = $2 and corrections_version = $3 returning 1)
+select (exists(select 1 from u) and coalesce(bool_and(redirect_id is null), true))::bool
+from (select redirect_id from artists where artists.id = any((select $1::bigint[])::bigint[]) and exists(select 1 from u) order by artists.id for key share) held
 `
 
 type CorrectionsLockParams struct {
+	Artists []int64
 	UserID  int64
 	Version int32
 }
 
-func (q *Queries) CorrectionsLock(ctx context.Context, arg CorrectionsLockParams) (int64, error) {
-	result, err := q.db.Exec(ctx, correctionsLock, arg.UserID, arg.Version)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// The user's row first, then the artists. Only joining artists takes a lock that theirs meets. `(select ...)` is
+// as in ScrobblesFind.
+func (q *Queries) CorrectionsLock(ctx context.Context, arg CorrectionsLockParams) (bool, error) {
+	row := q.db.QueryRow(ctx, correctionsLock, arg.Artists, arg.UserID, arg.Version)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const correctionsLockRules = `-- name: CorrectionsLockRules :exec

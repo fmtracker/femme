@@ -9,4 +9,4 @@ Expect-fail: TestACoverSentWithAPlayShowsOnThatUsersPlaysOnly
 +  (select '/v1/art/covers/' || c.key from covers c where c.track_id = s.track_id limit 1)::varchar as cover
  from (select id, user_id, track_id, album_id, listened_at, duration_ms, played_ms, client, source, created_at from scrobbles s where s.user_id = $1
   and s.listened_at >= coalesce(to_timestamp($2::bigint), '-infinity')
-  and s.listened_at < coalesce(to_timestamp($3::bigint), 'infinity')
+  and (s.listened_at, s.id) < (least($3::timestamptz, to_timestamp($4::bigint), 'infinity'),

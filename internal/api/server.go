@@ -3,6 +3,7 @@ package api
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"io"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -69,10 +71,7 @@ func (s *Server) routes() http.Handler {
 	})
 
 	router.GET("/healthz", s.handle(healthz))
-	router.GET("/openapi.yaml", s.handle(func(r *Request) error {
-		r.Bytes(http.StatusOK, "application/yaml", openapi.Document)
-		return nil
-	}))
+	router.GET("/openapi.yaml", s.handle(describe))
 	s.accountRoutes(router)
 	s.userRoutes(router)
 	s.profileRoutes(router)
@@ -103,6 +102,28 @@ func (s *Server) routes() http.Handler {
 		r.URL.Path, r.URL.RawPath = routePath(rawPath(r)), ""
 		router.ServeHTTP(w, r)
 	})
+}
+
+var compressedDocument = sync.OnceValue(func() []byte {
+	var buffer bytes.Buffer
+	w, _ := gzip.NewWriterLevel(&buffer, gzip.BestCompression) // a level that exists
+	_, _ = w.Write(openapi.Document)
+	_ = w.Close()
+	return buffer.Bytes()
+})
+
+func describe(r *Request) error {
+	body := openapi.Document
+	r.SetHeader("Vary", "Accept-Encoding")
+	if accepted := r.Header("Accept-Encoding"); accepted != nil && slices.ContainsFunc(strings.Split(*accepted, ","), func(one string) bool {
+		name, quality, _ := strings.Cut(strings.ReplaceAll(one, " ", ""), ";")
+		return strings.EqualFold(name, "gzip") && quality != "q=0"
+	}) {
+		r.SetHeader("Content-Encoding", "gzip")
+		body = compressedDocument()
+	}
+	r.Bytes(http.StatusOK, "application/yaml", body)
+	return nil
 }
 
 // rawPath is the path as the client wrote it.

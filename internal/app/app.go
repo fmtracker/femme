@@ -32,7 +32,7 @@ type App struct {
 // New returns an App on an open pool.
 func New(c config.Config, pool *pgxpool.Pool) *App {
 	return &App{
-		Config: c, Pool: pool, HTTP: upstream.NewClient(), Settings: settings.NewCache(c, db.New(patient{pool})),
+		Config: c, Pool: pool, HTTP: upstream.NewClient(), Settings: settings.NewCache(c, db.New(patient{pool, planned})),
 		PasswordSlots: make(Slots, 4), CoverSlots: make(Slots, 4), ImportSlots: make(Slots, 1),
 	}
 }
@@ -41,7 +41,11 @@ func New(c config.Config, pool *pgxpool.Pool) *App {
 func (a *App) Values() settings.Values { return a.Settings.Current() }
 
 // Queries runs each query on a connection of its own.
-func (a *App) Queries() *db.Queries { return db.New(patient{a.Pool}) }
+func (a *App) Queries() *db.Queries { return db.New(patient{a.Pool, planned}) }
+
+// Lookups is Queries for reading a few rows by their key, where planning takes most of the time and one
+// plan is right for every value.
+func (a *App) Lookups() *db.Queries { return db.New(patient{a.Pool, prepared}) }
 
 // Acquire waits up to 10 seconds for a connection. The caller releases it.
 func (a *App) Acquire(ctx context.Context) (*pgxpool.Conn, error) { return acquire(ctx, a.Pool) }
