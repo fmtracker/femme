@@ -4,6 +4,7 @@ on conflict (username_key) do nothing
 returning id, username, is_private, extract(epoch from created_at)::bigint as created_at, display_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'banner')::varchar as banner,
+  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'background')::varchar as background,
   accent, (select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner') as banner_color,
   country, role, widget_hidden, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client,
   password_hash, (case when suspended_at is not null then coalesce(suspended_reason, '') end)::varchar as suspended;
@@ -15,6 +16,7 @@ delete from tokens where id = $1;
 select id, username, is_private, extract(epoch from created_at)::bigint as created_at, display_name,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'banner')::varchar as banner,
+  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'background')::varchar as background,
   accent, (select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner') as banner_color,
   country, role, widget_hidden, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client,
   password_hash, (case when suspended_at is not null then coalesce(suspended_reason, '') end)::varchar as suspended

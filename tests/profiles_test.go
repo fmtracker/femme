@@ -28,6 +28,7 @@ type profile struct {
 	DisplayName *string `json:"display_name" femme:"required"`
 	Avatar      *string `json:"avatar" femme:"required"`
 	Banner      *string `json:"banner" femme:"required"`
+	Background  *string `json:"background" femme:"required"`
 }
 
 type shout struct {
@@ -269,6 +270,29 @@ func TestAUsernameChangesToAFreeOneAndTheSessionTokensAndPlaysStay(t *testing.T)
 	equal(t, "c3", showProfile(s, "c3").Username)
 }
 
+func TestABackgroundIsAPictureOfItsOwn(t *testing.T) {
+	s := start(t, nil)
+	ada, mod := s.user("ada"), s.user("mod")
+	s.want(204, putImage(s, "/v1/me/background", ada.token, jpegImage))
+	shown := showProfile(s, "ada")
+	equal(t, nil, shown.Banner)
+	equal(t, jpegImage, s.request(http.MethodGet, *shown.Background, "").body)
+	equalPtr(t, *shown.Background, read[profile](s, "/v1/me", ada.token).Background)
+
+	s.want(204, s.json(http.MethodDelete, "/v1/me/background", ada.token, nil))
+	equal(t, nil, showProfile(s, "ada").Background)
+	s.want(404, s.request(http.MethodGet, *shown.Background, ""))
+
+	s.want(204, putImage(s, "/v1/me/background", ada.token, pngImage))
+	s.want(204, putImage(s, "/v1/me/banner", ada.token, pngImage))
+	s.want(403, s.json(http.MethodDelete, "/v1/admin/users/ada/background", ada.token, nil))
+	s.Exec("update users set role = 'moderator' where username = 'mod'")
+	s.want(204, s.json(http.MethodDelete, "/v1/admin/users/ada/background", mod.token, nil))
+	left := showProfile(s, "ada")
+	equal(t, nil, left.Background)
+	equal(t, false, left.Banner == nil)
+}
+
 func TestAnAvatarAndABannerShowChangeAndGo(t *testing.T) {
 	s := start(t, nil)
 	user := s.user("ada")
@@ -366,14 +390,16 @@ func TestAnExportHasPicturesAndWrittenShoutsAndImportingItSkipsThem(t *testing.T
 	s.user("pia")
 	s.want(204, putImage(s, "/v1/me/avatar", ada.token, pngImage))
 	s.want(204, putImage(s, "/v1/me/banner", ada.token, jpegImage))
+	s.want(204, putImage(s, "/v1/me/background", ada.token, pngImage))
 	for _, on := range []string{"ada", "pia"} {
 		s.want(201, sendShout(s, on, ada.token, "hello"))
 	}
 	s.Exec("update users set is_private = true where username = 'pia'")
 
 	exported := s.json(http.MethodGet, "/v1/me/export", ada.token, nil).body
-	equal(t, 1+2+2, strings.Count(exported, "\n"))
+	equal(t, 1+3+2, strings.Count(exported, "\n"))
 	contains(t, exported, `"kind" : "banner"`)
+	contains(t, exported, `"kind" : "background"`)
 	equal(t, false, strings.Contains(exported, "pia"))
 	file := exported + `{"artist":"A","title":"T","listened_at":1700000000}` + "\n"
 	result := parse[struct {

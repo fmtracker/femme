@@ -24,6 +24,7 @@ func (s *Server) adminUserRoutes(router gin.IRoutes) {
 	router.DELETE("/v1/admin/users/:username", s.admins(adminOwner, adminDeleteUser))
 	router.DELETE("/v1/admin/users/:username/avatar", s.admins(adminModerator, adminRemoveProfileImage(profiles.Avatar)))
 	router.DELETE("/v1/admin/users/:username/banner", s.admins(adminModerator, adminRemoveProfileImage(profiles.Banner)))
+	router.DELETE("/v1/admin/users/:username/background", s.admins(adminModerator, adminRemoveProfileImage(profiles.Behind)))
 	router.DELETE("/v1/admin/users/:username/pins", s.admins(adminModerator, adminRemovePins))
 	router.DELETE("/v1/admin/users/:username/eras", s.admins(adminModerator, adminRemoveEras))
 	router.PUT("/v1/admin/users/:username/suspension", s.admins(adminModerator, suspendUser))
@@ -73,6 +74,7 @@ func adminShowUser(r *Request, _ admin) error {
 		DisplayName     *string `json:"display_name"`
 		Avatar          *string `json:"avatar"`
 		Banner          *string `json:"banner"`
+		Background      *string `json:"background"`
 		About           *string `json:"about"`
 		Accent          *string `json:"accent"`
 		Country         *string `json:"country"`

@@ -221,7 +221,7 @@ starts without one. The profile returns the result as `accent_color`, or null fo
 playing. With `"visibility": "me"` nobody else can read it, neither from the profile nor from the stream,
 the activity of followed people or the Last.fm API. A finished play is in the history as always.
 
-`PUT /v1/me/avatar` and `PUT /v1/me/banner` take a JPEG, PNG, WebP or GIF image of at most 2 MB as the
+`PUT /v1/me/avatar`, `PUT /v1/me/banner` and `PUT /v1/me/background` take a JPEG, PNG, WebP or GIF image of at most 2 MB as the
 body. It can be animated.
 
 `layout` is the blocks of the profile in their order, each once and with a width: `full`, `wide`, `half` or

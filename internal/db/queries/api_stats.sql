@@ -4,6 +4,7 @@ select name::text from pg_catalog.pg_timezone_names;
 -- name: APIStatsLook :one
 select display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'avatar')::varchar as avatar,
   (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'banner')::varchar as banner,
+  (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = users.id and i.kind = 'background')::varchar as background,
   about, (case accent when 'banner' then (select i.color from profile_images i where i.user_id = users.id and i.kind = 'banner') when 'cover' then null when 'week' then null else accent end)::varchar as accent_color,
   (case when accent in ('cover', 'week') then accent end)::varchar as accent_from,
   country, coalesce(widget_color, 'cover') as widget_color, widget_visualizer, widget_background, widget_cover, widget_client, layout,

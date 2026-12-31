@@ -54,6 +54,7 @@ type accountJSON struct {
 	DisplayName *string    `json:"display_name"`
 	Avatar      *string    `json:"avatar"`
 	Banner      *string    `json:"banner"`
+	Background  *string    `json:"background"`
 	Accent      *string    `json:"accent"`
 	BannerColor *string    `json:"banner_color"`
 	Country     *string    `json:"country"`
@@ -79,6 +80,7 @@ func newAccountJSON(account db.AuthLoginRow) accountJSON {
 		DisplayName: account.DisplayName,
 		Avatar:      account.Avatar,
 		Banner:      account.Banner,
+		Background:  account.Background,
 		Accent:      account.Accent,
 		BannerColor: account.BannerColor,
 		Country:     account.Country,
