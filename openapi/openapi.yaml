@@ -6067,7 +6067,8 @@ components:
       properties:
         font:
           type: string
-          enum: ["standard", "serif", "mono"]
+          pattern: "^(standard|serif|mono|[A-Z0-9][A-Za-z0-9 ]{0,48}[A-Za-z0-9])$"
+          description: "standard, serif, mono, or the name of a font of Google Fonts, such as Playfair Display. This server does not check whether Google has it"
         corners:
           type: string
           enum: ["standard", "square", "round"]

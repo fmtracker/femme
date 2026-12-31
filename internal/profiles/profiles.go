@@ -4,13 +4,16 @@ package profiles
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/fmtracker/femme/internal/app"
 	"github.com/fmtracker/femme/internal/auth"
+	"github.com/fmtracker/femme/internal/compat"
 	"github.com/fmtracker/femme/internal/db"
 	"github.com/fmtracker/femme/internal/objects"
 	"github.com/fmtracker/femme/internal/text"
@@ -92,11 +95,24 @@ type Placed struct {
 	Visibility Visibility `json:"visibility" femme:"optional"`
 }
 
-// Font is what a profile is written in.
+// Font is what a profile is written in: standard, serif, mono, or a font of Google Fonts by its name.
 type Font string
 
-// Names lists the fonts there are.
-func (Font) Names() []string { return []string{"standard", "serif", "mono"} }
+// femme does not know which fonts Google has, only what their names are made of. Nothing in them can end a string of CSS.
+var fontName = regexp.MustCompile(`^(standard|serif|mono|[A-Z0-9][A-Za-z0-9 ]{0,48}[A-Za-z0-9])$`)
+
+// DecodeFrom refuses what cannot be a font.
+func (f *Font) DecodeFrom(d *jsontext.Decoder) error {
+	var name string
+	if err := compat.Decode(d, &name); err != nil {
+		return err
+	}
+	if !fontName.MatchString(name) {
+		return compat.ErrJSON
+	}
+	*f = Font(name)
+	return nil
+}
 
 // Corners is the shape of what has corners.
 type Corners string
@@ -116,7 +132,7 @@ type Cards string
 // Names lists the styles there are.
 func (Cards) Names() []string { return []string{"standard", "glass", "outline"} }
 
-// Theme is how a profile looks but for its colour. There is nothing to choose but these, so that every
+// Theme is how a profile looks but for its colour. There is nothing to choose but these and a font, so that every
 // profile can be read.
 type Theme struct {
 	Font    Font    `json:"font"`

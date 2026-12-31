@@ -2,6 +2,7 @@ package tests
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -61,6 +62,12 @@ func TestAThemeCanBeCopiedAndNamesItsMakerUntilItIsChanged(t *testing.T) {
 	equal(t, "standard standard none standard #ffb454", look("eve"))
 	s.want(400, take(bob, "eve"))
 
+	s.want(200, change(eve, object{"theme": theme("Playfair Display")}))
+	equal(t, "Playfair Display round dots glass #ffb454", look("eve"))
+	s.want(204, take(bob, "eve"))
+	equal(t, "Playfair Display round dots glass #ffb454 by eve", look("bob"))
+	s.want(204, take(bob, "ada"))
+
 	s.want(200, change(ada, object{"is_private": true}))
 	equal(t, "serif round dots glass #20c040", look("bob"))
 	s.want(404, take(eve, "ada"))
@@ -68,6 +75,7 @@ func TestAThemeCanBeCopiedAndNamesItsMakerUntilItIsChanged(t *testing.T) {
 
 	for _, bad := range []any{
 		theme("comic"), object{"font": "serif"}, "serif",
+		theme(`Lora"; color: red`), theme("Lora "), theme(""), theme("L" + strings.Repeat("o", 50)),
 		object{"font": "serif", "corners": "round", "texture": "url(https://a.example)", "cards": "glass"},
 	} {
 		s.want(400, change(bob, object{"theme": bad}))
