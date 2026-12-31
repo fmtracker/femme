@@ -171,3 +171,24 @@ func TestTheWorkerStopsWhenTheConnectionHoldingTheLockIsTerminated(t *testing.T)
 		t.Errorf("the worker ended with %v", err)
 	}
 }
+
+func TestAWorkerThatIsStoppedDuringAQueryEndsAsStopped(t *testing.T) {
+	musicbrainz := apptest.StartUpstream(t)
+	a := apptest.Start(t, func(c *config.Config) { c.MBPublicURL = musicbrainz.URL })
+	tx, err := a.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), "lock table tracks"); err != nil {
+		t.Fatal(err)
+	}
+	stop, ended := run(t, a)
+	until(t, "a query waits", func() bool {
+		return a.Count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'") == 1
+	})
+	stop()
+	if err := outcome(t, ended); !errors.Is(err, context.Canceled) {
+		t.Errorf("the worker ended with %v", err)
+	}
+}
