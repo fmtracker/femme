@@ -48,7 +48,13 @@ func repeat(ctx context.Context, a *app.App, next func(context.Context, *app.App
 }
 
 // Run runs until ctx ends, or until the connection holding the lock drops.
-func Run(ctx context.Context, a *app.App, options Options) error {
+func Run(ctx context.Context, a *app.App, options Options) (err error) {
+	// A query under way when ctx ends fails with an error of PostgreSQL, which would look like a fault.
+	defer func() {
+		if err != nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+	}()
 	// Held for the whole run, so only one worker calls MusicBrainz.
 	conn, err := a.Acquire(ctx)
 	if err != nil {
