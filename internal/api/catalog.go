@@ -30,6 +30,9 @@ func (s *Server) catalogRoutes(router gin.IRoutes) {
 	router.GET("/v1/artists/:id/listeners", s.handle(listListeners(catalog.Artists)))
 	router.GET("/v1/albums/:id/listeners", s.handle(listListeners(catalog.Albums)))
 	router.GET("/v1/tracks/:id/listeners", s.handle(listListeners(catalog.Tracks)))
+	router.GET("/v1/artists/:id/activity", s.handle(itemActivity(catalog.Artists)))
+	router.GET("/v1/albums/:id/activity", s.handle(itemActivity(catalog.Albums)))
+	router.GET("/v1/tracks/:id/activity", s.handle(itemActivity(catalog.Tracks)))
 }
 
 // itemsJSON is a list in an answer that may grow other fields.
@@ -461,6 +464,39 @@ func albumTracks(r *Request) error {
 	return r.JSON(http.StatusOK, itemsJSON[albumTrack]{each(rows, func(row db.APICatalogAlbumTracksRow) albumTrack {
 		return albumTrack{row.ID, row.Title, namedItem{row.ArtistID, row.Artist}, row.DurationMs, row.Plays, row.Listeners}
 	})})
+}
+
+type monthJSON struct {
+	Bucket string `json:"bucket"`
+	Plays  int64  `json:"plays"`
+}
+
+// itemActivity answers with the plays of an item in each of the last twelve months, oldest first. Those
+// of private users are not counted.
+func itemActivity(kind catalog.Kind) handler {
+	return func(r *Request) error {
+		id, err := existingItem(r, kind)
+		if err != nil || id == nil {
+			return err
+		}
+		q := r.App.Queries()
+		var items []monthJSON
+		switch kind {
+		case catalog.Artists:
+			rows, failed := q.APICatalogActivityArtist(r.Ctx, *id)
+			items, err = each(rows, func(row db.APICatalogActivityArtistRow) monthJSON { return monthJSON(row) }), failed
+		case catalog.Albums:
+			rows, failed := q.APICatalogActivityAlbum(r.Ctx, *id)
+			items, err = each(rows, func(row db.APICatalogActivityAlbumRow) monthJSON { return monthJSON(row) }), failed
+		case catalog.Tracks:
+			rows, failed := q.APICatalogActivityTrack(r.Ctx, *id)
+			items, err = each(rows, func(row db.APICatalogActivityTrackRow) monthJSON { return monthJSON(row) }), failed
+		}
+		if err != nil {
+			return err
+		}
+		return r.JSON(http.StatusOK, itemsJSON[monthJSON]{items})
+	}
 }
 
 type listenerJSON struct {

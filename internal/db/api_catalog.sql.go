@@ -9,6 +9,103 @@ import (
 	"context"
 )
 
+const aPICatalogActivityAlbum = `-- name: APICatalogActivityAlbum :many
+with months as (select generate_series(date_trunc('month', now() at time zone 'UTC') - interval '11 months', date_trunc('month', now() at time zone 'UTC'), interval '1 month') as month),
+played as (select date_trunc('month', s.listened_at at time zone 'UTC') as month, count(*) as plays from scrobbles s join users u on u.id = s.user_id and not u.is_private
+  where s.album_id = $1::bigint and s.listened_at >= (select min(m.month) at time zone 'UTC' from months m) group by 1)
+select to_char(m.month, 'YYYY-MM')::text as bucket, coalesce(p.plays, 0)::bigint as plays from months m left join played p on p.month = m.month order by m.month
+`
+
+type APICatalogActivityAlbumRow struct {
+	Bucket string
+	Plays  int64
+}
+
+func (q *Queries) APICatalogActivityAlbum(ctx context.Context, id int64) ([]APICatalogActivityAlbumRow, error) {
+	rows, err := q.db.Query(ctx, aPICatalogActivityAlbum, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []APICatalogActivityAlbumRow
+	for rows.Next() {
+		var i APICatalogActivityAlbumRow
+		if err := rows.Scan(&i.Bucket, &i.Plays); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const aPICatalogActivityArtist = `-- name: APICatalogActivityArtist :many
+with months as (select generate_series(date_trunc('month', now() at time zone 'UTC') - interval '11 months', date_trunc('month', now() at time zone 'UTC'), interval '1 month') as month),
+played as (select date_trunc('month', s.listened_at at time zone 'UTC') as month, count(*) as plays from tracks t join scrobbles s on s.track_id = t.id join users u on u.id = s.user_id and not u.is_private
+  where t.artist_id = $1::bigint and s.listened_at >= (select min(m.month) at time zone 'UTC' from months m) group by 1)
+select to_char(m.month, 'YYYY-MM')::text as bucket, coalesce(p.plays, 0)::bigint as plays from months m left join played p on p.month = m.month order by m.month
+`
+
+type APICatalogActivityArtistRow struct {
+	Bucket string
+	Plays  int64
+}
+
+// The last twelve calendar months in UTC, the running one included, also those without plays.
+func (q *Queries) APICatalogActivityArtist(ctx context.Context, id int64) ([]APICatalogActivityArtistRow, error) {
+	rows, err := q.db.Query(ctx, aPICatalogActivityArtist, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []APICatalogActivityArtistRow
+	for rows.Next() {
+		var i APICatalogActivityArtistRow
+		if err := rows.Scan(&i.Bucket, &i.Plays); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const aPICatalogActivityTrack = `-- name: APICatalogActivityTrack :many
+with months as (select generate_series(date_trunc('month', now() at time zone 'UTC') - interval '11 months', date_trunc('month', now() at time zone 'UTC'), interval '1 month') as month),
+played as (select date_trunc('month', s.listened_at at time zone 'UTC') as month, count(*) as plays from scrobbles s join users u on u.id = s.user_id and not u.is_private
+  where s.track_id = $1::bigint and s.listened_at >= (select min(m.month) at time zone 'UTC' from months m) group by 1)
+select to_char(m.month, 'YYYY-MM')::text as bucket, coalesce(p.plays, 0)::bigint as plays from months m left join played p on p.month = m.month order by m.month
+`
+
+type APICatalogActivityTrackRow struct {
+	Bucket string
+	Plays  int64
+}
+
+func (q *Queries) APICatalogActivityTrack(ctx context.Context, id int64) ([]APICatalogActivityTrackRow, error) {
+	rows, err := q.db.Query(ctx, aPICatalogActivityTrack, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []APICatalogActivityTrackRow
+	for rows.Next() {
+		var i APICatalogActivityTrackRow
+		if err := rows.Scan(&i.Bucket, &i.Plays); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const aPICatalogAlbum = `-- name: APICatalogAlbum :one
 select al.id, al.title, a.id as artist_id, a.name as artist, al.mbid::varchar as mbid, al.release_year
 from albums al join artists a on a.id = al.artist_id where al.id = $1
