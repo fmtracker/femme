@@ -202,6 +202,44 @@ func TestPrivateListenersAreNeitherCountedNorNamed(t *testing.T) {
 	}](s, infoPath, "").Track.Album.Title)
 }
 
+func TestItemActivityCountsPublicPlaysInEachOfTwelveMonths(t *testing.T) {
+	s := start(t, nil)
+	ann, eve := s.user("ann"), s.user("eve")
+	now := time.Now().UTC()
+	first := time.Date(now.Year(), now.Month()-11, 1, 0, 0, 0, 0, time.UTC)
+	ago := func(at time.Time) int64 { return int64(now.Sub(at).Seconds()) }
+	listen(s, ann.id, "A", "One", "X", 1, 0)
+	listen(s, ann.id, "A", "One", "X", 2, ago(first.Add(time.Hour)))
+	listen(s, ann.id, "A", "Two", "", 1, ago(first.Add(time.Hour)))
+	listen(s, ann.id, "A", "One", "X", 1, ago(first.Add(-time.Hour)))
+	listen(s, eve.id, "A", "One", "X", 5, ago(first.Add(2*time.Hour)))
+	s.Exec("update users set is_private = true where username = 'eve'")
+
+	for _, c := range []struct {
+		kind, sql string
+		oldest    int64
+	}{
+		{"artists", "select id from artists where name_key = 'a'", 3},
+		{"albums", "select id from albums where title_key = 'x'", 2},
+		{"tracks", "select id from tracks where title_key = 'one'", 2},
+	} {
+		months := read[struct {
+			Items []struct {
+				Bucket string `json:"bucket"`
+				Plays  int64  `json:"plays"`
+			} `json:"items"`
+		}](s, fmt.Sprintf("/v1/%s/%d/activity", c.kind, s.Count(c.sql)), "").Items
+		equal(t, 12, len(months))
+		equal(t, first.Format("2006-01"), months[0].Bucket)
+		equal(t, c.oldest, months[0].Plays)
+		for _, month := range months[1:11] {
+			equal(t, 0, month.Plays)
+		}
+		equal(t, now.Format("2006-01"), months[11].Bucket)
+		equal(t, 1, months[11].Plays)
+	}
+}
+
 func TestChartsPutListenersBeforePlaysAndKeepToTheirDays(t *testing.T) {
 	s := start(t, nil)
 	ann, bob := s.user("ann"), s.user("bob")
@@ -268,6 +306,9 @@ func TestNewReadsRefuseUnknownItemsAndBadNumbers(t *testing.T) {
 		"/v1/artists/999999/listeners",
 		"/v1/albums/999999/listeners",
 		"/v1/tracks/999999/listeners",
+		"/v1/artists/999999/activity",
+		"/v1/albums/999999/activity",
+		"/v1/tracks/999999/activity",
 		"/v1/albums/999999/tracks",
 		"/v1/charts/genres",
 		artist + "/top/genres",

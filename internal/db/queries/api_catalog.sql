@@ -19,6 +19,13 @@ join users u on u.id = p.user_id and not u.is_private;
 select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, p.plays from (select s.user_id, count(*) as plays from tracks t join scrobbles s on s.track_id = t.id where t.artist_id = @id::bigint group by s.user_id) p
 join users u on u.id = p.user_id and not u.is_private order by p.plays desc, u.username_key limit sqlc.arg('limit')::bigint;
 
+-- name: APICatalogActivityArtist :many
+-- The last twelve calendar months in UTC, the running one included, also those without plays.
+with months as (select generate_series(date_trunc('month', now() at time zone 'UTC') - interval '11 months', date_trunc('month', now() at time zone 'UTC'), interval '1 month') as month),
+played as (select date_trunc('month', s.listened_at at time zone 'UTC') as month, count(*) as plays from tracks t join scrobbles s on s.track_id = t.id join users u on u.id = s.user_id and not u.is_private
+  where t.artist_id = @id::bigint and s.listened_at >= (select min(m.month) at time zone 'UTC' from months m) group by 1)
+select to_char(m.month, 'YYYY-MM')::text as bucket, coalesce(p.plays, 0)::bigint as plays from months m left join played p on p.month = m.month order by m.month;
+
 -- name: APICatalogYouAlbum :one
 select count(*) as plays,
   (select null::bigint where false union all select floor(extract(epoch from min(s.listened_at)))::bigint) as first_at,
@@ -37,6 +44,12 @@ join users u on u.id = p.user_id and not u.is_private;
 select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, p.plays from (select user_id, count(*) as plays from scrobbles where album_id = @id::bigint group by user_id) p
 join users u on u.id = p.user_id and not u.is_private order by p.plays desc, u.username_key limit sqlc.arg('limit')::bigint;
 
+-- name: APICatalogActivityAlbum :many
+with months as (select generate_series(date_trunc('month', now() at time zone 'UTC') - interval '11 months', date_trunc('month', now() at time zone 'UTC'), interval '1 month') as month),
+played as (select date_trunc('month', s.listened_at at time zone 'UTC') as month, count(*) as plays from scrobbles s join users u on u.id = s.user_id and not u.is_private
+  where s.album_id = @id::bigint and s.listened_at >= (select min(m.month) at time zone 'UTC' from months m) group by 1)
+select to_char(m.month, 'YYYY-MM')::text as bucket, coalesce(p.plays, 0)::bigint as plays from months m left join played p on p.month = m.month order by m.month;
+
 -- name: APICatalogYouTrack :one
 select count(*) as plays,
   (select null::bigint where false union all select floor(extract(epoch from min(s.listened_at)))::bigint) as first_at,
@@ -54,6 +67,12 @@ join users u on u.id = p.user_id and not u.is_private;
 -- name: APICatalogListenersTrack :many
 select u.username, u.display_name, (select '/v1/art/profiles/' || i.key from profile_images i where i.user_id = u.id and i.kind = 'avatar')::varchar as avatar, p.plays from (select user_id, count(*) as plays from scrobbles where track_id = @id::bigint group by user_id) p
 join users u on u.id = p.user_id and not u.is_private order by p.plays desc, u.username_key limit sqlc.arg('limit')::bigint;
+
+-- name: APICatalogActivityTrack :many
+with months as (select generate_series(date_trunc('month', now() at time zone 'UTC') - interval '11 months', date_trunc('month', now() at time zone 'UTC'), interval '1 month') as month),
+played as (select date_trunc('month', s.listened_at at time zone 'UTC') as month, count(*) as plays from scrobbles s join users u on u.id = s.user_id and not u.is_private
+  where s.track_id = @id::bigint and s.listened_at >= (select min(m.month) at time zone 'UTC' from months m) group by 1)
+select to_char(m.month, 'YYYY-MM')::text as bucket, coalesce(p.plays, 0)::bigint as plays from months m left join played p on p.month = m.month order by m.month;
 
 -- name: APICatalogArtist :one
 select id, name, mbid::varchar as mbid, country::varchar as country from artists where id = @id;

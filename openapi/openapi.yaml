@@ -1021,6 +1021,69 @@ paths:
           "$ref": "#/components/responses/BadRequest"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/artists/{id}/activity":
+    get:
+      operationId: artistActivity
+      summary: Plays of an artist by month
+      description: "The last twelve calendar months in UTC, oldest first, with the running one. Plays of private users are not counted."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ItemActivity"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/albums/{id}/activity":
+    get:
+      operationId: albumActivity
+      summary: Plays of an album by month
+      description: "The last twelve calendar months in UTC, oldest first, with the running one. Plays of private users are not counted."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ItemActivity"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/tracks/{id}/activity":
+    get:
+      operationId: trackActivity
+      summary: Plays of a track by month
+      description: "The last twelve calendar months in UTC, oldest first, with the running one. Plays of private users are not counted."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ItemActivity"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/users/{username}":
     get:
       operationId: getProfile
@@ -5806,6 +5869,21 @@ components:
           type: integer
         listeners:
           type: integer
+    ItemActivity:
+      type: object
+      required: ["items"]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: ["bucket", "plays"]
+            properties:
+              bucket:
+                type: string
+                description: "A month, such as 2026-03"
+              plays:
+                type: integer
     Listeners:
       type: object
       required: ["items"]
