@@ -94,6 +94,25 @@ func TestDeezer(t *testing.T) {
 	}
 }
 
+// Deezer names an image even when it has none, and answers with a gray one there.
+func TestDeezersPlaceholderIsAMiss(t *testing.T) {
+	for _, hash := range []string{"", "d41d8cd98f00b204e9800998ecf8427e"} {
+		srv := fakeUpstream(t, map[string]func(string) string{
+			"/search/album": func(b string) string {
+				return `{"data":[{"title":"Kid A","artist":{"name":"Radiohead"},"cover_xl":"` + b + `/img/cover/` + hash + `/1000x1000-000000-80-0-0.jpg"}]}`
+			},
+			"/search/artist": func(b string) string {
+				return `{"data":[{"name":"Radiohead","picture_small":"` + b + `/img/artist/` + hash + `/56x56-000000-80-0-0.jpg"}]}`
+			},
+		})
+		for _, q := range []query{albumQ, artistQ} {
+			if a, err := newDeezer(newClient(), srv.URL).Fetch(t.Context(), q); !errors.Is(err, upstream.ErrNotFound) {
+				t.Errorf("%s with hash %q: got %v, %v; want upstream.ErrNotFound", q.Kind, hash, a, err)
+			}
+		}
+	}
+}
+
 // What a search has first is by anyone. "Ye" once got the "Graduation" of Yellopain.
 func TestBest(t *testing.T) {
 	type item struct{ artist, title string }

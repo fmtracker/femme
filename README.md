@@ -80,7 +80,7 @@ one address, so all its users share one limit. More keys from one address do not
 6. A search at Spotify, with `FEMME_SPOTIFY_CLIENT_ID` and `FEMME_SPOTIFY_CLIENT_SECRET`.
 
 Only what has the same artist and title counts. Another edition, or an artist whose name is written in another
-script, waits until all others were asked.
+script, waits until all others were asked. The gray image Deezer has for what has no picture does not count.
 An artist that was merged from several is also searched for by up to three of the other names, but not at Spotify.
 
 Spotify bans an app for about a day when it searches too much. So there are at most 200 searches in 24

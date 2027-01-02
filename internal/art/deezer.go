@@ -70,7 +70,18 @@ func (s *deezer) Fetch(ctx context.Context, q query) (*Image, error) {
 	}
 }
 
+// deezerNoHash is the MD5 of nothing. An address without a hash is redirected to it.
+const deezerNoHash = "d41d8cd98f00b204e9800998ecf8427e"
+
+// deezerPlaceholder is whether the address is of the gray image Deezer has for what has no picture.
+func deezerPlaceholder(url string) bool {
+	return strings.Contains(url, "/cover//") || strings.Contains(url, "/artist//") || strings.Contains(url, deezerNoHash)
+}
+
 func (s *deezer) image(ctx context.Context, guess bool, url string) (*Image, error) {
+	if deezerPlaceholder(url) {
+		return nil, upstream.ErrNotFound
+	}
 	a, err := s.HTTP.image(ctx, s.Name(), url)
 	if err != nil {
 		return nil, err
