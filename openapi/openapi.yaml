@@ -5835,10 +5835,22 @@ components:
           type: integer
         listeners:
           type: integer
+    TrackAlbum:
+      type: ["object", "null"]
+      description: "The album a track was played from most by public users, which its cover is of"
+      required: ["id", "title"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
     ItemPlays:
       type: object
       required: ["id", "name", "plays", "listeners"]
       properties:
+        album:
+          "$ref": "#/components/schemas/TrackAlbum"
+          description: "For tracks only"
         id:
           type: integer
         name:
@@ -5907,6 +5919,9 @@ components:
       type: object
       required: ["name", "plays", "listening_ms", "unknown_duration_plays"]
       properties:
+        album:
+          "$ref": "#/components/schemas/TrackAlbum"
+          description: "Only when the tracks of one artist are asked for"
         id:
           type: integer
         name:
@@ -5993,8 +6008,10 @@ components:
           "$ref": "#/components/schemas/You"
     Track:
       type: object
-      required: ["id", "title", "artist", "mbid", "duration_ms", "release_year", "genres", "plays", "listeners", "you"]
+      required: ["id", "title", "artist", "album", "mbid", "duration_ms", "release_year", "genres", "plays", "listeners", "you"]
       properties:
+        album:
+          "$ref": "#/components/schemas/TrackAlbum"
         id:
           type: integer
         title:

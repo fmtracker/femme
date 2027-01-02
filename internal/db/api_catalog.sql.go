@@ -598,6 +598,41 @@ func (q *Queries) APICatalogTrack(ctx context.Context, id int64) (APICatalogTrac
 	return i, err
 }
 
+const aPICatalogTrackAlbums = `-- name: APICatalogTrackAlbums :many
+select distinct on (p.track_id) p.track_id, al.id, al.title from (
+  select s.track_id, s.album_id, s.user_id, count(*) as plays from scrobbles s
+  where s.track_id = any($1::bigint[]) and s.album_id is not null group by s.track_id, s.album_id, s.user_id
+) p join users u on u.id = p.user_id and not u.is_private join albums al on al.id = p.album_id
+group by p.track_id, al.id, al.title order by p.track_id, sum(p.plays) desc, al.id
+`
+
+type APICatalogTrackAlbumsRow struct {
+	TrackID int64
+	ID      int64
+	Title   string
+}
+
+// The album each track was played from most, which is also the one whose cover it has: see ArtTrack.
+func (q *Queries) APICatalogTrackAlbums(ctx context.Context, ids []int64) ([]APICatalogTrackAlbumsRow, error) {
+	rows, err := q.db.Query(ctx, aPICatalogTrackAlbums, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []APICatalogTrackAlbumsRow
+	for rows.Next() {
+		var i APICatalogTrackAlbumsRow
+		if err := rows.Scan(&i.TrackID, &i.ID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const aPICatalogTrackGenres = `-- name: APICatalogTrackGenres :many
 select g.id, g.name, tg.votes::bigint as votes from track_genres tg join genres g on g.id = tg.genre_id
 where tg.track_id = $1 order by tg.votes desc, g.name

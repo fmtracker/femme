@@ -242,10 +242,27 @@ func showAlbum(r *Request) error {
 	})
 }
 
+// titledItem is an album as part of something else.
+type titledItem struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+}
+
+// albumsOf returns the album each of the tracks was played from most. A track without one is left out.
+func albumsOf(r *Request, tracks ...int64) (map[int64]*titledItem, error) {
+	rows, err := r.App.Queries().APICatalogTrackAlbums(r.Ctx, tracks)
+	albums := make(map[int64]*titledItem, len(rows))
+	for _, row := range rows {
+		albums[row.TrackID] = &titledItem{row.ID, row.Title}
+	}
+	return albums, err
+}
+
 type trackJSON struct {
 	ID          int64        `json:"id"`
 	Title       string       `json:"title"`
 	Artist      namedItem    `json:"artist"`
+	Album       *titledItem  `json:"album"`
 	Mbid        *string      `json:"mbid"`
 	DurationMs  *int32       `json:"duration_ms"`
 	ReleaseYear *int16       `json:"release_year"`
@@ -280,10 +297,15 @@ func showTrack(r *Request) error {
 	if err != nil {
 		return err
 	}
+	albums, err := albumsOf(r, *id)
+	if err != nil {
+		return err
+	}
 	return r.JSON(http.StatusOK, trackJSON{
 		ID:          info.ID,
 		Title:       info.Title,
 		Artist:      namedItem{info.ArtistID, info.Artist},
+		Album:       albums[info.ID],
 		Mbid:        info.Mbid,
 		DurationMs:  info.DurationMs,
 		ReleaseYear: info.ReleaseYear,
@@ -405,6 +427,11 @@ type artistTopEntry struct {
 	Listeners int64  `json:"listeners"`
 }
 
+type artistTopTrack struct {
+	artistTopEntry
+	Album *titledItem `json:"album"`
+}
+
 func artistTop(r *Request) error {
 	kind := catalog.Kind(r.Param("kind"))
 	if kind != catalog.Tracks && kind != catalog.Albums {
@@ -428,18 +455,24 @@ func artistTop(r *Request) error {
 	}
 	q := r.App.Queries()
 	page := db.APICatalogTopTracksParams{ID: *id, Limit: limit, Offset: offset}
-	var items []artistTopEntry
-	if kind == catalog.Tracks {
-		rows, failed := q.APICatalogTopTracks(r.Ctx, page)
-		items, err = each(rows, func(row db.APICatalogTopTracksRow) artistTopEntry { return artistTopEntry(row) }), failed
-	} else {
-		rows, failed := q.APICatalogTopAlbums(r.Ctx, db.APICatalogTopAlbumsParams(page))
-		items, err = each(rows, func(row db.APICatalogTopAlbumsRow) artistTopEntry { return artistTopEntry(row) }), failed
+	if kind == catalog.Albums {
+		rows, err := q.APICatalogTopAlbums(r.Ctx, db.APICatalogTopAlbumsParams(page))
+		if err != nil {
+			return err
+		}
+		return r.JSON(http.StatusOK, itemsJSON[artistTopEntry]{each(rows, func(row db.APICatalogTopAlbumsRow) artistTopEntry { return artistTopEntry(row) })})
 	}
+	rows, err := q.APICatalogTopTracks(r.Ctx, page)
 	if err != nil {
 		return err
 	}
-	return r.JSON(http.StatusOK, itemsJSON[artistTopEntry]{items})
+	albums, err := albumsOf(r, each(rows, func(row db.APICatalogTopTracksRow) int64 { return row.ID })...)
+	if err != nil {
+		return err
+	}
+	return r.JSON(http.StatusOK, itemsJSON[artistTopTrack]{each(rows, func(row db.APICatalogTopTracksRow) artistTopTrack {
+		return artistTopTrack{artistTopEntry(row), albums[row.ID]}
+	})})
 }
 
 type albumTrack struct {
