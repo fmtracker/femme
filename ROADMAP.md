@@ -3,7 +3,7 @@
 We are building an open, non-commercial listening tracker: record what you play,
 see complete statistics, and find music and people that match your taste.
 
-`femme` is the API of [fmtracker](https://fm.elisiei.cc). The website is a separate project.
+`femme` is the API of [fmtracker](https://fmtracker.net). The website is a separate project.
 
 A milestone is done when its "Done when" line is true and the full check passes.
 
