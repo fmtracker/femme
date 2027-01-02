@@ -21,6 +21,8 @@ type tasteApp struct {
 	*apptest.App
 	t   *testing.T
 	url string
+	// start is when the first play of each listen was. It stays the same, so that listening again repeats plays.
+	start int64
 }
 
 type tasteUser struct {
@@ -32,7 +34,7 @@ func startTaste(t *testing.T) *tasteApp {
 	a := apptest.Start(t, nil)
 	server := httptest.NewServer(New(a.App).Handler)
 	t.Cleanup(server.Close)
-	return &tasteApp{a, t, server.URL}
+	return &tasteApp{a, t, server.URL, time.Now().Unix() - 100_000}
 }
 
 func (a *tasteApp) user(name string) tasteUser {
@@ -81,11 +83,10 @@ func (a *tasteApp) goPrivate(user tasteUser) int {
 // listen stores plays of the song of each artist.
 func (a *tasteApp) listen(user tasteUser, times int, artists ...string) {
 	a.t.Helper()
-	start := time.Now().Unix() - 100_000
 	var items []catalog.Submission
 	for _, artist := range artists {
 		for i := range times {
-			items = append(items, catalog.Submission{Artist: artist, Title: artist + " song", ListenedAt: start + int64(i)})
+			items = append(items, catalog.Submission{Artist: artist, Title: artist + " song", ListenedAt: a.start + int64(i)})
 		}
 	}
 	if _, err := scrobbles.Submit(a.t.Context(), a.App.App, user.id, scrobbles.SourceNative, items); err != nil {
