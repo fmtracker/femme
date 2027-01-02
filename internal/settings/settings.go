@@ -126,7 +126,7 @@ type words struct {
 
 var allWords = []words{
 	{key: "site_name", fallback: "fmtracker", most: 40, required: true},
-	{key: "site_address", fallback: "fm.elisiei.cc", most: 60, required: true},
+	{key: "site_address", fallback: "fmtracker.net", most: 60, required: true},
 	{key: "site_description", most: 200},
 	{key: "home_title", most: 80},
 	{key: "home_text", most: 500, lines: true},
