@@ -105,6 +105,42 @@ func TestArtistTopListsAndAlbumTracksAddUpTheHandWorkedHistory(t *testing.T) {
 	equal(t, 2, onX[1].Listeners)
 }
 
+func TestATrackNamesTheAlbumItWasPlayedFromMost(t *testing.T) {
+	s := start(t, nil)
+	listenedTo(s)
+	eve := s.user("eve")
+	listen(s, eve.id, "A", "One", "Secret", 9, 60_000)
+	listen(s, eve.id, "A", "Three", "Secret", 1, 70_000)
+	s.Exec("update users set is_private = true where username = 'eve'")
+	type album struct {
+		ID    int64  `json:"id"`
+		Title string `json:"title"`
+	}
+	type top struct {
+		Items []struct {
+			Name  string `json:"name"`
+			Album *album `json:"album" femme:"required"`
+		} `json:"items"`
+	}
+	x := album{s.Count("select id from albums where title_key = 'x'"), "X"}
+	artist := s.Count("select id from artists where name_key = 'a'")
+	for _, path := range []string{fmt.Sprintf("/v1/artists/%d/top/tracks", artist), fmt.Sprintf("/v1/users/ann/top/tracks?artist=%d", artist)} {
+		items := read[top](s, path, "").Items
+		equal(t, 3, len(items))
+		for _, item := range items {
+			if item.Name == "Three" {
+				equal(t, true, item.Album == nil)
+				continue
+			}
+			equal(t, x, *item.Album)
+		}
+	}
+	one := read[struct {
+		Album *album `json:"album"`
+	}](s, fmt.Sprintf("/v1/tracks/%d", s.Count("select id from tracks where title_key = 'one'")), "")
+	equal(t, x, *one.Album)
+}
+
 func TestPrivateListenersAreNeitherCountedNorNamed(t *testing.T) {
 	s := start(t, nil)
 	ann, _ := listenedTo(s)

@@ -96,6 +96,14 @@ group by g.id order by 3 desc, g.name limit 10;
 select t.id, t.title, a.id as artist_id, a.name as artist, t.mbid::varchar as mbid, t.duration_ms, t.release_year
 from tracks t join artists a on a.id = t.artist_id where t.id = @id;
 
+-- name: APICatalogTrackAlbums :many
+-- The album each track was played from most, which is also the one whose cover it has: see ArtTrack.
+select distinct on (p.track_id) p.track_id, al.id, al.title from (
+  select s.track_id, s.album_id, s.user_id, count(*) as plays from scrobbles s
+  where s.track_id = any(@ids::bigint[]) and s.album_id is not null group by s.track_id, s.album_id, s.user_id
+) p join users u on u.id = p.user_id and not u.is_private join albums al on al.id = p.album_id
+group by p.track_id, al.id, al.title order by p.track_id, sum(p.plays) desc, al.id;
+
 -- name: APICatalogTrackGenres :many
 select g.id, g.name, tg.votes::bigint as votes from track_genres tg join genres g on g.id = tg.genre_id
 where tg.track_id = @id order by tg.votes desc, g.name;

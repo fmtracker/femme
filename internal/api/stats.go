@@ -337,27 +337,38 @@ func statsTop(r *Request) error {
 		return err
 	}
 	q := r.App.Queries()
-	var items []stats.Item
-	if value := query.Ptr("artist"); value == nil {
-		items, err = stats.Top(r.Ctx, q, user.ID, *span, kind, limit, offset)
-	} else {
-		id, ok := intParam(value, 0, 1, math.MaxInt64)
-		if !ok || kind != stats.Tracks {
-			return r.Fail(CodeInvalidRequest, "artist is an id, for tracks only")
-		}
-		artist, err := catalog.FollowArtist(r.Ctx, q, id)
+	value := query.Ptr("artist")
+	if value == nil {
+		items, err := stats.Top(r.Ctx, q, user.ID, *span, kind, limit, offset)
 		if err != nil {
 			return err
 		}
-		items, err = stats.TopTracks(r.Ctx, q, user.ID, *span, &artist, limit, offset)
-		if err != nil {
-			return err
-		}
+		return r.JSON(http.StatusOK, itemsJSON[stats.Item]{items})
 	}
+	id, ok := intParam(value, 0, 1, math.MaxInt64)
+	if !ok || kind != stats.Tracks {
+		return r.Fail(CodeInvalidRequest, "artist is an id, for tracks only")
+	}
+	artist, err := catalog.FollowArtist(r.Ctx, q, id)
 	if err != nil {
 		return err
 	}
-	return r.JSON(http.StatusOK, itemsJSON[stats.Item]{items})
+	items, err := stats.TopTracks(r.Ctx, q, user.ID, *span, &artist, limit, offset)
+	if err != nil {
+		return err
+	}
+	albums, err := albumsOf(r, each(items, func(item stats.Item) int64 { return *item.ID })...)
+	if err != nil {
+		return err
+	}
+	return r.JSON(http.StatusOK, itemsJSON[topTrackOfArtist]{each(items, func(item stats.Item) topTrackOfArtist {
+		return topTrackOfArtist{item, albums[*item.ID]}
+	})})
+}
+
+type topTrackOfArtist struct {
+	stats.Item
+	Album *titledItem `json:"album"`
 }
 
 // numberedBucket is a stats.Bucket whose label is a number.
